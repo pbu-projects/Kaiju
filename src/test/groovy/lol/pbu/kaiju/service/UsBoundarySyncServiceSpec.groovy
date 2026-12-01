@@ -21,6 +21,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
 import java.util.UUID
@@ -72,32 +73,29 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     private Map<String, Object> snapshotColorado() {
-        return jdbcOperations.execute { status ->
-            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
-            String sql = """
+        String sql = """
                 SELECT name, parent_region_id, ST_AsEWKB(geom::geometry) AS geom_ewkb,
                        level, country_code, state_code, time_zone, area_sq_m
                 FROM administrative_regions
                 WHERE geoid = '08'
             """
-            conn.prepareStatement(sql).withCloseable { stmt ->
-                stmt.executeQuery().withCloseable { rs ->
-                    if (!rs.next()) {
-                        return null
-                    }
-                    return [
-                            name          : rs.getString("name"),
-                            parentRegionId: rs.getObject("parent_region_id", UUID.class),
-                            geomEwkb      : rs.getBytes("geom_ewkb"),
-                            level         : rs.getObject("level", Integer.class),
-                            countryCode   : rs.getString("country_code"),
-                            stateCode     : rs.getString("state_code"),
-                            timeZone      : rs.getString("time_zone"),
-                            areaSqM       : rs.getObject("area_sq_m", Double.class)
-                    ]
-                }
-            }
+        return querySql(sql) { ResultSet rs -> readColoradoRow(rs) }
+    }
+
+    private Map<String, Object> readColoradoRow(ResultSet rs) {
+        if (!rs.next()) {
+            return null
         }
+        return [
+                name          : rs.getString("name"),
+                parentRegionId: rs.getObject("parent_region_id", UUID.class),
+                geomEwkb      : rs.getBytes("geom_ewkb"),
+                level         : rs.getObject("level", Integer.class),
+                countryCode   : rs.getString("country_code"),
+                stateCode     : rs.getString("state_code"),
+                timeZone      : rs.getString("time_zone"),
+                areaSqM       : rs.getObject("area_sq_m", Double.class)
+        ]
     }
 
     private void restoreColorado() {
@@ -145,15 +143,23 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     private List<UUID> queryUuidList(String sql) {
+        return querySql(sql) { ResultSet rs -> collectUuids(rs) }
+    }
+
+    private List<UUID> collectUuids(ResultSet rs) {
+        List<UUID> ids = []
+        while (rs.next()) {
+            ids.add(rs.getObject(1, UUID.class))
+        }
+        return ids
+    }
+
+    private <T> T querySql(String sql, Closure<T> rowMapper) {
         return jdbcOperations.execute { status ->
             Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
             conn.prepareStatement(sql).withCloseable { stmt ->
                 stmt.executeQuery().withCloseable { rs ->
-                    List<UUID> ids = []
-                    while (rs.next()) {
-                        ids.add(rs.getObject(1, UUID.class))
-                    }
-                    return ids
+                    rowMapper.call(rs)
                 }
             }
         }
