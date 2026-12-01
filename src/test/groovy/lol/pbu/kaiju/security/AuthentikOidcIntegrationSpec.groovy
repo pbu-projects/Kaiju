@@ -37,6 +37,9 @@ import java.net.http.HttpClient as JavaHttpClient
 import java.net.http.HttpRequest as JavaHttpRequest
 import java.net.http.HttpResponse as JavaHttpResponse
 import java.nio.charset.StandardCharsets
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.Types
 
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.token.jwt.enabled", value = "true")
@@ -83,6 +86,28 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
     KaijuDataBuilder getData() {
         dataBuilder
+    }
+
+    def cleanup() {
+        dataBuilder.cleanupTrackedEntities()
+    }
+
+    private void restoreUser(User user) {
+        try (Connection conn = dataBuilder.rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "INSERT INTO users (id, email, role, created_at) VALUES (?, ?, ?, ?) " +
+                             "ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, role = EXCLUDED.role, created_at = EXCLUDED.created_at"
+             )) {
+            stmt.setObject(1, user.id())
+            stmt.setString(2, user.email())
+            stmt.setString(3, user.role().name())
+            if (user.createdAt() != null) {
+                stmt.setObject(4, user.createdAt())
+            } else {
+                stmt.setNull(4, Types.TIMESTAMP_WITH_TIMEZONE)
+            }
+            stmt.executeUpdate()
+        }
     }
 
     def "live Authentik endpoint publishes valid OpenID configuration and JWKS with RS256 key"() {
@@ -459,16 +484,14 @@ class AuthentikOidcIntegrationSpec extends Specification {
                 AdministrativeRegion
         )
         createdRegionId = regionResponse.body().id()
+        if (createdRegionId != null) {
+            dataBuilder.trackRegion(createdRegionId)
+        }
 
         then: "region creation is granted with 200 OK verifying system:admin permission"
         verifyAll {
             regionResponse.status == HttpStatus.OK
             createdRegionId != null
-        }
-
-        cleanup:
-        if (createdRegionId != null) {
-            administrativeRegionRepository.deleteById(createdRegionId)
         }
     }
 
@@ -600,6 +623,9 @@ class AuthentikOidcIntegrationSpec extends Specification {
                 AdministrativeRegion
         )
         createdRegionId = elevatedResponse.body().id()
+        if (createdRegionId != null) {
+            dataBuilder.trackRegion(createdRegionId)
+        }
 
         then: "access is immediately granted with 200 OK reflecting the updated database authority"
         verifyAll {
@@ -623,9 +649,6 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
         cleanup:
         userService.updateRole(victor.id(), UserRole.STANDARD_USER, TestPersonas.SARAH_ADMIN.id)
-        if (createdRegionId != null) {
-            administrativeRegionRepository.deleteById(createdRegionId)
-        }
     }
 
     def "unseeded Authentik user with admin group is JIT provisioned into PostgreSQL with mapped role on first presentation"() {
@@ -653,11 +676,9 @@ class AuthentikOidcIntegrationSpec extends Specification {
         }
 
         cleanup:
+        userRepository.findByEmail(garyEmail).ifPresent { userRepository.removeById(it.id()) }
         if (originalGary != null) {
-            userRepository.findByEmail(garyEmail).ifPresent { userRepository.removeById(it.id()) }
-            userRepository.save(new User(null, originalGary.email(), originalGary.role(), originalGary.createdAt()))
-        } else {
-            userRepository.findByEmail(garyEmail).ifPresent { userRepository.removeById(it.id()) }
+            restoreUser(originalGary)
         }
     }
 }

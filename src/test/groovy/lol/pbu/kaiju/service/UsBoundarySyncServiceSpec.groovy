@@ -21,7 +21,9 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
+import java.sql.Types
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -44,6 +46,140 @@ class UsBoundarySyncServiceSpec extends Specification {
     AdministrativeRegionService administrativeRegionService
 
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326)
+
+    private Map<String, Object> coloradoSnapshot
+    private Set<UUID> originalRegionIds = [] as Set
+    private Set<UUID> originalAuditLogIds = [] as Set
+
+    def setup() {
+        originalRegionIds = queryUuidList("SELECT id FROM administrative_regions") as Set
+        originalAuditLogIds = queryUuidList("SELECT id FROM administrative_region_audit_logs") as Set
+        coloradoSnapshot = snapshotColorado()
+    }
+
+    def cleanup() {
+        List<UUID> addedAuditLogIds = queryUuidList("SELECT id FROM administrative_region_audit_logs")
+                .findAll { !originalAuditLogIds.contains(it) }
+        executeBatchById("DELETE FROM administrative_region_audit_logs WHERE id = ?", addedAuditLogIds)
+
+        List<UUID> addedRegionIds = queryUuidList("SELECT id FROM administrative_regions")
+                .findAll { !originalRegionIds.contains(it) }
+        if (!addedRegionIds.isEmpty()) {
+            executeBatchById("UPDATE administrative_regions SET parent_region_id = NULL WHERE id = ?", addedRegionIds)
+            executeBatchById("DELETE FROM administrative_regions WHERE id = ?", addedRegionIds)
+        }
+
+        restoreColorado()
+    }
+
+    private Map<String, Object> snapshotColorado() {
+        String sql = """
+                SELECT name, parent_region_id, ST_AsEWKB(geom::geometry) AS geom_ewkb,
+                       level, country_code, state_code, time_zone, area_sq_m
+                FROM administrative_regions
+                WHERE geoid = '08'
+            """
+        return querySql(sql) { ResultSet rs -> readColoradoRow(rs) }
+    }
+
+    private Map<String, Object> readColoradoRow(ResultSet rs) {
+        if (!rs.next()) {
+            return null
+        }
+        return [
+                name          : rs.getString("name"),
+                parentRegionId: rs.getObject("parent_region_id", UUID.class),
+                geomEwkb      : rs.getBytes("geom_ewkb"),
+                level         : rs.getObject("level", Integer.class),
+                countryCode   : rs.getString("country_code"),
+                stateCode     : rs.getString("state_code"),
+                timeZone      : rs.getString("time_zone"),
+                areaSqM       : rs.getObject("area_sq_m", Double.class)
+        ]
+    }
+
+    private void restoreColorado() {
+        if (coloradoSnapshot == null) {
+            return
+        }
+        jdbcOperations.execute { status ->
+            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
+            String sql = """
+                UPDATE administrative_regions
+                SET name = ?,
+                    parent_region_id = ?,
+                    geom = ST_GeomFromEWKB(?)::geography,
+                    level = ?,
+                    country_code = ?,
+                    state_code = ?,
+                    time_zone = ?,
+                    area_sq_m = ?
+                WHERE geoid = '08'
+            """
+            conn.prepareStatement(sql).withCloseable { stmt ->
+                stmt.setString(1, (String) coloradoSnapshot.name)
+                if (coloradoSnapshot.parentRegionId != null) {
+                    stmt.setObject(2, coloradoSnapshot.parentRegionId)
+                } else {
+                    stmt.setNull(2, Types.OTHER)
+                }
+                stmt.setBytes(3, (byte[]) coloradoSnapshot.geomEwkb)
+                if (coloradoSnapshot.level != null) {
+                    stmt.setInt(4, (Integer) coloradoSnapshot.level)
+                } else {
+                    stmt.setNull(4, Types.INTEGER)
+                }
+                stmt.setString(5, (String) coloradoSnapshot.countryCode)
+                stmt.setString(6, (String) coloradoSnapshot.stateCode)
+                stmt.setString(7, (String) coloradoSnapshot.timeZone)
+                if (coloradoSnapshot.areaSqM != null) {
+                    stmt.setDouble(8, (Double) coloradoSnapshot.areaSqM)
+                } else {
+                    stmt.setNull(8, Types.DOUBLE)
+                }
+                stmt.executeUpdate()
+            }
+        }
+    }
+
+    private List<UUID> queryUuidList(String sql) {
+        return querySql(sql) { ResultSet rs -> collectUuids(rs) }
+    }
+
+    private List<UUID> collectUuids(ResultSet rs) {
+        List<UUID> ids = []
+        while (rs.next()) {
+            ids.add(rs.getObject(1, UUID.class))
+        }
+        return ids
+    }
+
+    private <T> T querySql(String sql, Closure<T> rowMapper) {
+        return jdbcOperations.execute { status ->
+            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
+            conn.prepareStatement(sql).withCloseable { stmt ->
+                stmt.executeQuery().withCloseable { rs ->
+                    rowMapper.call(rs)
+                }
+            }
+        }
+    }
+
+    private void executeBatchById(String sql, Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return
+        }
+        jdbcOperations.execute { status ->
+            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
+            conn.prepareStatement(sql).withCloseable { stmt ->
+                for (UUID id : ids) {
+                    stmt.setObject(1, id)
+                    stmt.addBatch()
+                }
+                stmt.executeBatch()
+            }
+        }
+    }
 
     private UsBoundarySyncService buildSyncService(StubHttpClient stubClient) {
         BoundaryIngestionService ingestionService = new BoundaryIngestionService(

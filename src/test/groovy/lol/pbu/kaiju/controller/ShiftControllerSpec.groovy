@@ -447,7 +447,11 @@ class ShiftControllerSpec extends BaseControllerSpec {
 
     def "UPDATE | should successfully update an existing shift when called by admin"() {
         given: "an existing shift's details"
-        UUID id = getAnyShiftId()
+        def shift = track(dataBuilder.shift()
+                .forProject(getRandomProject())
+                .asVirtual()
+                .persist())
+        UUID id = shift.id()
         def newStart = OffsetDateTime.now().plusDays(1)
         def newEnd = newStart.plusHours(4)
         def updateRequest = new UpdateShiftRequest(true, null, newStart, newEnd, null)

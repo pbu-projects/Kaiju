@@ -34,7 +34,7 @@ class AdministrativeRegionSecurityIntegrationSpec extends BaseControllerSpec {
                 new Coordinate(-105.0, 39.0)
         ]
         def geom = geometryFactory.createPolygon(coords)
-        return administrativeRegionRepository.save(new AdministrativeRegion(null, name, null, geom))
+        return track(administrativeRegionRepository.save(new AdministrativeRegion(null, name, null, geom)))
     }
 
     /********** 401 UNAUTHORIZED Tests **********/
@@ -237,6 +237,9 @@ class AdministrativeRegionSecurityIntegrationSpec extends BaseControllerSpec {
 
         then: "the response is 200 OK with fully serialized GeoJSON geometry"
         Map body = response.body()
+        if (body?.id != null) {
+            trackRegion(UUID.fromString(body.id.toString()))
+        }
         verifyAll {
             response.status == HttpStatus.OK
             body.id != null
