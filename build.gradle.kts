@@ -301,6 +301,8 @@ testCompilationAndExecutionTasks.forEach { taskName ->
 }
 
 tasks.named<Test>("test") {
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceAtLeast(1)
+
     testLogging {
         events("failed", "standardError", "standardOut")
         exceptionFormat = TestExceptionFormat.FULL

@@ -176,7 +176,7 @@ class OrganizationControllerSpec extends BaseControllerSpec {
 
     def "READ | should retrieve an existing organization by ID"() {
         given: "an existing organization"
-        def org = organizationRepository.save(new Organization(null, "Test Organization Read", "https://example.com", null, true, UNVERIFIED, null, []))
+        def org = track(organizationRepository.save(new Organization(null, "Test Organization Read", "https://example.com", null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
 
         when: "the organization is requested by its ID via HTTP GET"
@@ -203,7 +203,7 @@ class OrganizationControllerSpec extends BaseControllerSpec {
 
     def "UPDATE | should successfully update an existing organization"() {
         given: "an existing organization"
-        def org = organizationRepository.save(new Organization(null, "Original Org Name", "https://example.com", null, true, UNVERIFIED, null, []))
+        def org = track(organizationRepository.save(new Organization(null, "Original Org Name", "https://example.com", null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
         def newName = "Updated ${faker.company().name()}"
         def newUrl = "https://${faker.internet().domainName()}"
@@ -246,7 +246,7 @@ class OrganizationControllerSpec extends BaseControllerSpec {
     @Unroll
     def "UPDATE | should fail to update organization with invalid data: #testCase"(String testCase, Map payload) {
         given: "an existing organization"
-        def org = organizationRepository.save(new Organization(null, "Valid Org For Update", "https://example.com", null, true, UNVERIFIED, null, []))
+        def org = track(organizationRepository.save(new Organization(null, "Valid Org For Update", "https://example.com", null, true, UNVERIFIED, null, [])))
 
         when: "an update with invalid data is attempted via HTTP PUT"
         client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${org.id()}", payload)), Organization)
@@ -266,7 +266,7 @@ class OrganizationControllerSpec extends BaseControllerSpec {
     @Unroll
     def "UPDATE | should prevent mass assignment vulnerabilities: #testCase"(String testCase, Map payload, boolean shouldNameChange, VerificationStatus expectedStatus) {
         given: "an existing organization"
-        def org = organizationRepository.save(new Organization(null, "Original Name", "https://example.com", null, true, UNVERIFIED, null, []))
+        def org = track(organizationRepository.save(new Organization(null, "Original Name", "https://example.com", null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
 
         when: "an update is submitted via HTTP PUT"

@@ -1,6 +1,6 @@
 datasources:
   default:
-    url: jdbc:tc:postgis:15-3.5:///volunteer_monster
+    url: jdbc:tc:postgis:15-3.5:///volunteer_monster?TC_DAEMON=true
     driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
     db-type: postgres
 

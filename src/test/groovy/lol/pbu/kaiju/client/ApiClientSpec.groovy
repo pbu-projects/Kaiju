@@ -162,9 +162,14 @@ class ApiClientSpec extends BaseControllerSpec {
         given: "a logged in global admin"
         loginAs(TestPersonas.SARAH_ADMIN)
         CreateTagRequest createRequest = new CreateTagRequest("client-tag-test")
+        Tag createdTag = null
+        boolean tagDeleted = false
 
         when: "creating a new tag"
-        Tag createdTag = defaultApi.addTag(createRequest)
+        createdTag = defaultApi.addTag(createRequest)
+        if (createdTag?.id != null) {
+            trackTag(createdTag.id)
+        }
 
         then: "the tag is created with valid id"
         verifyAll(createdTag) {
@@ -194,12 +199,18 @@ class ApiClientSpec extends BaseControllerSpec {
 
         when: "deleting the tag"
         defaultApi.deleteTag(createdTag.id)
+        tagDeleted = true
         CursoredPageTag tagsAfterDelete = defaultApi.getTags(null)
 
         then: "the deleted tag is gone"
         verifyAll(tagsAfterDelete) {
             it != null
             !content.any { it.id == createdTag.id }
+        }
+
+        cleanup:
+        if (createdTag?.id != null && !tagDeleted) {
+            defaultApi.deleteTag(createdTag.id)
         }
     }
 
