@@ -64,7 +64,7 @@ When a big event or storm brings thousands of volunteers to the site at the same
 
 - **App Framework**: [Micronaut 5](https://micronaut.io/) (Java 25)
 - **Testing**: [Spock](https://spockframework.org/) and [Testcontainers](https://testcontainers.com/) with real PostgreSQL and PostGIS databases. See [Testing Guidelines](./TESTING.md).
-- **Database**: PostgreSQL and PostGIS using [Flyway](https://documentation.red-gate.com/fd) and [HikariCP](https://micronaut-projects.github.io/micronaut-sql/latest/guide/index.html#jdbc). See [Database Schema](./database/DB.md) and [Platform Architecture Guide](./src/docs/asciidoc/architecture.adoc).
+- **Database**: PostgreSQL and PostGIS using [Flyway](https://documentation.red-gate.com/fd) and [HikariCP](https://micronaut-projects.github.io/micronaut-sql/latest/guide/index.html#jdbc). See [Tables, Spatial Data & Search](./database/README.md) and [Platform Architecture Guide](./src/docs/asciidoc/architecture.adoc).
 - **Sign-In & Security**: [Micronaut Security](https://micronaut-projects.github.io/micronaut-security/latest/guide/index.html) login tokens with [authentik](https://goauthentik.io/).
 - **Data & Checks**: Java 25 Records with [Micronaut Serialization](https://micronaut-projects.github.io/micronaut-serialization/latest/guide/) and [Jakarta Validation](https://micronaut-projects.github.io/micronaut-validation/latest/guide/).
 - **Build Tools**: Gradle with [Micronaut AOT](https://micronaut-projects.github.io/micronaut-aot/latest/guide/) and [GraalVM](https://graalvm.github.io/native-build-tools/latest/gradle-plugin.html).
