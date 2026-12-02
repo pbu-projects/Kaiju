@@ -31,12 +31,14 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Join("organization")
     @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
+    @Join(value = "boundaries", type = LEFT_FETCH)
     @NonNull
     Optional<Project> findById(@NonNull UUID id);
 
     @Join("organization")
     @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
+    @Join(value = "boundaries", type = LEFT_FETCH)
     @NonNull
     Optional<Project> findByIdAndDeletedAtIsNull(@NonNull UUID id);
 
@@ -125,6 +127,12 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
 
     @Query("INSERT INTO project_locations (project_id, location_id) VALUES (:projectId, :locationId) ON CONFLICT DO NOTHING")
     void addProjectLocation(@NonNull UUID projectId, @NonNull UUID locationId);
+
+    @Query("DELETE FROM project_boundaries WHERE project_id = :projectId")
+    void deleteProjectBoundaries(@NonNull UUID projectId);
+
+    @Query("INSERT INTO project_boundaries (project_id, boundary_id) VALUES (:projectId, :boundaryId) ON CONFLICT DO NOTHING")
+    void addProjectBoundary(@NonNull UUID projectId, @NonNull UUID boundaryId);
 
     long removeById(@NonNull UUID id);
 }

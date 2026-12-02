@@ -2026,6 +2026,18 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         dataBuilder.regionUser().asRegionAgent(memberAgent, regionA).persist()
         dataBuilder.organizationUser().asOrgMember(memberAgent, org).persist()
 
+        def managerAgent = saveUser(UserRole.REGION_AGENT)
+        dataBuilder.regionUser().asRegionAgent(managerAgent, regionA).persist()
+        dataBuilder.organizationUser().asOrgManager(managerAgent, org).persist()
+
+        def memberDirector = saveUser(UserRole.REGION_DIRECTOR)
+        dataBuilder.regionUser().asRegionDirector(memberDirector, regionA).persist()
+        dataBuilder.organizationUser().asOrgMember(memberDirector, org).persist()
+
+        def managerDirector = saveUser(UserRole.REGION_DIRECTOR)
+        dataBuilder.regionUser().asRegionDirector(managerDirector, regionA).persist()
+        dataBuilder.organizationUser().asOrgManager(managerDirector, org).persist()
+
         def outsideLoc = dataBuilder.location()
                 .withName("Wyoming Site")
                 .withAddress("100 Pine St", "Laramie", "WY", "82070", "US")
@@ -2056,6 +2068,9 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
                 agent                  : agent,
                 director               : director,
                 memberAgent            : memberAgent,
+                managerAgent           : managerAgent,
+                memberDirector         : memberDirector,
+                managerDirector        : managerDirector,
                 outsidePhysicalProject : outsidePhysicalProject,
                 virtualProjectInRegionA: virtualProjectInRegionA
         ]
@@ -2084,19 +2099,40 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         "director" | "director"
     }
 
-    def "member region agent without org manager privileges is denied creating an out-of-region physical project"() {
-        given: "a region agent who is an org member and a physical project outside their region"
+    @Unroll
+    def "org-affiliated #actorLabel creates an out-of-region physical project as PENDING"() {
+        given: "a regional admin with org affiliation and a physical project outside their assigned region"
         def fixtures = persistRegionAgentBoundaryFixtures()
+        def actorId = (fixtures[actorKey] as User).id()
+
+        expect:
+        service.evaluateProjectCreationByUser(actorId, fixtures.outsidePhysicalProject) == ProjectStatus.PENDING
+
+        where:
+        actorLabel                  | actorKey
+        "org member region agent"   | "memberAgent"
+        "org manager region agent"  | "managerAgent"
+        "org member region director"| "memberDirector"
+        "org manager region director"| "managerDirector"
+    }
+
+    @Unroll
+    def "non-member #actorLabel is denied creating an out-of-region physical project"() {
+        given: "a regional admin without org affiliation and a physical project outside their assigned region"
+        def fixtures = persistRegionAgentBoundaryFixtures()
+        def actorId = (fixtures[actorKey] as User).id()
 
         when:
-        service.evaluateProjectCreationByUser((fixtures.memberAgent as User).id(), fixtures.outsidePhysicalProject)
+        service.evaluateProjectCreationByUser(actorId, fixtures.outsidePhysicalProject)
 
         then:
         HttpStatusException boundaryEx = thrown()
-        verifyAll(boundaryEx) {
-            status == HttpStatus.FORBIDDEN
-            message == "Region Agents cannot post outside their boundaries without Org Manager privileges"
-        }
+        boundaryEx.status == HttpStatus.FORBIDDEN
+
+        where:
+        actorLabel        | actorKey
+        "region agent"    | "agent"
+        "region director" | "director"
     }
 
     def "authorizeSystemAdmin allows a global admin"() {
@@ -2716,6 +2752,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         verifyAll {
             !auth.isGlobalAdmin()
             !auth.isRegionalAdmin()
+            auth.isOrgMember()
             !auth.inAssignedRegion()
         }
         0 * mockQueryRepo.areAllPointsInAgentAssignedRegion(*_)

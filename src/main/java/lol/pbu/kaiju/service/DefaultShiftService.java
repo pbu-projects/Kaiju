@@ -92,7 +92,9 @@ public class DefaultShiftService implements ShiftService {
         List<Tag> tags = resolveTags(shift.tags());
 
         Shift toSave = shift.withCreationDetails(project, location, tags);
-        return shiftRepository.save(toSave);
+        Shift saved = shiftRepository.save(toSave);
+        syncShiftTags(saved.id(), tags, false);
+        return saved;
     }
 
     @Override
@@ -111,7 +113,19 @@ public class DefaultShiftService implements ShiftService {
         List<Tag> tags = resolveTags(shift.tags());
 
         Shift safeUpdate = existing.withUpdatedDetails(shift, location, tags);
-        return shiftRepository.update(safeUpdate);
+        Shift updated = shiftRepository.update(safeUpdate);
+        syncShiftTags(id, tags, true);
+        return updated;
+    }
+
+    private void syncShiftTags(UUID shiftId, List<Tag> tags, boolean replaceExisting) {
+        if (replaceExisting) {
+            shiftRepository.deleteShiftTags(shiftId);
+        }
+        tags.stream()
+                .map(Tag::id)
+                .filter(Objects::nonNull)
+                .forEach(tagId -> shiftRepository.addShiftTag(shiftId, tagId));
     }
 
     @Override
@@ -169,8 +183,7 @@ public class DefaultShiftService implements ShiftService {
             return project.locations().stream()
                     .anyMatch(loc -> Objects.equals(loc.id(), locationId));
         }
-        return !projectRepository.hasAnyProjectLocation(project.id())
-                || projectRepository.hasProjectLocation(project.id(), locationId);
+        return projectRepository.hasProjectLocation(project.id(), locationId);
     }
 
     @Nullable

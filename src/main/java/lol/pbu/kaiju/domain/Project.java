@@ -183,6 +183,23 @@ public record Project(
         );
     }
 
+    public Project withBoundaries(@NotNull List<Boundary> newBoundaries) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                newBoundaries
+        );
+    }
+
     public Project withCreationDetails(
             @NotNull Organization newOrganization,
             @Nullable AdministrativeRegion newManagingRegion,

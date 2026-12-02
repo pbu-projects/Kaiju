@@ -22,6 +22,8 @@ import lol.pbu.kaiju.model.AuditAction
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
+import lol.pbu.kaiju.repository.BoundaryRepository
+import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.OrganizationRepository
 import lol.pbu.kaiju.repository.ProjectAuditLogRepository
 import lol.pbu.kaiju.repository.ProjectRepository
@@ -65,6 +67,12 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     @Inject
     AdministrativeRegionRepository administrativeRegionRepository
+
+    @Inject
+    LocationRepository locationRepository
+
+    @Inject
+    BoundaryRepository boundaryRepository
 
     @Shared
     Faker faker = new Faker()
@@ -163,59 +171,114 @@ class ProjectControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "CREATE | keeps child location and boundary IDs null when creating a project"() {
-        given: "a project create request with child locations and boundaries"
+    def "CREATE | persists child locations and boundaries with server-generated IDs and ignores client-supplied IDs"() {
+        given: "a project create payload including client-supplied child location and boundary IDs"
         def org = getRandomOrganization()
-        def locRequest = new ProjectLocationRequest(
-                "Mass Assign Loc",
-                "123 St",
-                "Denver",
-                "CO",
-                "80202",
-                "US",
-                -104.9903,
-                39.7392
-        )
-        def bndRequest = new ProjectBoundaryRequest(
-                "Mass Assign Bnd",
-                [
-                        new Coordinates(-105.0, 39.0),
-                        new Coordinates(-104.0, 39.0),
-                        new Coordinates(-104.0, 40.0),
-                        new Coordinates(-105.0, 39.0)
-                ]
-        )
-        def request = new CreateProjectRequest(
-                org.id(),
-                null,
-                "Mass Assignment Project",
-                "Description for mass assignment immunity test exceeding 20 chars.",
-                STANDARD,
-                DRAFT,
-                [locRequest],
-                [bndRequest]
-        )
+        UUID clientSuppliedLocId = UUID.randomUUID()
+        UUID clientSuppliedBndId = UUID.randomUUID()
+        Map payload = [
+                organizationId: org.id(),
+                title         : "Mass Assignment Project",
+                description   : "Description for mass assignment immunity test exceeding 20 chars.",
+                projectType   : "STANDARD",
+                status        : "DRAFT",
+                locations     : [[
+                        id         : clientSuppliedLocId,
+                        name       : "Mass Assign Loc",
+                        addressLine: "123 St",
+                        city       : "Denver",
+                        stateProvince: "CO",
+                        postalCode : "80202",
+                        countryCode: "US",
+                        longitude  : -104.9903,
+                        latitude   : 39.7392
+                ]],
+                boundaries    : [[
+                        id         : clientSuppliedBndId,
+                        name       : "Mass Assign Bnd",
+                        coordinates: [
+                                [longitude: -105.0, latitude: 39.0],
+                                [longitude: -104.0, latitude: 39.0],
+                                [longitude: -104.0, latitude: 40.0],
+                                [longitude: -105.0, latitude: 39.0]
+                        ]
+                ]]
+        ]
 
         when: "submitting the project via HTTP POST"
-        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project)
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", payload)), Project)
         Project saved = track(response.body())
 
-        then: "the project is persisted with generated ID"
+        then: "the project, location, and boundary are persisted with server-generated IDs"
+        def fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${saved.id()}")), Project).body()
+        def dbProject = projectRepository.findById(saved.id()).orElse(null)
         verifyAll {
             response.status == HttpStatus.OK
             saved.id() != null
-        }
-
-        and: "child locations and boundaries enforce mass-assignment immunity with server-managed null IDs"
-        verifyAll {
-            saved.locations() != null
-            saved.locations().size() == 1
-            saved.locations()[0].id() == null
+            saved.locations()?.size() == 1
+            saved.locations()[0].id() != null
+            saved.locations()[0].id() != clientSuppliedLocId
             saved.locations()[0].name() == "Mass Assign Loc"
-            saved.boundaries() != null
-            saved.boundaries().size() == 1
-            saved.boundaries()[0].id() == null
+            saved.boundaries()?.size() == 1
+            saved.boundaries()[0].id() != null
+            saved.boundaries()[0].id() != clientSuppliedBndId
             saved.boundaries()[0].name() == "Mass Assign Bnd"
+            fetched.locations()?.size() == 1
+            fetched.locations()[0].id() == saved.locations()[0].id()
+            fetched.boundaries()?.size() == 1
+            fetched.boundaries()[0].id() == saved.boundaries()[0].id()
+            dbProject != null
+            dbProject.locations()?.size() == 1
+            dbProject.locations()[0].id() == saved.locations()[0].id()
+            dbProject.boundaries()?.size() == 1
+            dbProject.boundaries()[0].id() == saved.boundaries()[0].id()
+        }
+    }
+
+    def "CREATE | persists multiple locations and boundaries without duplication on GET /projects/{id}"() {
+        given: "a project create request with two locations and two boundaries"
+        def org = getRandomOrganization()
+        def loc1 = new ProjectLocationRequest("Loc One", "100 Main St", "Denver", "CO", "80202", "US", -104.9903d, 39.7392d)
+        def loc2 = new ProjectLocationRequest("Loc Two", "200 Oak St", "Denver", "CO", "80203", "US", -104.9850d, 39.7435d)
+        def bnd1 = new ProjectBoundaryRequest("Bnd One", [
+                new Coordinates(-105.0, 39.0),
+                new Coordinates(-104.0, 39.0),
+                new Coordinates(-104.0, 40.0),
+                new Coordinates(-105.0, 39.0)
+        ])
+        def bnd2 = new ProjectBoundaryRequest("Bnd Two", [
+                new Coordinates(-105.2, 39.5),
+                new Coordinates(-104.8, 39.5),
+                new Coordinates(-104.8, 39.9),
+                new Coordinates(-105.2, 39.5)
+        ])
+        def request = createProjectRequest(
+                org.id(),
+                "Multi Child Project ${faker.number().digits(5)}",
+                "Description with at least twenty characters here.",
+                STANDARD,
+                DRAFT,
+                null,
+                [loc1, loc2],
+                [bnd1, bnd2]
+        )
+
+        when: "creating the project and reading it back via GET /projects/{id}"
+        Project saved = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project).body())
+        Project fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${saved.id()}")), Project).body()
+        Project dbProject = projectRepository.findById(saved.id()).orElse(null)
+
+        then: "exactly two locations and two boundaries are persisted and returned without cartesian duplicates"
+        verifyAll {
+            saved.locations()*.name().toSet() == ["Loc One", "Loc Two"].toSet()
+            saved.boundaries()*.name().toSet() == ["Bnd One", "Bnd Two"].toSet()
+            fetched.locations().size() == 2
+            fetched.locations()*.name().toSet() == ["Loc One", "Loc Two"].toSet()
+            fetched.boundaries().size() == 2
+            fetched.boundaries()*.name().toSet() == ["Bnd One", "Bnd Two"].toSet()
+            dbProject != null
+            dbProject.locations().size() == 2
+            dbProject.boundaries().size() == 2
         }
     }
 
@@ -238,12 +301,19 @@ class ProjectControllerSpec extends BaseControllerSpec {
         def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project)
         Project saved = track(response.body())
 
-        then: "the inline location receives the PostGIS boundary timezone"
+        then: "the inline location is persisted with the PostGIS boundary timezone"
+        def fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${saved.id()}")), Project).body()
+        def dbProject = projectRepository.findById(saved.id()).orElse(null)
         verifyAll {
             response.status == HttpStatus.OK
-            saved.locations() != null
-            saved.locations().size() == 1
+            saved.locations()?.size() == 1
+            saved.locations()[0].id() != null
             saved.locations()[0].timezone() == "America/Denver"
+            fetched.locations()?.size() == 1
+            fetched.locations()[0].timezone() == "America/Denver"
+            dbProject != null
+            dbProject.locations()?.size() == 1
+            dbProject.locations()[0].timezone() == "America/Denver"
         }
     }
 
@@ -268,19 +338,24 @@ class ProjectControllerSpec extends BaseControllerSpec {
         def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project)
         Project saved = track(response.body())
 
-        then: "the expected timezone is applied"
+        then: "the expected timezone is persisted and returned"
+        def fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${saved.id()}")), Project).body()
         verifyAll {
             response.status == HttpStatus.OK
-            saved.locations() != null
-            saved.locations().size() == 1
+            saved.locations()?.size() == 1
+            saved.locations()[0].id() != null
             saved.locations()[0].timezone() == expectedTimezone
+            fetched.locations()?.size() == 1
+            fetched.locations()[0].timezone() == expectedTimezone
         }
 
         where:
-        scenario                                    | city     | state | postalCode | countryCode | longitude | latitude | requestedTimezone || expectedTimezone
-        "outside boundaries without fallback"       | "London" | null  | "SW1A 2AA" | "GB"        | -0.1276d  | 51.5072d | null              || null
-        "outside boundaries with explicit fallback" | "London" | null  | "SW1A 2AA" | "GB"        | -0.1276d  | 51.5072d | "Europe/London"   || "Europe/London"
-        "inside boundary overrides explicit fallback" | "Denver" | "CO" | "80202"    | "US"        | -104.9903d | 39.7392d | "America/Chicago" || "America/Denver"
+        scenario                                      | city     | state | postalCode | countryCode | longitude  | latitude | requestedTimezone || expectedTimezone
+        "outside boundaries without fallback"         | "London" | null  | "SW1A 2AA" | "GB"        | -0.1276d   | 51.5072d | null              || null
+        "outside boundaries with blank fallback"      | "London" | null  | "SW1A 2AA" | "GB"        | -0.1276d   | 51.5072d | "   "             || null
+        "outside boundaries with explicit fallback"   | "London" | null  | "SW1A 2AA" | "GB"        | -0.1276d   | 51.5072d | "Europe/London"   || "Europe/London"
+        "inside boundary overrides explicit fallback" | "Denver" | "CO"  | "80202"    | "US"        | -104.9903d | 39.7392d | "America/Chicago" || "America/Denver"
+        "inside boundary normalizes blank fallback"   | "Denver" | "CO"  | "80202"    | "US"        | -104.9903d | 39.7392d | "   "             || "America/Denver"
     }
 
     def "CREATE | should fail when boundaries list is empty (Issue #41)"() {
@@ -2769,6 +2844,143 @@ class ProjectControllerSpec extends BaseControllerSpec {
             dbProject.title() == "Active Director Protected Project"
             dbProject.locations().size() == 1
             dbProject.locations()[0].id() == denverLoc.id()
+        }
+    }
+
+    @Unroll
+    def "UPDATE | preserves ACTIVE status and avoids duplicating locations when resending unchanged locations with #tzCase"() {
+        given: "an ACTIVE project outside org regional auto-approval with an inline Denver location"
+        def org = dataBuilder.organization().withName("Unchanged Loc Org").asPublic().unverified().persist()
+        def locReq = new ProjectLocationRequest(
+                "Stable Denver Site",
+                "1600 Stout St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d
+        )
+        Project created = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(
+                        org.id(),
+                        "Stable Active Project ${faker.number().digits(5)}",
+                        "Description with at least twenty characters here.",
+                        STANDARD,
+                        PENDING,
+                        null,
+                        [locReq]
+                ))),
+                Project
+        ).body())
+        Project approved = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${created.id()}/status", "")), Project).body()
+        assert approved.status() == ACTIVE
+        UUID initialLocId = created.locations()[0].id()
+        UUID initialBndId = created.boundaries()[0].id()
+        long locationCountBefore = locationRepository.count()
+        long boundaryCountBefore = boundaryRepository.count()
+
+        and: "an update request resending the identical location and boundary"
+        def resendLocReq = new ProjectLocationRequest(
+                "Stable Denver Site",
+                "1600 Stout St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                submittedTimezone
+        )
+        def updateRequest = updateProjectRequest(
+                org.id(),
+                "Updated Title Only ${faker.number().digits(5)}",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                null,
+                [resendLocReq]
+        )
+
+        when: "updating the project via HTTP PUT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${created.id()}", updateRequest)), Project)
+        Project updated = response.body()
+
+        then: "status remains ACTIVE, IDs are reused, and no duplicate location or boundary rows are created"
+        def fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${created.id()}")), Project).body()
+        verifyAll {
+            response.status == HttpStatus.OK
+            updated.status() == ACTIVE
+            updated.locations().size() == 1
+            updated.locations()[0].id() == initialLocId
+            updated.boundaries().size() == 1
+            updated.boundaries()[0].id() == initialBndId
+            fetched.status() == ACTIVE
+            fetched.locations().size() == 1
+            fetched.locations()[0].id() == initialLocId
+            fetched.boundaries().size() == 1
+            fetched.boundaries()[0].id() == initialBndId
+            locationRepository.count() == locationCountBefore
+            boundaryRepository.count() == boundaryCountBefore
+        }
+
+        where:
+        tzCase              | submittedTimezone
+        "omitted timezone"  | null
+        "blank timezone"    | "   "
+        "resolved timezone" | "America/Denver"
+    }
+
+    def "UPDATE | persists replaced boundaries in PostgreSQL and returns them on GET /projects/{id}"() {
+        given: "an existing project created with an initial boundary"
+        def org = getRandomOrganization()
+        Project created = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(
+                        org.id(),
+                        "Boundary Update Project ${faker.number().digits(5)}"
+                ))),
+                Project
+        ).body())
+        UUID initialBoundaryId = created.boundaries()[0].id()
+
+        and: "an update request with a new boundary"
+        def newBoundary = new ProjectBoundaryRequest(
+                "Replaced Boundary",
+                [
+                        new Coordinates(-105.2, 39.4),
+                        new Coordinates(-104.6, 39.4),
+                        new Coordinates(-104.6, 39.9),
+                        new Coordinates(-105.2, 39.4)
+                ]
+        )
+        def updateRequest = updateProjectRequest(
+                org.id(),
+                "Updated Boundary Title",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                null,
+                null,
+                [newBoundary]
+        )
+
+        when: "updating the project via HTTP PUT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${created.id()}", updateRequest)), Project)
+        Project updated = response.body()
+
+        then: "the new boundary is persisted and returned via GET /projects/{id}"
+        def fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${created.id()}")), Project).body()
+        def dbProject = projectRepository.findById(created.id()).orElse(null)
+        verifyAll {
+            response.status == HttpStatus.OK
+            updated.boundaries().size() == 1
+            updated.boundaries()[0].id() != null
+            updated.boundaries()[0].id() != initialBoundaryId
+            updated.boundaries()[0].name() == "Replaced Boundary"
+            fetched.boundaries().size() == 1
+            fetched.boundaries()[0].id() == updated.boundaries()[0].id()
+            fetched.boundaries()[0].name() == "Replaced Boundary"
+            dbProject != null
+            dbProject.boundaries().size() == 1
+            dbProject.boundaries()[0].id() == updated.boundaries()[0].id()
         }
     }
 }

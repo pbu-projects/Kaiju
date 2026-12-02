@@ -16,16 +16,25 @@ public final class LocationTimezones {
     }
 
     @Nullable
+    public static String normalizeTimezone(@Nullable String timezone) {
+        if (timezone == null || timezone.isBlank()) {
+            return null;
+        }
+        return timezone.trim();
+    }
+
+    @Nullable
     public static String resolveTimezone(
             LocationRepository locationRepository,
             @Nullable Point point,
             @Nullable String fallbackTimezone
     ) {
+        String normalizedFallback = normalizeTimezone(fallbackTimezone);
         if (point == null) {
-            return fallbackTimezone;
+            return normalizedFallback;
         }
         return locationRepository.findTimezoneByPoint(point)
-                .orElse(fallbackTimezone);
+                .orElse(normalizedFallback);
     }
 
     public static Location withResolvedTimezone(LocationRepository locationRepository, Location location) {

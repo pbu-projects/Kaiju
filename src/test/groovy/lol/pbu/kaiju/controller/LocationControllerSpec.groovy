@@ -275,6 +275,42 @@ class LocationControllerSpec extends BaseControllerSpec {
         }
     }
 
+    def "CREATE | normalizes blank timezone to PostGIS lookup and trims padded timezone"() {
+        given: "a Denver request with blank timezone and a London request with padded timezone"
+        def blankTzRequest = new CreateLocationRequest(
+                "Blank TZ ${faker.company().name()}",
+                "1600 Glenarm Pl",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903,
+                39.7392,
+                "   "
+        )
+        def paddedTzRequest = new CreateLocationRequest(
+                "Padded TZ ${faker.company().name()}",
+                "10 Downing St",
+                "London",
+                null,
+                "SW1A 2AA",
+                "GB",
+                -0.1276,
+                51.5072,
+                "  Europe/London  "
+        )
+
+        when: "creating both locations via HTTP POST"
+        Location denverSaved = track(client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, blankTzRequest)), Location).body())
+        Location londonSaved = track(client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, paddedTzRequest)), Location).body())
+
+        then: "blank timezone falls back to PostGIS lookup and padded timezone is trimmed"
+        verifyAll {
+            denverSaved.timezone() == "America/Denver"
+            londonSaved.timezone() == "Europe/London"
+        }
+    }
+
     /********** READ Tests **********/
 
     def "READ | should retrieve an existing location by ID"() {
@@ -432,6 +468,29 @@ class LocationControllerSpec extends BaseControllerSpec {
             result != null
             timezone() == "America/Denver"
         }
+    }
+
+    def "UPDATE | preserves existing timezone when blank timezone is sent with unchanged coordinates"() {
+        given: "an existing location in Denver with resolved timezone"
+        def request = new CreateLocationRequest("Blank Update TZ ${faker.company().name()}", "123 Main St", "Denver", "CO", "80202", "US", -104.9903, 39.7392)
+        Location created = track(client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, request)), Location).body())
+
+        when: "updating the location with blank timezone and unchanged coordinates"
+        def updateRequest = new UpdateLocationRequest(
+                "Blank Update TZ Renamed ${faker.company().name()}",
+                created.addressLine(),
+                created.city(),
+                created.stateProvince(),
+                created.postalCode(),
+                created.countryCode(),
+                -104.9903,
+                39.7392,
+                "   "
+        )
+        Location updated = client.exchange(asGlobalAdmin(HttpRequest.PUT("${BASE_PATH}/${created.id()}", updateRequest)), Location).body()
+
+        then: "existing timezone is preserved"
+        updated.timezone() == "America/Denver"
     }
 
     def "UPDATE | should apply explicit fallback timezone when moving to unmapped coordinates"() {

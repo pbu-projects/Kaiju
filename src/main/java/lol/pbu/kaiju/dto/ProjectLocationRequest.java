@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import lol.pbu.kaiju.util.LocationTimezones;
 
 /**
  * Location details sent inside a project create or update request.
@@ -52,6 +53,10 @@ public record ProjectLocationRequest(
         @Size(min = 1, max = 100, message = "Location timezone must be between 1 and 100 characters.")
         String timezone
 ) {
+    public ProjectLocationRequest {
+        timezone = LocationTimezones.normalizeTimezone(timezone);
+    }
+
     public ProjectLocationRequest(
             String name,
             String addressLine,

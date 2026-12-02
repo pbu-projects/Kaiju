@@ -15,6 +15,7 @@ import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.AuditAction;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
+import lol.pbu.kaiju.repository.BoundaryRepository;
 import lol.pbu.kaiju.repository.LocationRepository;
 import lol.pbu.kaiju.repository.OrganizationRepository;
 import lol.pbu.kaiju.repository.ProjectRepository;
@@ -23,13 +24,24 @@ import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.util.LocationTimezones;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+import org.locationtech.jts.geom.Geometry;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 
 @Singleton
 public class DefaultProjectService implements ProjectService {
@@ -45,6 +57,7 @@ public class DefaultProjectService implements ProjectService {
     private final AdministrativeRegionRepository administrativeRegionRepository;
     private final OrganizationRepository organizationRepository;
     private final LocationRepository locationRepository;
+    private final BoundaryRepository boundaryRepository;
     private final AuthorizationService authorizationService;
     private final AuditService auditService;
 
@@ -53,6 +66,7 @@ public class DefaultProjectService implements ProjectService {
             AdministrativeRegionRepository administrativeRegionRepository,
             OrganizationRepository organizationRepository,
             LocationRepository locationRepository,
+            BoundaryRepository boundaryRepository,
             AuthorizationService authorizationService,
             AuditService auditService
     ) {
@@ -60,6 +74,7 @@ public class DefaultProjectService implements ProjectService {
         this.administrativeRegionRepository = administrativeRegionRepository;
         this.organizationRepository = organizationRepository;
         this.locationRepository = locationRepository;
+        this.boundaryRepository = boundaryRepository;
         this.authorizationService = authorizationService;
         this.auditService = auditService;
     }
@@ -116,8 +131,11 @@ public class DefaultProjectService implements ProjectService {
 
         ProjectStatus initialStatus = authorizationService.evaluateProjectCreationByUser(actor, candidate, creationAuthority);
         Project saved = projectRepository.save(candidate.withStatus(initialStatus));
-        auditService.recordProjectAudit(saved, actor, AuditAction.CREATED);
-        return saved;
+        List<Location> persistedLocations = syncProjectLocations(saved.id(), project.locations(), domainLocations, List.of(), !domainLocations.isEmpty());
+        List<Boundary> persistedBoundaries = syncProjectBoundaries(saved.id(), project.boundaries(), domainBoundaries, List.of(), !domainBoundaries.isEmpty());
+        Project created = saved.withLocations(persistedLocations).withBoundaries(persistedBoundaries);
+        auditService.recordProjectAudit(created, actor, AuditAction.CREATED);
+        return created;
     }
 
     private AdministrativeRegion validateAndResolveManagingRegion(
@@ -155,8 +173,20 @@ public class DefaultProjectService implements ProjectService {
 
         List<Location> existingLocations = existing.locations() != null ? existing.locations() : List.of();
         List<Boundary> existingBoundaries = existing.boundaries() != null ? existing.boundaries() : List.of();
-        List<Location> domainLocations = project.locations() != null ? project.locations() : existingLocations;
-        List<Boundary> domainBoundaries = project.boundaries() != null ? project.boundaries() : existingBoundaries;
+        List<Location> domainLocations = resolveRequestedLocations(project.locations(), existingLocations);
+        List<Boundary> domainBoundaries = resolveRequestedBoundaries(project.boundaries(), existingBoundaries);
+        boolean locationsModified = areRelationsChanged(
+                project.locations(),
+                domainLocations,
+                existingLocations,
+                DefaultProjectService::samePersistedOrSemanticLocation
+        );
+        boolean boundariesModified = areRelationsChanged(
+                project.boundaries(),
+                domainBoundaries,
+                existingBoundaries,
+                DefaultProjectService::samePersistedOrSemanticBoundary
+        );
 
         Project candidate = existing.withUpdatedDetails(
                 targetOrg,
@@ -180,37 +210,234 @@ public class DefaultProjectService implements ProjectService {
                 actor,
                 existing,
                 candidate,
-                project.status()
+                project.status(),
+                locationsModified
         );
 
-        List<Location> syncedLocations = syncProjectLocations(id, project.locations(), domainLocations);
+        List<Location> syncedLocations = syncProjectLocations(
+                id,
+                project.locations(),
+                domainLocations,
+                existingLocations,
+                locationsModified
+        );
+        List<Boundary> syncedBoundaries = syncProjectBoundaries(
+                id,
+                project.boundaries(),
+                domainBoundaries,
+                existingBoundaries,
+                boundariesModified
+        );
         Project updated = projectRepository.update(
-                candidate.withLocations(syncedLocations).withStatus(newStatus)
+                candidate.withLocations(syncedLocations).withBoundaries(syncedBoundaries).withStatus(newStatus)
         );
 
         auditService.recordProjectAudit(updated, actor, AuditAction.EDITED);
         return updated;
     }
 
-    private List<Location> syncProjectLocations(
-            UUID projectId,
-            List<Location> requestedLocations,
-            List<Location> fallbackLocations
+    private List<Location> resolveRequestedLocations(
+            @Nullable List<Location> requestedLocations,
+            List<Location> existingLocations
     ) {
         if (requestedLocations == null) {
-            return fallbackLocations;
+            return existingLocations;
         }
-        List<Location> persistedLocations = requestedLocations.stream()
-                .map(loc -> loc.id() == null
-                        ? locationRepository.save(LocationTimezones.withResolvedTimezone(locationRepository, loc))
-                        : loc)
+        return matchExistingRelations(
+                requestedLocations,
+                existingLocations,
+                Location::id,
+                loc -> LocationTimezones.withResolvedTimezone(locationRepository, loc),
+                DefaultProjectService::sameSemanticLocation
+        );
+    }
+
+    private List<Boundary> resolveRequestedBoundaries(
+            @Nullable List<Boundary> requestedBoundaries,
+            List<Boundary> existingBoundaries
+    ) {
+        if (requestedBoundaries == null) {
+            return existingBoundaries;
+        }
+        return matchExistingRelations(
+                requestedBoundaries,
+                existingBoundaries,
+                Boundary::id,
+                UnaryOperator.identity(),
+                DefaultProjectService::sameSemanticBoundary
+        );
+    }
+
+    private <T> List<T> matchExistingRelations(
+            List<T> requested,
+            List<T> existing,
+            Function<T, UUID> idExtractor,
+            UnaryOperator<T> normalizer,
+            BiPredicate<T, T> semanticEquals
+    ) {
+        Set<Integer> usedIndices = new HashSet<>();
+        return requested.stream()
+                .map(item -> matchOrNormalize(item, existing, usedIndices, idExtractor, normalizer, semanticEquals))
                 .toList();
-        projectRepository.deleteProjectLocations(projectId);
-        persistedLocations.stream()
-                .map(Location::id)
+    }
+
+    private <T> T matchOrNormalize(
+            T item,
+            List<T> existing,
+            Set<Integer> usedIndices,
+            Function<T, UUID> idExtractor,
+            UnaryOperator<T> normalizer,
+            BiPredicate<T, T> semanticEquals
+    ) {
+        if (idExtractor.apply(item) != null) {
+            return item;
+        }
+        T normalized = normalizer.apply(item);
+        OptionalInt matchIndex = IntStream.range(0, existing.size())
+                .filter(idx -> !usedIndices.contains(idx))
+                .filter(idx -> semanticEquals.test(normalized, existing.get(idx)))
+                .findFirst();
+        if (matchIndex.isPresent()) {
+            int idx = matchIndex.getAsInt();
+            usedIndices.add(idx);
+            return existing.get(idx);
+        }
+        return normalized;
+    }
+
+    private <T> boolean areRelationsChanged(
+            @Nullable List<T> requested,
+            List<T> resolved,
+            List<T> existing,
+            BiPredicate<T, T> sameItem
+    ) {
+        if (requested == null) {
+            return false;
+        }
+        if (resolved.size() != existing.size()) {
+            return true;
+        }
+        Set<Integer> matchedIndices = new HashSet<>();
+        return resolved.stream().anyMatch(item -> {
+            OptionalInt matchIndex = IntStream.range(0, existing.size())
+                    .filter(idx -> !matchedIndices.contains(idx))
+                    .filter(idx -> sameItem.test(item, existing.get(idx)))
+                    .findFirst();
+            if (matchIndex.isEmpty()) {
+                return true;
+            }
+            matchedIndices.add(matchIndex.getAsInt());
+            return false;
+        });
+    }
+
+    private List<Location> syncProjectLocations(
+            UUID projectId,
+            @Nullable List<Location> requestedLocations,
+            List<Location> resolvedLocations,
+            List<Location> existingLocations,
+            boolean changed
+    ) {
+        return syncProjectRelations(
+                projectId,
+                requestedLocations,
+                resolvedLocations,
+                existingLocations,
+                changed,
+                Location::id,
+                locationRepository::save,
+                projectRepository::deleteProjectLocations,
+                projectRepository::addProjectLocation
+        );
+    }
+
+    private List<Boundary> syncProjectBoundaries(
+            UUID projectId,
+            @Nullable List<Boundary> requestedBoundaries,
+            List<Boundary> resolvedBoundaries,
+            List<Boundary> existingBoundaries,
+            boolean changed
+    ) {
+        return syncProjectRelations(
+                projectId,
+                requestedBoundaries,
+                resolvedBoundaries,
+                existingBoundaries,
+                changed,
+                Boundary::id,
+                boundaryRepository::save,
+                projectRepository::deleteProjectBoundaries,
+                projectRepository::addProjectBoundary
+        );
+    }
+
+    private <T> List<T> syncProjectRelations(
+            UUID projectId,
+            @Nullable List<T> requested,
+            List<T> resolved,
+            List<T> existing,
+            boolean changed,
+            Function<T, UUID> idExtractor,
+            UnaryOperator<T> repositorySaver,
+            Consumer<UUID> deleteAllForProject,
+            BiConsumer<UUID, UUID> addRelationForProject
+    ) {
+        if (requested == null || !changed) {
+            return existing;
+        }
+        List<T> persisted = resolved.stream()
+                .map(item -> idExtractor.apply(item) == null ? repositorySaver.apply(item) : item)
+                .toList();
+        if (!existing.isEmpty()) {
+            deleteAllForProject.accept(projectId);
+        }
+        persisted.stream()
+                .map(idExtractor)
                 .filter(Objects::nonNull)
-                .forEach(locationId -> projectRepository.addProjectLocation(projectId, locationId));
-        return persistedLocations;
+                .forEach(relationId -> addRelationForProject.accept(projectId, relationId));
+        return persisted;
+    }
+
+    private static boolean samePersistedOrSemanticLocation(Location a, Location b) {
+        if (a.id() != null && b.id() != null) {
+            return Objects.equals(a.id(), b.id());
+        }
+        return sameSemanticLocation(a, b);
+    }
+
+    private static boolean sameSemanticLocation(Location a, Location b) {
+        return Objects.equals(a.name(), b.name())
+                && Objects.equals(a.addressLine(), b.addressLine())
+                && Objects.equals(a.city(), b.city())
+                && Objects.equals(a.stateProvince(), b.stateProvince())
+                && Objects.equals(a.postalCode(), b.postalCode())
+                && Objects.equals(a.countryCode(), b.countryCode())
+                && sameGeometry(a.geom(), b.geom())
+                && Objects.equals(
+                        LocationTimezones.normalizeTimezone(a.timezone()),
+                        LocationTimezones.normalizeTimezone(b.timezone())
+                );
+    }
+
+    private static boolean samePersistedOrSemanticBoundary(Boundary a, Boundary b) {
+        if (a.id() != null && b.id() != null) {
+            return Objects.equals(a.id(), b.id());
+        }
+        return sameSemanticBoundary(a, b);
+    }
+
+    private static boolean sameSemanticBoundary(Boundary a, Boundary b) {
+        return Objects.equals(a.name(), b.name()) && sameGeometry(a.geom(), b.geom());
+    }
+
+    private static boolean sameGeometry(@Nullable Geometry a, @Nullable Geometry b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.equalsExact(b);
     }
 
     private Organization resolveTargetOrganization(User actor, Project existing, Project project) {
@@ -267,7 +494,8 @@ public class DefaultProjectService implements ProjectService {
             User actor,
             Project existing,
             Project transientProject,
-            ProjectStatus requestedStatus) {
+            ProjectStatus requestedStatus,
+            boolean locationsModified) {
         if (existing.status() == ProjectStatus.DRAFT
                 && requestedStatus != null
                 && requestedStatus != ProjectStatus.DRAFT) {
@@ -277,10 +505,8 @@ public class DefaultProjectService implements ProjectService {
             return authorizationService.evaluateProjectCreationByUser(actor, transientProject);
         }
 
-        List<Location> existingLocations = existing.locations() != null ? existing.locations() : List.of();
         UUID existingOrgId = existing.organization() != null ? existing.organization().id() : null;
         Organization targetOrg = transientProject.organization();
-        boolean locationsModified = !Objects.equals(transientProject.locations(), existingLocations);
         boolean reassigned = !Objects.equals(targetOrg != null ? targetOrg.id() : null, existingOrgId);
         if ((locationsModified || reassigned)
                 && existing.status() == ProjectStatus.ACTIVE

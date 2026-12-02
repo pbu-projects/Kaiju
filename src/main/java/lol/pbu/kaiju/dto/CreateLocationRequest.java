@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import lol.pbu.kaiju.util.LocationTimezones;
 
 @Serdeable
 public record CreateLocationRequest(
@@ -48,6 +49,10 @@ public record CreateLocationRequest(
         @Size(min = 1, max = 100, message = "Location timezone must be between 1 and 100 characters.")
         String timezone
 ) {
+    public CreateLocationRequest {
+        timezone = LocationTimezones.normalizeTimezone(timezone);
+    }
+
     public CreateLocationRequest(
             String name,
             String addressLine,

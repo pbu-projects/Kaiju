@@ -146,10 +146,11 @@ public class LocationController {
     }
 
     private String resolveUpdatedTimezone(Location existing, Point point, String requestedTimezone) {
+        String normalizedTimezone = LocationTimezones.normalizeTimezone(requestedTimezone);
         if (existing.geom() != null && existing.geom().equalsExact(point) && existing.timezone() != null) {
-            return requestedTimezone != null ? requestedTimezone : existing.timezone();
+            return normalizedTimezone != null ? normalizedTimezone : existing.timezone();
         }
-        return resolveTimezone(point, requestedTimezone);
+        return resolveTimezone(point, normalizedTimezone);
     }
 
     String resolveTimezone(Point point, String fallbackTimezone) {

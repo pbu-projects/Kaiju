@@ -67,6 +67,7 @@ public class AuthorizationService {
     public record CreationAuthority(
             boolean isGlobalAdmin,
             boolean isRegionalAdmin,
+            boolean isOrgMember,
             boolean hasLocations,
             boolean inAssignedRegion
     ) {}
@@ -80,7 +81,7 @@ public class AuthorizationService {
         UUID userId = user.id();
         boolean hasLocations = project.locations() != null && !project.locations().isEmpty();
         if (user.role().hasPermission(Permission.SYSTEM_ADMIN)) {
-            return new CreationAuthority(true, false, hasLocations, false);
+            return new CreationAuthority(true, false, false, hasLocations, false);
         }
 
         UUID organizationId = project.organization() != null ? project.organization().id() : null;
@@ -92,7 +93,7 @@ public class AuthorizationService {
         if (!isOrgMember && !isAuthorizedRegionalAdmin) {
             throw new HttpStatusException(FORBIDDEN, "User is not authorized to create a project for this organization");
         }
-        return new CreationAuthority(false, isRegionalAdmin, hasLocations, inAssignedRegion);
+        return new CreationAuthority(false, isRegionalAdmin, isOrgMember, hasLocations, inAssignedRegion);
     }
 
     /**
@@ -134,7 +135,10 @@ public class AuthorizationService {
             if (auth.inAssignedRegion()) {
                 return ACTIVE;
             }
-            throw new HttpStatusException(FORBIDDEN, "Region Agents cannot post outside their boundaries without Org Manager privileges");
+            if (auth.isOrgMember()) {
+                return PENDING;
+            }
+            throw new HttpStatusException(FORBIDDEN, "Region Agents cannot post outside their boundaries without Org membership");
         }
 
         return PENDING;

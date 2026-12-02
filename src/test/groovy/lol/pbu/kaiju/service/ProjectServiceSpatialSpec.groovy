@@ -251,6 +251,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 mockRegionRepo,
                 mockOrgRepo,
                 Mock(LocationRepository),
+                Mock(BoundaryRepository),
                 unitAuth,
                 mockAudit
         )

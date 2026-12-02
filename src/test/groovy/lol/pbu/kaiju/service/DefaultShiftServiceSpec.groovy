@@ -185,6 +185,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         Location location = switch (locationCase) {
             case "unsaved" -> Location.forCreation("Unsaved", "123 St", "Denver", "CO", "80202", "US", null)
             case "other" -> ctx.otherLoc
+            case "allowed" -> ctx.allowedLoc
             case "missing" -> Location.forId(UUID.randomUUID())
             default -> null
         }
@@ -208,8 +209,9 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         "project is in DRAFT status"                | "draft"     | false          | true        | "none"       | false     || HttpStatus.BAD_REQUEST
         "start time is after end time"              | "active"    | false          | true        | "none"       | true      || HttpStatus.BAD_REQUEST
         "location is unsaved with null ID"          | "active"    | false          | false       | "unsaved"    | false     || HttpStatus.BAD_REQUEST
-        "location does not belong to the project"   | "active"    | false          | false       | "other"      | false     || HttpStatus.BAD_REQUEST
-        "location ID is missing on virtual project" | "virtual"   | false          | false       | "missing"    | false     || HttpStatus.NOT_FOUND
+        "location does not belong to the project"            | "active"    | false          | false       | "other"      | false     || HttpStatus.BAD_REQUEST
+        "location ID is missing on virtual project"          | "virtual"   | false          | false       | "missing"    | false     || HttpStatus.BAD_REQUEST
+        "persisted location is passed for virtual project"   | "virtual"   | false          | false       | "allowed"    | false     || HttpStatus.BAD_REQUEST
     }
 
     @Unroll

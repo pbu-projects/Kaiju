@@ -236,11 +236,61 @@ class ShiftControllerSpec extends BaseControllerSpec {
         )
         Shift saved = track(response.body())
 
-        then: "both tags are attached cleanly"
-        verifyAll(saved) {
+        then: "both tags are attached and persisted in PostgreSQL"
+        def fetched = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${saved.id()}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        ).body()
+        def dbShift = shiftRepository.findById(saved.id()).orElse(null)
+        verifyAll {
             response.status == HttpStatus.OK
-            tags() != null
-            tags()*.id().toSet() == [tag1.id(), tag2.id()].toSet()
+            saved.tags() != null
+            saved.tags()*.id().toSet() == [tag1.id(), tag2.id()].toSet()
+            fetched.tags() != null
+            fetched.tags()*.id().toSet() == [tag1.id(), tag2.id()].toSet()
+            dbShift != null
+            dbShift.tags() != null
+            dbShift.tags()*.id().toSet() == [tag1.id(), tag2.id()].toSet()
+        }
+    }
+
+    def "UPDATE | should replace persisted shift tags in PostgreSQL"() {
+        given: "an existing virtual shift with an initial tag and a replacement tag"
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Shift Update Tag Proj ${UUID.randomUUID()}")
+                .withDescription("Active project used to test updating shift tags.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def oldTag = dataBuilder.tag().withName("old-shift-tag-${UUID.randomUUID().toString().take(8)}").persist()
+        def newTag = dataBuilder.tag().withName("new-shift-tag-${UUID.randomUUID().toString().take(8)}").persist()
+        def start = OffsetDateTime.now().plusDays(1)
+        def end = start.plusHours(2)
+        Shift created = track(client.exchange(
+                asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(project.id(), true, null, start, end, [oldTag.id()])), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        ).body())
+
+        when: "updating the shift with a new tag list"
+        def updateRequest = new UpdateShiftRequest(true, null, start.plusHours(1), end.plusHours(1), [newTag.id()])
+        def response = client.exchange(
+                asOrgManager(HttpRequest.PUT("/shifts/${created.id()}", updateRequest), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        )
+        Shift updated = response.body()
+
+        then: "GET /shifts/{id} and PostgreSQL reflect the replaced tags"
+        def fetched = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${created.id()}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        ).body()
+        def dbShift = shiftRepository.findById(created.id()).orElse(null)
+        verifyAll {
+            response.status == HttpStatus.OK
+            updated.tags()*.id().toSet() == [newTag.id()].toSet()
+            fetched.tags()*.id().toSet() == [newTag.id()].toSet()
+            dbShift != null
+            dbShift.tags()*.id().toSet() == [newTag.id()].toSet()
         }
     }
 
