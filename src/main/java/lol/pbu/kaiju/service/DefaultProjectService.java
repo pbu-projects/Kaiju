@@ -344,10 +344,12 @@ public class DefaultProjectService implements ProjectService {
                 resolvedLocations,
                 existingLocations,
                 changed,
-                Location::id,
-                locationRepository::save,
-                projectRepository::deleteProjectLocations,
-                projectRepository::addProjectLocation
+                new RelationStore<>(
+                        Location::id,
+                        locationRepository::save,
+                        projectRepository::deleteProjectLocations,
+                        projectRepository::addProjectLocation
+                )
         );
     }
 
@@ -364,10 +366,12 @@ public class DefaultProjectService implements ProjectService {
                 resolvedBoundaries,
                 existingBoundaries,
                 changed,
-                Boundary::id,
-                boundaryRepository::save,
-                projectRepository::deleteProjectBoundaries,
-                projectRepository::addProjectBoundary
+                new RelationStore<>(
+                        Boundary::id,
+                        boundaryRepository::save,
+                        projectRepository::deleteProjectBoundaries,
+                        projectRepository::addProjectBoundary
+                )
         );
     }
 
@@ -377,24 +381,21 @@ public class DefaultProjectService implements ProjectService {
             List<T> resolved,
             List<T> existing,
             boolean changed,
-            Function<T, UUID> idExtractor,
-            UnaryOperator<T> repositorySaver,
-            Consumer<UUID> deleteAllForProject,
-            BiConsumer<UUID, UUID> addRelationForProject
+            RelationStore<T> store
     ) {
         if (requested == null || !changed) {
             return existing;
         }
         List<T> persisted = resolved.stream()
-                .map(item -> idExtractor.apply(item) == null ? repositorySaver.apply(item) : item)
+                .map(item -> store.idExtractor().apply(item) == null ? store.repositorySaver().apply(item) : item)
                 .toList();
         if (!existing.isEmpty()) {
-            deleteAllForProject.accept(projectId);
+            store.deleteAllForProject().accept(projectId);
         }
         persisted.stream()
-                .map(idExtractor)
+                .map(store.idExtractor())
                 .filter(Objects::nonNull)
-                .forEach(relationId -> addRelationForProject.accept(projectId, relationId));
+                .forEach(relationId -> store.addRelationForProject().accept(projectId, relationId));
         return persisted;
     }
 
@@ -582,5 +583,13 @@ public class DefaultProjectService implements ProjectService {
 
         auditService.recordProjectAudit(rejected, actor, AuditAction.REJECTED);
         return rejected;
+    }
+
+    private record RelationStore<T>(
+            Function<T, UUID> idExtractor,
+            UnaryOperator<T> repositorySaver,
+            Consumer<UUID> deleteAllForProject,
+            BiConsumer<UUID, UUID> addRelationForProject
+    ) {
     }
 }
