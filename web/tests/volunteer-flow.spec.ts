@@ -1,9 +1,19 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 const detail = "/projects/pantry/pack-a-little-kindness";
 const multiDetail = "/projects/neighborhood-pantry/good-food-close-to-home";
 const sugarHouse = "neighborhood-sugar-house";
 const sugarMorning = "neighborhood-sugar-house-sat-am";
+
+async function chooseLocation(page: Page, name: string) {
+  const picker = page.getByRole("combobox", { name: "Choose a location" });
+  if ((await picker.getAttribute("aria-expanded")) === "false")
+    await picker.click();
+  await page
+    .getByRole("option")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .click();
+}
 
 test("home search reaches a matching project with shareable URL state", async ({
   page,
@@ -223,9 +233,16 @@ test("changing project location shows its own times and preserves the selection 
 }) => {
   await page.goto(multiDetail);
   const picker = page.getByRole("combobox", { name: /Choose a location/ });
-  await expect(picker.getByRole("option")).toHaveCount(3);
+  await expect(picker).toContainText("Downtown Pantry");
+  await expect(picker).toContainText("240 S 400 West");
+  await expect(page.locator(".booking-panel .booking-location")).toHaveCount(0);
   await expect(page.getByRole("radio").nth(2)).toBeDisabled();
-  await picker.selectOption("neighborhood-westside");
+  await picker.click();
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await expect(page.getByRole("option").nth(2)).toContainText(
+    "2800 W 3500 South",
+  );
+  await chooseLocation(page, "Westside Pantry");
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("locationId") === "neighborhood-westside",
   );
@@ -235,7 +252,7 @@ test("changing project location shows its own times and preserves the selection 
   await expect(page.getByRole("radio").first()).toHaveValue(
     "neighborhood-westside-sat",
   );
-  await picker.selectOption(sugarHouse);
+  await chooseLocation(page, "Sugar House Pantry");
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("locationId") === sugarHouse,
   );
@@ -261,7 +278,8 @@ test("changing project location shows its own times and preserves the selection 
   );
   await expect(page.getByRole("radio").nth(1)).toBeFocused();
   await page.reload();
-  await expect(picker).toHaveValue(sugarHouse);
+  await expect(picker).toContainText("Sugar House Pantry");
+  await expect(picker).toContainText("2200 S 1100 East");
   await expect(page.getByRole("radio").nth(1)).toBeChecked();
   await expect(
     page.getByRole("link", { name: "Choose this time", exact: true }),
@@ -269,6 +287,52 @@ test("changing project location shows its own times and preserves the selection 
     "href",
     /locationId=neighborhood-sugar-house&shiftId=neighborhood-sugar-house-sat-pm/,
   );
+});
+
+test("location dropdown supports keyboard selection and dismissal", async ({
+  page,
+}) => {
+  await page.goto(multiDetail);
+  const picker = page.getByRole("combobox", { name: "Choose a location" });
+  await picker.focus();
+  await picker.press("ArrowDown");
+  await expect(picker).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("option").first()).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await picker.press("End");
+  await expect(page.getByRole("option").last()).toHaveAttribute(
+    "data-active",
+    "true",
+  );
+  await picker.press("Escape");
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await expect(picker).toContainText("Downtown Pantry");
+  await expect(picker).toBeFocused();
+  await picker.press("s");
+  await expect(page.getByRole("option").nth(1)).toHaveAttribute(
+    "data-active",
+    "true",
+  );
+  await picker.press("Enter");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("locationId") === sugarHouse,
+  );
+  await expect(picker).toContainText("2200 S 1100 East");
+  await expect(picker).toBeFocused();
+  await picker.click();
+  await page.getByRole("heading", { level: 1 }).click();
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await picker.focus();
+  await picker.press("ArrowDown");
+  await picker.press("End");
+  await picker.press("Tab");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("locationId") === "neighborhood-westside",
+  );
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("radio").first()).toBeFocused();
 });
 
 test("signup and cancellation keep the selected venue and its availability separate", async ({
@@ -318,9 +382,7 @@ test("signup and cancellation keep the selected venue and its availability separ
   await expect(
     page.getByRole("radio", { name: /\b4 more needed$/ }),
   ).toBeVisible();
-  await page
-    .getByRole("combobox", { name: /Choose a location/ })
-    .selectOption("neighborhood-downtown");
+  await chooseLocation(page, "Downtown Pantry");
   await expect(
     page.locator(".occurrence").first().getByRole("radio"),
   ).toHaveAccessibleName(/\b12 more needed$/);
@@ -364,7 +426,7 @@ test("searching for a venue opens that location on the project", async ({
     .click();
   await expect(
     page.getByRole("combobox", { name: /Choose a location/ }),
-  ).toHaveValue(sugarHouse);
+  ).toContainText("Sugar House Pantry");
   await expect(page.locator(".meeting-location")).toContainText(
     "2200 S 1100 East",
   );

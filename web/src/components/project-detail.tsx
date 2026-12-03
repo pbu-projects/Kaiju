@@ -20,6 +20,10 @@ import {
   type Project,
 } from "@/lib/projects";
 import { usePreview } from "./preview-state";
+import {
+  LocationSummary,
+  ProjectLocationPicker,
+} from "./project-location-picker";
 
 export function ProjectDetail({
   project,
@@ -163,40 +167,19 @@ export function ProjectDetail({
           <p className="eyebrow">Make a little time for good</p>
           <h2>Find a time that fits.</h2>
           {project.locations.length > 1 ? (
-            <div className="project-location-picker">
-              <label htmlFor="project-location">
-                Choose a location{" "}
-                <span>{project.locations.length} locations</span>
-              </label>
-              <select
-                id="project-location"
-                name="locationId"
-                value={location.id}
-                onChange={(event) => selectLocation(event.target.value)}
-              >
-                {project.locations.map((venue) => (
-                  <option key={venue.id} value={venue.id}>
-                    {venue.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <ProjectLocationPicker
+              locations={project.locations}
+              location={location}
+              onChange={selectLocation}
+            />
           ) : (
-            <h3 className="project-location-heading">Location</h3>
+            <>
+              <h3 className="project-location-heading">Location</h3>
+              <p className="booking-location">
+                <LocationSummary location={location} />
+              </p>
+            </>
           )}
-          <p className="booking-location">
-            <MapPin size={16} aria-hidden="true" />
-            <span>
-              <strong>{location.name}</strong>
-              {location.address !== location.name && (
-                <>
-                  {location.address}
-                  <br />
-                </>
-              )}
-              {location.city}
-            </span>
-          </p>
           <fieldset className="occurrences">
             <legend>
               <span>{timeHeading}</span>

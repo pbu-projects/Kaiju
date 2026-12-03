@@ -44,6 +44,8 @@ The sample calendar is fixed to December 2–6, 2026. Location search currently 
 
 Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations with three scheduled times at each location. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
 
+The location control shows a pin, venue name and full address both when closed and for each dropdown option. Multi-location projects omit a duplicate address below the control; single-location projects retain their static “Location” summary. The popup supports arrow keys, Home/End, typeahead, Enter/Space selection, Escape dismissal and Tab navigation. It is positioned outside the booking card’s scroll container so its options remain accessible in short viewports.
+
 `Project.locations` contains named venues, each with its own address, coordinates, accessibility, timezone and nonempty `occurrences` list. Project and occurrence IDs remain stable; existing saved plans still resolve their venue without a storage migration. Location and time selections are shareable as `?locationId=...&shiftId=...` and carry through signup, confirmation and My plans. Legacy links with only `shiftId` still work. Mismatched location/time pairs are rejected.
 
 Discovery filters each venue and its schedule together before choosing a matching venue for the project card. Searching for “Sugar House” opens the example at Sugar House Pantry. Capacity and cancellation are tracked per occurrence, so booking one venue does not reduce availability at another.
