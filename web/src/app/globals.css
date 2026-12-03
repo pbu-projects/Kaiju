@@ -1154,7 +1154,7 @@ h3 {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0 15px 0 0;
+  padding: 0;
   font-size: 0.8rem;
   font-weight: 600;
   margin-bottom: 11px;
@@ -1191,8 +1191,9 @@ h3 {
   display: block;
 }
 .occurrence-availability {
-  flex: 0 0 44px;
-  text-align: right;
+  flex: 0 0 3rem;
+  margin-right: -15px;
+  text-align: center;
   font-size: 0.8rem;
   line-height: 1.4;
   color: var(--brand-blue);
