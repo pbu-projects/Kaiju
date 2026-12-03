@@ -133,7 +133,9 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   page,
 }) => {
   await page.goto(detail);
-  await expect(page.getByText("12 more needed")).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b12 more needed$/ }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Choose this time" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
@@ -151,7 +153,9 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   expect(stored).not.toContain("volunteer@example.test");
   expect(stored).not.toContain("Test Volunteer");
   await page.goto(detail);
-  await expect(page.getByText("10 more needed")).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b10 more needed$/ }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Choose this time" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
@@ -168,7 +172,9 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   await page.getByRole("button", { name: "Cancel signup" }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   await page.goto(detail);
-  await expect(page.getByText("12 more needed")).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b12 more needed$/ }),
+  ).toBeVisible();
 });
 
 test("a single volunteer can sign up with the default group size after a direct load", async ({
@@ -271,7 +277,9 @@ test("signup and cancellation keep the selected venue and its availability separ
   await page.goto(
     `${multiDetail}?locationId=${sugarHouse}&shiftId=${sugarMorning}`,
   );
-  await expect(page.getByText("6 more needed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b6 more needed$/ }),
+  ).toBeVisible();
   await page
     .getByRole("link", { name: "Choose this time", exact: true })
     .click();
@@ -307,13 +315,15 @@ test("signup and cancellation keep the selected venue and its availability separ
     new RegExp(`locationId=${sugarHouse}&shiftId=${sugarMorning}`),
   );
   await page.locator(".plan-card h2 a").click();
-  await expect(page.getByText("4 more needed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b4 more needed$/ }),
+  ).toBeVisible();
   await page
     .getByRole("combobox", { name: /Choose a location/ })
     .selectOption("neighborhood-downtown");
-  await expect(page.locator(".occurrence").first()).toContainText(
-    "12 more needed",
-  );
+  await expect(
+    page.locator(".occurrence").first().getByRole("radio"),
+  ).toHaveAccessibleName(/\b12 more needed$/);
   await page.goto("/dashboard");
   await page
     .getByRole("button", { name: "Cancel signup", exact: true })
@@ -321,7 +331,9 @@ test("signup and cancellation keep the selected venue and its availability separ
   await page.goto(
     `${multiDetail}?locationId=${sugarHouse}&shiftId=${sugarMorning}`,
   );
-  await expect(page.getByText("6 more needed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /\b6 more needed$/ }),
+  ).toBeVisible();
 });
 
 test("signup rejects a time that belongs to a different project location", async ({

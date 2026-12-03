@@ -1150,6 +1150,11 @@ h3 {
   margin: 0 0 18px;
 }
 .occurrences legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 15px 0 0;
   font-size: 0.8rem;
   font-weight: 600;
   margin-bottom: 11px;
@@ -1174,28 +1179,38 @@ h3 {
   height: 16px;
   flex-shrink: 0;
 }
-.occurrence > span {
+.occurrence-time {
   flex: 1;
+  min-width: 0;
   font-size: 0.8rem;
 }
-.occurrence strong {
+.occurrence-time strong {
   font-size: 0.94rem;
 }
-.occurrence > span > span,
-.occurrence small {
+.occurrence-time > span {
   display: block;
 }
-.occurrence small {
-  font-size: 0.75rem;
-  margin-top: 6px;
+.occurrence-availability {
+  flex: 0 0 44px;
+  text-align: right;
+  font-size: 0.8rem;
+  line-height: 1.4;
   color: var(--brand-blue);
+}
+.occurrence-availability strong {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+.occurrence-availability > span {
+  display: block;
 }
 .occurrence.full {
   background: var(--surface);
   color: var(--muted);
   cursor: default;
 }
-.occurrence.full small {
+.occurrence.full .occurrence-availability {
   color: var(--muted);
 }
 .booking-save {
@@ -1995,7 +2010,6 @@ h3 {
 .card-bottom,
 .org-line,
 .type-pill,
-.occurrence small,
 .filter-panel,
 .check-label,
 .field-help,
@@ -2062,7 +2076,7 @@ h3 {
 .invitation .eyebrow {
   color: #fff;
 }
-.occurrence.chosen small,
+.occurrence.chosen .occurrence-availability,
 .plan-status {
   color: var(--ink);
 }

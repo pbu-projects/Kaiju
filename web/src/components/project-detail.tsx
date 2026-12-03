@@ -5,7 +5,6 @@ import { useOptimistic, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Accessibility,
-  Check,
   ChevronRight,
   Heart,
   MapPin,
@@ -193,7 +192,10 @@ export function ProjectDetail({
             </span>
           </p>
           <fieldset className="occurrences">
-            <legend>Available times</legend>
+            <legend>
+              <span>Available times</span>
+              <span aria-hidden="true">Needed</span>
+            </legend>
             {location.occurrences.map((o) => {
               const left = remaining(o);
               return (
@@ -207,20 +209,17 @@ export function ProjectDetail({
                     value={o.id}
                     checked={occurrence.id === o.id}
                     disabled={left === 0}
+                    aria-label={`${dateLabel(o, location.timezone)}, ${timeLabel(o, location.timezone)}, ${left === 0 ? "Full; choose another time" : `${left} more needed`}`}
                     onChange={() => selectLocation(location.id, o.id)}
                   />
-                  <span>
+                  <span className="occurrence-time">
                     <strong>{dateLabel(o, location.timezone)}</strong>
                     <span>{timeLabel(o, location.timezone)}</span>
-                    <small>
-                      {left === 0
-                        ? "Full · choose another time"
-                        : `${left} more needed`}
-                    </small>
                   </span>
-                  {occurrence.id === o.id && (
-                    <Check size={17} aria-hidden="true" />
-                  )}
+                  <span className="occurrence-availability" aria-hidden="true">
+                    <strong>{left === 0 ? "Full" : left}</strong>
+                    {left > 0 && <span>more</span>}
+                  </span>
                 </label>
               );
             })}
