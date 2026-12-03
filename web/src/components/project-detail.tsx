@@ -169,7 +169,6 @@ export function ProjectDetail({
                 id="project-location"
                 name="locationId"
                 value={location.id}
-                aria-describedby="location-time-summary"
                 onChange={(event) => selectLocation(event.target.value)}
               >
                 {project.locations.map((venue) => (
@@ -178,15 +177,6 @@ export function ProjectDetail({
                   </option>
                 ))}
               </select>
-              <p
-                id="location-time-summary"
-                className="location-time-summary"
-                aria-live="polite"
-              >
-                {isPending
-                  ? "Updating available times…"
-                  : `${location.occurrences.length} scheduled times`}
-              </p>
             </div>
           )}
           <p className="booking-location">

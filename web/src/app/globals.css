@@ -1140,11 +1140,6 @@ h3 {
   color: var(--ink);
   font-size: 0.94rem;
 }
-.location-time-summary {
-  color: var(--muted);
-  font-size: 0.8rem;
-  margin: 7px 0 0;
-}
 .booking-panel .button[aria-disabled="true"] {
   pointer-events: none;
   opacity: 0.55;
