@@ -41,6 +41,9 @@ class ApiClientSpec extends BaseControllerSpec {
     @Inject
     DefaultApi defaultApi
 
+    @Inject
+    ClientAuthFilter clientAuthFilter
+
     protected void loginAs(TestPersonas.Persona persona) {
         Map<String, Object> claims = [
                 "sub"               : persona.id.toString(),
@@ -51,11 +54,11 @@ class ApiClientSpec extends BaseControllerSpec {
                 "aud"               : TEST_AUDIENCE,
                 "roles"             : [persona.systemRole.name()]
         ]
-        ClientAuthFilter.token = tokenGenerator.generateToken(claims).orElseThrow()
+        clientAuthFilter.setToken(tokenGenerator.generateToken(claims).orElseThrow())
     }
 
     def cleanup() {
-        ClientAuthFilter.token = null
+        clientAuthFilter.clear()
     }
 
     def "can get current user profile"() {
@@ -145,23 +148,25 @@ class ApiClientSpec extends BaseControllerSpec {
         }
 
         when: "updating user role"
+        def targetUser = dataBuilder.user().asVolunteer().persist()
         UpdateUserRoleRequest roleRequest = new UpdateUserRoleRequest(UserRole.REGION_AGENT)
-        User updatedUser = defaultApi.updateUserRole(TestPersonas.VICTOR_VOLUNTEER.id, roleRequest)
+        User updatedUser = defaultApi.updateUserRole(targetUser.id(), roleRequest)
 
         then: "user role is updated"
         verifyAll(updatedUser) {
             it != null
+            id == targetUser.id()
             role == UserRole.REGION_AGENT
         }
-
-        cleanup:
-        defaultApi.updateUserRole(TestPersonas.VICTOR_VOLUNTEER.id, new UpdateUserRoleRequest(UserRole.STANDARD_USER))
     }
 
     def "can create update and delete tags"() {
         given: "a logged in global admin"
         loginAs(TestPersonas.SARAH_ADMIN)
-        CreateTagRequest createRequest = new CreateTagRequest("client-tag-test")
+        String suffix = UUID.randomUUID().toString().take(8)
+        String tagName = "client-tag-test-${suffix}"
+        String updatedTagName = "client-tag-updated-${suffix}"
+        CreateTagRequest createRequest = new CreateTagRequest(tagName)
         Tag createdTag = null
         boolean tagDeleted = false
 
@@ -175,7 +180,7 @@ class ApiClientSpec extends BaseControllerSpec {
         verifyAll(createdTag) {
             it != null
             id != null
-            name == "client-tag-test"
+            name == tagName
         }
 
         when: "listing tags"
@@ -184,17 +189,17 @@ class ApiClientSpec extends BaseControllerSpec {
         then: "the created tag appears in list"
         verifyAll(tagsPage) {
             it != null
-            content.any { it.name == "client-tag-test" }
+            content.any { it.name == tagName }
         }
 
         when: "updating the tag"
-        UpdateTagRequest updateRequest = new UpdateTagRequest("client-tag-updated")
+        UpdateTagRequest updateRequest = new UpdateTagRequest(updatedTagName)
         Tag updatedTag = defaultApi.updateTag(createdTag.id, updateRequest)
 
         then: "the tag name is updated"
         verifyAll(updatedTag) {
             it != null
-            name == "client-tag-updated"
+            name == updatedTagName
         }
 
         when: "deleting the tag"

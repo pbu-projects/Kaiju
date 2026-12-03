@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.controller
 
+import groovy.util.logging.Slf4j
 import io.micronaut.context.annotation.Property
 import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
 import io.micronaut.http.MutableHttpRequest
@@ -21,6 +22,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.util.UUID
 
+@Slf4j
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.oauth2.enabled", value = "false")
 @Property(name = "micronaut.security.token.jwt.enabled", value = "true")
@@ -138,35 +140,50 @@ abstract class BaseControllerSpec extends Specification {
     }
 
     protected <T> MutableHttpRequest<T> authenticated(MutableHttpRequest<T> request, String userId, List<String> roles) {
-        String email = null
-        try (Connection conn = rawDataSource.connection;
-             PreparedStatement stmt = conn.prepareStatement("SELECT email FROM users WHERE id = ?::uuid")) {
-            stmt.setObject(1, userId)
-            try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    email = rs.getString("email")
-                }
+        UUID parsedUserId = null
+        if (userId != null) {
+            try {
+                parsedUserId = UUID.fromString(userId)
+            } catch (IllegalArgumentException ignored) {
+                parsedUserId = null
             }
-        } catch (Exception ignored) {
         }
+
+        String email = null
+        if (parsedUserId != null) {
+            try (Connection conn = rawDataSource.connection;
+                 PreparedStatement stmt = conn.prepareStatement("SELECT email FROM users WHERE id = ?::uuid")) {
+                stmt.setObject(1, parsedUserId)
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (rs.next()) {
+                        email = rs.getString("email")
+                    }
+                }
+            } catch (Exception e) {
+                log.error("Failed to look up user {} during test authentication", userId, e)
+                throw e
+            }
+        }
+
         if (!email) {
             def persona = TestPersonas.SEEDED_PERSONAS.find { it.id.toString() == userId }
             if (persona) {
                 email = persona.email
             } else {
                 email = "user-${userId}@kaiju.local"
-                String roleToSet = roles ? roles.find { ["GLOBAL_ADMIN", "REGION_DIRECTOR", "REGION_AGENT", "ORG_ADMIN", "ORG_MANAGER", "ORG_MEMBER", "STANDARD_USER"].contains(it) } ?: "STANDARD_USER" : "STANDARD_USER"
-                try (Connection conn = rawDataSource.connection;
-                     PreparedStatement stmt = conn.prepareStatement("INSERT INTO users (id, email, role) VALUES (?::uuid, ?, ?) ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role")) {
-                    stmt.setObject(1, userId)
-                    stmt.setString(2, email)
-                    stmt.setString(3, roleToSet)
-                    stmt.executeUpdate()
-                } catch (Exception ignored) {
-                }
-                try {
-                    trackUser(UUID.fromString(userId))
-                } catch (Exception ignored) {
+                if (parsedUserId != null) {
+                    String roleToSet = roles ? roles.find { ["GLOBAL_ADMIN", "REGION_DIRECTOR", "REGION_AGENT", "STANDARD_USER"].contains(it) } ?: "STANDARD_USER" : "STANDARD_USER"
+                    try (Connection conn = rawDataSource.connection;
+                         PreparedStatement stmt = conn.prepareStatement("INSERT INTO users (id, email, role) VALUES (?::uuid, ?, ?) ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role")) {
+                        stmt.setObject(1, parsedUserId)
+                        stmt.setString(2, email)
+                        stmt.setString(3, roleToSet)
+                        stmt.executeUpdate()
+                    } catch (Exception e) {
+                        log.error("Failed to upsert user {} during test authentication", userId, e)
+                        throw e
+                    }
+                    trackUser(parsedUserId)
                 }
             }
         }

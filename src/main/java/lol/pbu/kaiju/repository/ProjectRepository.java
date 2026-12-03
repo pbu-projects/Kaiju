@@ -54,6 +54,8 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
 
     @NonNull
     @Join("organization")
+    @Join(value = "managingRegion", type = LEFT_FETCH)
+    @Join(value = "locations", type = LEFT_FETCH)
     CursoredPage<Project> findByStatusAndDeletedAtIsNull(@NonNull ProjectStatus status, @NonNull CursoredPageable pageable);
 
     @Join("organization")

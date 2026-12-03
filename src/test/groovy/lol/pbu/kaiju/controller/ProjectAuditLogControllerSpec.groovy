@@ -25,16 +25,24 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
     ProjectAuditLogController projectAuditLogController
 
     private UUID createdLogId
+    private List<UUID> createdLogIds = []
 
     def setup() {
+        createdLogIds = []
         def project = dataBuilder.project()
                 .withTitle("Audit Test Proj")
                 .withDescription("Test project description exceeding 20 chars")
                 .persist()
         def user = dataBuilder.user().asAdmin().persist()
         def log1 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.CREATED, OffsetDateTime.now()))
-        projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.EDITED, OffsetDateTime.now()))
+        def log2 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.EDITED, OffsetDateTime.now()))
         createdLogId = log1.id()
+        createdLogIds = [log1.id(), log2.id()]
+    }
+
+    def cleanup() {
+        createdLogIds.each { projectAuditLogRepository.removeById(it) }
+        createdLogIds.clear()
     }
 
     /********** READ Tests **********/
@@ -88,8 +96,8 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
 
     def "LIST | should fully drain all project audit logs sequentially using cursors"() {
         setup:
-        Set<ProjectAuditLog> allLogs = new LinkedHashSet<>()
-        int pageSize = 5
+        List<ProjectAuditLog> allLogs = []
+        int pageSize = 1
         def pageable = CursoredPageable.from(pageSize, Sort.of(Sort.Order.asc("id")))
 
         when: "iterating through pages until no more data remains"
@@ -99,11 +107,14 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
             pageable = page.hasNext() ? page.nextPageable() : null
         }
 
-        then: "the collected set contains all project audit logs from the database"
-        def totalCount = projectAuditLogRepository.count()
+        then: "collected logs have no duplicates, respect cursor order, and include all created logs"
+        List<UUID> collectedIds = allLogs.collect { it.id() }
+        List<String> collectedIdStrings = collectedIds.collect { it.toString() }
         verifyAll {
-            allLogs.size() == totalCount
-            allLogs.size() >= 2
+            collectedIds.size() == collectedIds.toSet().size()
+            collectedIdStrings == collectedIdStrings.toSorted()
+            collectedIds.containsAll(createdLogIds)
+            allLogs.size() >= createdLogIds.size()
         }
     }
 }
