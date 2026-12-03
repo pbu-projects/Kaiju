@@ -1113,6 +1113,13 @@ h3 {
 .project-location-picker {
   margin: 22px 0 16px;
 }
+.project-location-heading {
+  margin: 22px 0 9px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: normal;
+}
 .project-location-picker label {
   display: flex;
   align-items: center;

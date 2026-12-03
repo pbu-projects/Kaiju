@@ -40,6 +40,10 @@ export function ProjectDetail({
     query.get("shiftId") || initialOccurrenceId,
   );
   const [{ location, occurrence }, showSelection] = useOptimistic(selection);
+  const availableTimeCount = location.occurrences.filter(
+    (time) => remaining(time) > 0,
+  ).length;
+  const timeHeading = availableTimeCount > 1 ? "Choose a time" : "Time";
   function selectLocation(locationId: string, occurrenceId?: string) {
     const next = projectSelection(project, locationId, occurrenceId);
     startTransition(() => {
@@ -153,12 +157,12 @@ export function ProjectDetail({
         </div>
         <aside
           className="booking-panel"
-          aria-label="Choose a time"
+          aria-label={timeHeading}
           aria-busy={isPending}
         >
           <p className="eyebrow">Make a little time for good</p>
           <h2>Find a time that fits.</h2>
-          {project.locations.length > 1 && (
+          {project.locations.length > 1 ? (
             <div className="project-location-picker">
               <label htmlFor="project-location">
                 Choose a location{" "}
@@ -177,13 +181,15 @@ export function ProjectDetail({
                 ))}
               </select>
             </div>
+          ) : (
+            <h3 className="project-location-heading">Location</h3>
           )}
           <p className="booking-location">
             <MapPin size={16} aria-hidden="true" />
             <span>
-              {project.locations.length > 1 && (
+              <strong>{location.name}</strong>
+              {location.address !== location.name && (
                 <>
-                  <strong>{location.name}</strong>
                   {location.address}
                   <br />
                 </>
@@ -193,7 +199,7 @@ export function ProjectDetail({
           </p>
           <fieldset className="occurrences">
             <legend>
-              <span>Available times</span>
+              <span>{timeHeading}</span>
               <span aria-hidden="true">Needed</span>
             </legend>
             {location.occurrences.map((o) => {
