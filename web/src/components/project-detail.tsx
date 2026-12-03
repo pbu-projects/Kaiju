@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useOptimistic, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Accessibility,
   Check,
@@ -15,6 +16,7 @@ import {
   contributionLabels,
   dateLabel,
   projectUrl,
+  projectSelection,
   timeLabel,
   type Project,
 } from "@/lib/projects";
@@ -22,20 +24,36 @@ import { usePreview } from "./preview-state";
 
 export function ProjectDetail({
   project,
+  initialLocationId,
   initialOccurrenceId,
 }: {
   project: Project;
+  initialLocationId?: string;
   initialOccurrenceId?: string;
 }) {
   const { saved, toggleSaved, remaining } = usePreview();
-  const [selected, setSelected] = useState(
-    project.occurrences.find(
-      (o) => o.id === initialOccurrenceId && remaining(o) > 0,
-    )?.id ||
-      project.occurrences.find((o) => remaining(o) > 0)?.id ||
-      project.occurrences[0].id,
+  const router = useRouter();
+  const query = useSearchParams();
+  const [isPending, startTransition] = useTransition();
+  const selection = projectSelection(
+    project,
+    query.get("locationId") || initialLocationId,
+    query.get("shiftId") || initialOccurrenceId,
   );
-  const occurrence = project.occurrences.find((o) => o.id === selected)!;
+  const [{ location, occurrence }, showSelection] = useOptimistic(selection);
+  function selectLocation(locationId: string, occurrenceId?: string) {
+    const next = projectSelection(project, locationId, occurrenceId);
+    startTransition(() => {
+      showSelection(next);
+      router.replace(
+        projectUrl(project, {
+          locationId: next.location.id,
+          occurrenceId: next.occurrence.id,
+        }),
+        { scroll: false },
+      );
+    });
+  }
   return (
     <main id="main-content" className="content-width detail-page">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -85,7 +103,13 @@ export function ProjectDetail({
               <Users size={19} aria-hidden="true" />
               Groups up to {project.maxGroupSize}
             </span>
-            {project.accessible && (
+            {project.locations.length > 1 && (
+              <span>
+                <MapPin size={19} aria-hidden="true" />
+                {project.locations.length} locations
+              </span>
+            )}
+            {location.accessible && (
               <span>
                 <Accessibility size={19} aria-hidden="true" />
                 Wheelchair accessible
@@ -102,14 +126,20 @@ export function ProjectDetail({
             <h3>What to bring</h3>
             <p>{project.bring}</p>
             <h3>Where we’ll meet</h3>
-            <p>
-              {project.address}
+            <p className="meeting-location">
+              <strong>{location.name}</strong>
               <br />
-              {project.city}
+              {location.address}
+              <br />
+              {location.city}
             </p>
+            {project.locations.length > 1 && (
+              <a className="text-link" href="#project-location">
+                Choose another location
+              </a>
+            )}
             <p className="detail-timezone">
-              All times are shown in Mountain Time, the opportunity’s local
-              time.
+              Times are shown in this location’s local time.
             </p>
           </section>
           <div className="trust-note">
@@ -122,40 +152,85 @@ export function ProjectDetail({
             </div>
           </div>
         </div>
-        <aside className="booking-panel" aria-label="Choose a time">
+        <aside
+          className="booking-panel"
+          aria-label="Choose a time"
+          aria-busy={isPending}
+        >
           <p className="eyebrow">Make a little time for good</p>
           <h2>Find a time that fits.</h2>
+          {project.locations.length > 1 && (
+            <div className="project-location-picker">
+              <label htmlFor="project-location">
+                Choose a location{" "}
+                <span>{project.locations.length} locations</span>
+              </label>
+              <select
+                id="project-location"
+                name="locationId"
+                value={location.id}
+                aria-describedby="location-time-summary"
+                onChange={(event) => selectLocation(event.target.value)}
+              >
+                {project.locations.map((venue) => (
+                  <option key={venue.id} value={venue.id}>
+                    {venue.name}
+                  </option>
+                ))}
+              </select>
+              <p
+                id="location-time-summary"
+                className="location-time-summary"
+                aria-live="polite"
+              >
+                {isPending
+                  ? "Updating available times…"
+                  : `${location.occurrences.length} scheduled times`}
+              </p>
+            </div>
+          )}
           <p className="booking-location">
             <MapPin size={16} aria-hidden="true" />
-            {project.city}
+            <span>
+              {project.locations.length > 1 && (
+                <>
+                  <strong>{location.name}</strong>
+                  {location.address}
+                  <br />
+                </>
+              )}
+              {location.city}
+            </span>
           </p>
           <fieldset className="occurrences">
             <legend>Available times</legend>
-            {project.occurrences.map((o) => {
+            {location.occurrences.map((o) => {
               const left = remaining(o);
               return (
                 <label
-                  className={`occurrence ${selected === o.id ? "chosen" : ""} ${left === 0 ? "full" : ""}`}
+                  className={`occurrence ${occurrence.id === o.id ? "chosen" : ""} ${left === 0 ? "full" : ""}`}
                   key={o.id}
                 >
                   <input
                     type="radio"
                     name="occurrence"
                     value={o.id}
-                    checked={selected === o.id}
+                    checked={occurrence.id === o.id}
                     disabled={left === 0}
-                    onChange={() => setSelected(o.id)}
+                    onChange={() => selectLocation(location.id, o.id)}
                   />
                   <span>
-                    <strong>{dateLabel(o, project.timezone)}</strong>
-                    <span>{timeLabel(o, project.timezone)}</span>
+                    <strong>{dateLabel(o, location.timezone)}</strong>
+                    <span>{timeLabel(o, location.timezone)}</span>
                     <small>
                       {left === 0
                         ? "Full · choose another time"
                         : `${left} more needed`}
                     </small>
                   </span>
-                  {selected === o.id && <Check size={17} aria-hidden="true" />}
+                  {occurrence.id === o.id && (
+                    <Check size={17} aria-hidden="true" />
+                  )}
                 </label>
               );
             })}
@@ -163,7 +238,11 @@ export function ProjectDetail({
           {remaining(occurrence) > 0 ? (
             <Link
               className="button full-width"
-              href={`${projectUrl(project)}/signup?shiftId=${occurrence.id}`}
+              href={`${projectUrl(project)}/signup?${new URLSearchParams({ locationId: location.id, shiftId: occurrence.id })}`}
+              aria-disabled={isPending}
+              onClick={(event) => {
+                if (isPending) event.preventDefault();
+              }}
             >
               Choose this time
             </Link>

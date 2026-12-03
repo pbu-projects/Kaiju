@@ -12,6 +12,7 @@ import {
 import {
   dateLabel,
   distanceMiles,
+  findProjectOccurrence,
   projectUrl,
   type Project,
   type LOCATIONS,
@@ -20,21 +21,37 @@ import { usePreview } from "./preview-state";
 
 export function ProjectCard({
   project,
-  location = "Salt Lake City, UT",
+  searchLocation = "Salt Lake City, UT",
+  locationId,
   occurrenceId,
 }: {
   project: Project;
-  location?: keyof typeof LOCATIONS;
+  searchLocation?: keyof typeof LOCATIONS;
+  locationId?: string;
   occurrenceId?: string;
 }) {
   const { saved, toggleSaved, remaining } = usePreview();
   const isSaved = saved.includes(project.id);
+  const requested = findProjectOccurrence(project, occurrenceId);
+  const venue =
+    requested?.location ||
+    project.locations.find((l) => l.id === locationId) ||
+    [...project.locations].sort(
+      (a, b) =>
+        distanceMiles(a, searchLocation) - distanceMiles(b, searchLocation),
+    )[0];
   const occurrence =
-    project.occurrences.find((o) => o.id === occurrenceId) ||
-    project.occurrences.find((o) => remaining(o) > 0) ||
-    project.occurrences[0];
-  const href = `${projectUrl(project)}?shiftId=${occurrence.id}`;
-  const distance = distanceMiles(project, location);
+    requested?.occurrence ||
+    venue.occurrences.find((o) => remaining(o) > 0) ||
+    venue.occurrences[0];
+  const href = projectUrl(project, {
+    locationId: venue.id,
+    occurrenceId: occurrence.id,
+  });
+  const distance =
+    project.contribution === "remote"
+      ? null
+      : distanceMiles(venue, searchLocation);
   const hours =
     (new Date(occurrence.end).getTime() -
       new Date(occurrence.start).getTime()) /
@@ -90,9 +107,14 @@ export function ProjectCard({
             {project.title}
           </Link>
         </h3>
+        {project.locations.length > 1 && (
+          <p className="card-location-count">
+            {project.locations.length} locations
+          </p>
+        )}
         <p className="card-meta">
           <CalendarDays size={15} aria-hidden="true" />
-          {dateLabel(occurrence, project.timezone)}
+          {dateLabel(occurrence, venue.timezone)}
           <span>·</span>
           {project.contribution === "items"
             ? "Drop-off"
@@ -102,7 +124,7 @@ export function ProjectCard({
           <MapPin size={15} aria-hidden="true" />
           {distance === null
             ? "Wherever you call home"
-            : `${distance.toFixed(1)} miles away · ${project.city.split(",")[0]}`}
+            : `${distance.toFixed(1)} miles away · ${project.locations.length > 1 ? venue.name : venue.city.split(",")[0]}`}
         </p>
         <div className="card-bottom">
           <span>

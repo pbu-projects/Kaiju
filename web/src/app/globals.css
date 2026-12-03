@@ -692,6 +692,12 @@ h3 {
   color: var(--brand-blue);
   font-weight: 600;
 }
+.card-location-count {
+  color: var(--brand-blue);
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin: -4px 0 12px;
+}
 .invitation {
   position: relative;
   background: #0081a0;
@@ -1074,6 +1080,8 @@ h3 {
   border-radius: 14px;
   position: sticky;
   top: 20px;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
   box-shadow: 0 5px 20px #00283805;
 }
 .booking-panel .eyebrow {
@@ -1089,9 +1097,57 @@ h3 {
   font-size: 0.875rem;
   display: flex;
   gap: 6px;
-  align-items: center;
+  align-items: flex-start;
   color: var(--muted);
   margin-bottom: 23px;
+}
+.booking-location svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.booking-location strong {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.project-location-picker {
+  margin: 22px 0 16px;
+}
+.project-location-picker label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.project-location-picker label span {
+  background: var(--sage);
+  color: #006c86;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.project-location-picker select {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #939597;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.94rem;
+}
+.location-time-summary {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 7px 0 0;
+}
+.booking-panel .button[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.55;
 }
 .occurrences {
   border: 0;
@@ -1787,6 +1843,8 @@ h3 {
     width: 100%;
     order: 3;
     position: static;
+    max-height: none;
+    overflow-y: visible;
     padding: 24px;
   }
   .detail-facts {

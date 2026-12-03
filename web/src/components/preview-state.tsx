@@ -7,7 +7,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Occurrence, Project } from "@/lib/projects";
+import {
+  findProjectOccurrence,
+  type Occurrence,
+  type Project,
+} from "@/lib/projects";
 
 type Plan = {
   id: string;
@@ -86,6 +90,8 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
   ) {
     if (!hydrated)
       throw new Error("Please wait a moment while we load your plans.");
+    if (!findProjectOccurrence(project, occurrence.id))
+      throw new Error("Choose a time at one of this project’s locations.");
     if (
       plans.some(
         (p) => p.occurrenceId === occurrence.id && p.status === "active",

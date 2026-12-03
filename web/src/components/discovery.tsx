@@ -26,6 +26,7 @@ import {
   type Contribution,
 } from "@/lib/projects";
 import { ProjectCard } from "./project-card";
+import { usePreview } from "./preview-state";
 
 export function SearchForm({ compact = false }: { compact?: boolean }) {
   const search = useSearchParams();
@@ -69,7 +70,9 @@ export function HomePage() {
     .filter(
       (p) =>
         p.contribution !== "remote" &&
-        Number(distanceMiles(p, DEFAULT_LOCATION)) < 25,
+        p.locations.some(
+          (venue) => distanceMiles(venue, DEFAULT_LOCATION) < 25,
+        ),
     )
     .slice(0, 3);
   return (
@@ -195,8 +198,8 @@ export function HomePage() {
             <p className="eyebrow">Good things, right around the corner</p>
             <h2>A little closer to your community.</h2>
             <p>
-              <MapPin size={15} aria-hidden="true" /> Opportunities near
-              Salt Lake City, UT
+              <MapPin size={15} aria-hidden="true" /> Opportunities near Salt
+              Lake City, UT
             </p>
           </div>
           <Link className="text-link" href="/projects">
@@ -242,6 +245,7 @@ export function HomePage() {
 }
 
 export function DiscoveryPage() {
+  const { remaining } = usePreview();
   const query = useSearchParams();
   const router = useRouter();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -264,33 +268,52 @@ export function DiscoveryPage() {
     router.replace(`/projects?${params}`, { scroll: false });
   }
   const results = projects
-    .filter((p) => {
-      const miles = distanceMiles(p, location);
-      return (
-        (type === "all" || p.contribution === type) &&
-        (p.contribution === "remote"
-          ? type === "remote"
-          : miles !== null && miles <= radius) &&
-        (!category || p.category === category) &&
-        (!q ||
-          `${p.title} ${p.organization} ${p.description}`
-            .toLowerCase()
-            .includes(q.toLowerCase())) &&
-        p.maxGroupSize >= group &&
-        (query.get("accessible") !== "true" || p.accessible) &&
-        (date === "any" ||
-          p.occurrences.some((o) =>
-            date === "today"
-              ? o.start.startsWith(PREVIEW_TODAY)
-              : ["2026-12-05", "2026-12-06"].some((d) => o.start.startsWith(d)),
-          ))
-      );
+    .flatMap((project) => {
+      if (
+        (type !== "all" && project.contribution !== type) ||
+        (project.contribution === "remote" && type !== "remote") ||
+        (category && project.category !== category) ||
+        project.maxGroupSize < group
+      )
+        return [];
+      const candidates = project.locations
+        .flatMap((venue) => {
+          const miles =
+            project.contribution === "remote"
+              ? 0
+              : distanceMiles(venue, location);
+          const text = `${project.title} ${project.organization} ${project.description} ${venue.name} ${venue.address} ${venue.city}`;
+          if (
+            miles > radius ||
+            (q && !text.toLowerCase().includes(q.toLowerCase())) ||
+            (query.get("accessible") === "true" && !venue.accessible)
+          )
+            return [];
+          const matchingTimes = venue.occurrences.filter(
+            (o) =>
+              date === "any" ||
+              (date === "today"
+                ? o.start.startsWith(PREVIEW_TODAY)
+                : ["2026-12-05", "2026-12-06"].some((d) =>
+                    o.start.startsWith(d),
+                  )),
+          );
+          const occurrence =
+            matchingTimes.find((o) => remaining(o) >= group) ||
+            (group === 1 ? matchingTimes[0] : undefined);
+          return occurrence ? [{ project, venue, occurrence, miles }] : [];
+        })
+        .sort((a, b) =>
+          sort === "date"
+            ? a.occurrence.start.localeCompare(b.occurrence.start)
+            : a.miles - b.miles,
+        );
+      return candidates.length ? [candidates[0]] : [];
     })
     .sort((a, b) =>
       sort === "date"
-        ? a.occurrences[0].start.localeCompare(b.occurrences[0].start)
-        : Number(distanceMiles(a, location)) -
-          Number(distanceMiles(b, location)),
+        ? a.occurrence.start.localeCompare(b.occurrence.start)
+        : a.miles - b.miles,
     );
   const activeFilters = [
     category && { key: "category", label: category },
@@ -453,22 +476,13 @@ export function DiscoveryPage() {
       </div>
       {results.length ? (
         <div className="project-grid results-grid">
-          {results.map((p) => (
+          {results.map(({ project, venue, occurrence }) => (
             <ProjectCard
-              key={p.id}
-              project={p}
-              location={location}
-              occurrenceId={
-                p.occurrences.find((o) =>
-                  date === "today"
-                    ? o.start.startsWith(PREVIEW_TODAY)
-                    : date === "weekend"
-                      ? ["2026-12-05", "2026-12-06"].some((d) =>
-                          o.start.startsWith(d),
-                        )
-                      : true,
-                )?.id
-              }
+              key={project.id}
+              project={project}
+              searchLocation={location}
+              locationId={venue.id}
+              occurrenceId={occurrence.id}
             />
           ))}
         </div>

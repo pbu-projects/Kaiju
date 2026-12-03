@@ -40,6 +40,16 @@ On mobile, the header shows a hamburger to the left of the JustServe logo and a 
 
 The sample calendar is fixed to December 2–6, 2026. Location search currently offers Salt Lake City, Provo, and Denver as explicit sample locations. Images are illustrative, and organization names and opportunities are fictional. The prototype is marked `noindex`.
 
+### Projects with multiple locations
+
+Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations with three scheduled times at each location. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
+
+`Project.locations` contains named venues, each with its own address, coordinates, accessibility, timezone and nonempty `occurrences` list. Project and occurrence IDs remain stable; existing saved plans still resolve their venue without a storage migration. Location and time selections are shareable as `?locationId=...&shiftId=...` and carry through signup, confirmation and My plans. Legacy links with only `shiftId` still work. Mismatched location/time pairs are rejected.
+
+Discovery filters each venue and its schedule together before choosing a matching venue for the project card. Searching for “Sugar House” opens the example at Sugar House Pantry. Capacity and cancellation are tracked per occurrence, so booking one venue does not reduce availability at another.
+
+This increment adds the volunteer experience and frontend data model. The organizer authoring screens remain a later workstream. Kaiju already accepts project locations and a `locationId` for each physical shift; a live adapter must group those shifts under their venues and supply the remaining public schedule fields described in the implementation plan.
+
 See [the first flow implementation plan](docs/first-flow-plan.adoc) for requirements, acceptance criteria, existing API mappings, proposed backend capabilities, and unresolved product decisions. Fixture IDs are local slugs and must never be sent to the real UUID-based Kaiju API.
 
 Public pages render HTML on the server. Preview state is isolated in `src/components/preview-state.tsx`; project data and formatting live in `src/lib/projects.ts`. Replacing fixtures with a live adapter requires the contract decisions in the plan, not simply changing a URL.

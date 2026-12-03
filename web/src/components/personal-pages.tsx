@@ -5,6 +5,7 @@ import { CalendarDays, Heart, MapPin } from "lucide-react";
 import {
   dateLabel,
   findProject,
+  findProjectOccurrence,
   projects,
   projectUrl,
   timeLabel,
@@ -58,10 +59,13 @@ export function DashboardPage() {
         <div className="plan-list">
           {plans.map((plan) => {
             const p = findProject(plan.projectId);
-            const o = p?.occurrences.find(
-              (shift) => shift.id === plan.occurrenceId,
-            );
-            if (!p || !o) return null;
+            const selected = p && findProjectOccurrence(p, plan.occurrenceId);
+            if (!p || !selected) return null;
+            const { location, occurrence: o } = selected;
+            const href = projectUrl(p, {
+              locationId: location.id,
+              occurrenceId: o.id,
+            });
             return (
               <article className={`plan-card ${plan.status}`} key={plan.id}>
                 <img src={`/images/${p.image}.jpg`} alt="" />
@@ -70,17 +74,22 @@ export function DashboardPage() {
                     {plan.status === "active" ? "Signup saved" : "Cancelled"}
                   </span>
                   <h2>
-                    <Link href={projectUrl(p)}>{p.title}</Link>
+                    <Link href={href}>{p.title}</Link>
                   </h2>
                   <p>{p.organization}</p>
                   <p className="card-meta">
                     <CalendarDays size={16} aria-hidden="true" />
-                    {dateLabel(o, p.timezone)} · {timeLabel(o, p.timezone)}
+                    {dateLabel(o, location.timezone)} ·{" "}
+                    {timeLabel(o, location.timezone)}
                   </p>
                   <p className="card-meta">
                     <MapPin size={16} aria-hidden="true" />
-                    {p.city} · {plan.groupSize}{" "}
-                    {plan.groupSize === 1 ? "person" : "people"}
+                    <span>
+                      {location.name}
+                      <br />
+                      {location.address}, {location.city} · {plan.groupSize}{" "}
+                      {plan.groupSize === 1 ? "person" : "people"}
+                    </span>
                   </p>
                 </div>
                 {plan.status === "active" ? (
@@ -91,7 +100,7 @@ export function DashboardPage() {
                     Cancel signup
                   </button>
                 ) : (
-                  <Link className="text-link" href={projectUrl(p)}>
+                  <Link className="text-link" href={href}>
                     Find another time
                   </Link>
                 )}
@@ -103,9 +112,7 @@ export function DashboardPage() {
         <section className="empty-state">
           <CalendarDays size={36} aria-hidden="true" />
           <h2>Your next good thing is out there.</h2>
-          <p>
-            Choose an opportunity and a time. Your signup will appear here.
-          </p>
+          <p>Choose an opportunity and a time. Your signup will appear here.</p>
           <Link className="button" href="/projects">
             Explore opportunities
           </Link>

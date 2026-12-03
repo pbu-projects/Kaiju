@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 const detail = "/projects/pantry/pack-a-little-kindness";
+const multiDetail = "/projects/neighborhood-pantry/good-food-close-to-home";
+const sugarHouse = "neighborhood-sugar-house";
+const sugarMorning = "neighborhood-sugar-house-sat-am";
 
 test("home search reaches a matching project with shareable URL state", async ({
   page,
@@ -163,9 +166,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   await page.reload();
   await expect(page.getByText("2 people", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Cancel signup" }).click();
-  await expect(
-    page.getByText("Cancelled", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   await page.goto(detail);
   await expect(page.getByText("12 more needed")).toBeVisible();
 });
@@ -180,7 +181,9 @@ test("a single volunteer can sign up with the default group size after a direct 
     .fill("volunteer@example.test");
   await page.getByRole("checkbox").check();
   await expect(page.getByRole("spinbutton")).toHaveValue("1");
-  await page.getByRole("button", { name: "Save my signup", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Save my signup", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Your signup is saved.", exact: true }),
   ).toBeVisible();
@@ -207,6 +210,152 @@ test("full times are unavailable and group size has a real input bound", async (
       .getByRole("spinbutton")
       .evaluate((input: HTMLInputElement) => input.validity.rangeOverflow),
   ).toBe(true);
+});
+
+test("changing project location shows its own times and preserves the selection on reload", async ({
+  page,
+}) => {
+  await page.goto(multiDetail);
+  const picker = page.getByRole("combobox", { name: /Choose a location/ });
+  await expect(picker.getByRole("option")).toHaveCount(3);
+  await expect(page.getByRole("radio").nth(2)).toBeDisabled();
+  await picker.selectOption("neighborhood-westside");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("locationId") === "neighborhood-westside",
+  );
+  await expect(page.locator(".meeting-location")).toContainText(
+    "2800 W 3500 South",
+  );
+  await expect(page.getByRole("radio").first()).toHaveValue(
+    "neighborhood-westside-sat",
+  );
+  await picker.selectOption(sugarHouse);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("locationId") === sugarHouse,
+  );
+  await expect(page.locator(".meeting-location")).toContainText(
+    "2200 S 1100 East",
+  );
+  await expect(page.getByRole("radio")).toHaveCount(3);
+  expect(
+    await page
+      .getByRole("radio")
+      .evaluateAll((inputs) =>
+        inputs.map((input) => (input as HTMLInputElement).value),
+      ),
+  ).toEqual([
+    sugarMorning,
+    "neighborhood-sugar-house-sat-pm",
+    "neighborhood-sugar-house-sun",
+  ]);
+  await page.getByRole("radio").nth(1).check();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("shiftId") === "neighborhood-sugar-house-sat-pm",
+  );
+  await expect(page.getByRole("radio").nth(1)).toBeFocused();
+  await page.reload();
+  await expect(picker).toHaveValue(sugarHouse);
+  await expect(page.getByRole("radio").nth(1)).toBeChecked();
+  await expect(
+    page.getByRole("link", { name: "Choose this time", exact: true }),
+  ).toHaveAttribute(
+    "href",
+    /locationId=neighborhood-sugar-house&shiftId=neighborhood-sugar-house-sat-pm/,
+  );
+});
+
+test("signup and cancellation keep the selected venue and its availability separate", async ({
+  page,
+}) => {
+  await page.goto(
+    `${multiDetail}?locationId=${sugarHouse}&shiftId=${sugarMorning}`,
+  );
+  await expect(page.getByText("6 more needed", { exact: true })).toBeVisible();
+  await page
+    .getByRole("link", { name: "Choose this time", exact: true })
+    .click();
+  await expect(page.locator(".signup-summary")).toContainText(
+    "Sugar House Pantry",
+  );
+  await expect(page.locator(".signup-summary")).toContainText(
+    "2200 S 1100 East",
+  );
+  await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
+  await page
+    .getByRole("textbox", { name: "Email address" })
+    .fill("volunteer@example.test");
+  await page.getByRole("spinbutton").fill("2");
+  await page.getByRole("checkbox").check();
+  await page
+    .getByRole("button", { name: "Save my signup", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Your signup is saved.", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".confirmation-summary")).toContainText(
+    "Sugar House Pantry",
+  );
+  await expect(page.locator(".confirmation-summary")).toContainText(
+    "2200 S 1100 East",
+  );
+  await page.goto("/dashboard");
+  await page.reload();
+  await expect(page.locator(".plan-card")).toContainText("Sugar House Pantry");
+  await expect(page.locator(".plan-card h2 a")).toHaveAttribute(
+    "href",
+    new RegExp(`locationId=${sugarHouse}&shiftId=${sugarMorning}`),
+  );
+  await page.locator(".plan-card h2 a").click();
+  await expect(page.getByText("4 more needed", { exact: true })).toBeVisible();
+  await page
+    .getByRole("combobox", { name: /Choose a location/ })
+    .selectOption("neighborhood-downtown");
+  await expect(page.locator(".occurrence").first()).toContainText(
+    "12 more needed",
+  );
+  await page.goto("/dashboard");
+  await page
+    .getByRole("button", { name: "Cancel signup", exact: true })
+    .click();
+  await page.goto(
+    `${multiDetail}?locationId=${sugarHouse}&shiftId=${sugarMorning}`,
+  );
+  await expect(page.getByText("6 more needed", { exact: true })).toBeVisible();
+});
+
+test("signup rejects a time that belongs to a different project location", async ({
+  page,
+}) => {
+  await page.goto(
+    `${multiDetail}/signup?locationId=${sugarHouse}&shiftId=neighborhood-downtown-sat-am`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "We couldn’t find that page." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save my signup", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("searching for a venue opens that location on the project", async ({
+  page,
+}) => {
+  await page.goto("/projects?q=Sugar+House");
+  const card = page.locator("article.project-card");
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText("3 locations");
+  await expect(card).toContainText("Sugar House Pantry");
+  await card
+    .getByRole("heading", { name: "Good food, close to home", exact: true })
+    .getByRole("link")
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: /Choose a location/ }),
+  ).toHaveValue(sugarHouse);
+  await expect(page.locator(".meeting-location")).toContainText(
+    "2200 S 1100 East",
+  );
 });
 
 test("primary screens have no detected WCAG A or AA violations and no horizontal overflow", async ({
