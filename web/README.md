@@ -1,0 +1,80 @@
+# JustServe web prototype
+
+React, Next.js and TypeScript prototype for the first volunteer journey: home → discovery → project details → guest signup → confirmation → cancellation. Desktop and mobile web share the same components.
+
+## Run
+
+Use Node.js 24 (also recorded in `.nvmrc`); the locked development dependencies require Node.js 22.12 or newer. Run these commands from the repository root:
+
+```sh
+cd web
+npm ci
+npm run dev -- --hostname 0.0.0.0
+```
+
+The website runs on port 3000. All photos, portraits, the generated yardwork banner, the JustServe logo, and the favicon are included in `public/`. No Kaiju database, identity provider, API keys, or environment file is needed for this prototype.
+
+For a production-mode Node.js server, run `npm run build` followed by `npm run start -- --hostname 0.0.0.0`. The app uses server rendering and Next.js image optimization; deploy it with a Next.js-compatible Node.js runtime. Copying only `public/` to a static host does not run the website.
+
+## Verify
+
+From `web/`:
+
+```sh
+npm run build
+npm run typecheck
+npm run test:e2e
+```
+
+Playwright uses an installed `/usr/bin/chromium` when available. Otherwise run `npx playwright install chromium` first, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The test runner starts the production server on port 3000.
+
+Use `PLAYWRIGHT_PORT=3001 npm run test:e2e` to test a separate production build while another preview is using port 3000. CI installs Chromium and runs the production build, type checks, and full browser suite. The existing contrast audit remains enabled and currently fails for the requested white labels on orange actions; see the design notes below.
+
+## Scope and integration
+
+This is a **sample-data prototype**, not a live JustServe client. It never writes to Kaiju, sends email, authenticates users, or reserves real places. Saved opportunities and preview commitments live in this browser’s local storage; entered names and email addresses are not persisted. This browser-local behavior is not a production booking or cancellation security mechanism.
+
+The header's sign-in/sign-up entry opens a preview placeholder. Real authentication remains pending the Kaiju/OIDC integration.
+
+On mobile, the header shows a hamburger to the left of the JustServe logo and a text-only “Sign In” link on the right. The hamburger opens the main navigation in a dropdown, replacing the bottom navigation. It closes after choosing a link, pressing Escape, clicking outside the header, or moving focus away.
+
+The sample calendar is fixed to December 2–6, 2026. Location search currently offers Salt Lake City, Provo, and Denver as explicit sample locations. Images are illustrative, and organization names and opportunities are fictional. The prototype is marked `noindex`.
+
+See [the first flow implementation plan](docs/first-flow-plan.adoc) for requirements, acceptance criteria, existing API mappings, proposed backend capabilities, and unresolved product decisions. Fixture IDs are local slugs and must never be sent to the real UUID-based Kaiju API.
+
+Public pages render HTML on the server. Preview state is isolated in `src/components/preview-state.tsx`; project data and formatting live in `src/lib/projects.ts`. Replacing fixtures with a live adapter requires the contract decisions in the plan, not simply changing a URL.
+
+## Design references and assets
+
+The layout borrows Mavely’s top navigation, modular discovery cards, category shortcuts and saved-item interactions. Branding uses JustServe’s official, unmodified wordmark and favicon, with the orange (`#EF5E39`), blue (`#0081A0`) and dark blue (`#002838`) found in JustServe’s live styles. Orange actions use white labels at the user's direction, and light surfaces use blue and orange tints.
+
+The homepage uses a full-width community photo from the top edge of the page, with a transparent overlaid masthead, white navigation, layered dark gradients and a floating search panel. Other routes use the standard header. The gradient and photograph adapt to desktop and mobile layouts.
+
+The bottom homepage invitation banner uses its own service photo on its right half, with a CSS mask softening the left edge into the blue background. On phones, the photo sits below the copy and fades at its top edge.
+
+The white/orange label pairing has a 3.32:1 contrast ratio at rest, below the AA threshold for normal-size text. The existing accessibility audit remains enabled and will report this design choice; it is not suppressed.
+
+Official branding sources:
+
+- https://www.justserve.org/
+- https://justserve-static-assets-shared-prod.justserve.org/static/images/justserve-logo.svg
+- https://justserve-static-assets-shared-prod.justserve.org/static/images/favicon.ico
+
+Layout references:
+
+- https://www.joinmavely.com/blog/mavely-desktop-dashboard/
+- https://www.joinmavely.com/platform/
+
+Illustrative photography is downloaded from these Unsplash sources:
+
+- `community.jpg`: https://images.unsplash.com/photo-1559027615-cd4628902d4a
+- `hero-community.jpg`: a higher-resolution version of the same community photo for the full-width banner.
+- `garden.jpg`: https://images.unsplash.com/photo-1416879595882-3373a0480b5b
+- `food.jpg`: https://images.unsplash.com/photo-1593113598332-cd288d649433
+- `nature.jpg`: https://images.unsplash.com/photo-1472396961693-142e6e269027
+
+The invitation banner’s [`service-yardwork.png`](public/images/service-yardwork.png) is a generated lifestyle image of fictional neighbors enjoying yardwork together, created for this prototype. The complete image is included in the repository.
+
+Organizer avatars and the small volunteer portrait group use locally stored sample profile photos. They are illustrative images for the fictional preview organizations, not real organizer identities. Exact source URLs are recorded in [organizer-photo-sources.json](docs/organizer-photo-sources.json).
+
+DM Sans is loaded from Google Fonts with a system-font fallback. Replace or self-host the approved production fonts and photography before release.

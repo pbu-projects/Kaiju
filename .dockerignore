@@ -10,3 +10,7 @@ bin
 .vscode
 adversarial-critique.md
 *.md
+**/node_modules
+**/.next
+**/test-results
+**/playwright-report
