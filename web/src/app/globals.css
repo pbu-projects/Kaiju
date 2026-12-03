@@ -1243,7 +1243,7 @@ h3 {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0 15px 0 0;
+  padding: 0 calc(15px + var(--time-slot-gutter, 0px)) 0 0;
   font-size: 0.8rem;
   font-weight: 600;
   margin-bottom: 11px;
@@ -1257,6 +1257,37 @@ h3 {
   gap: 10px;
   margin-bottom: 10px;
   cursor: pointer;
+}
+.time-slot-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.time-slot-list .occurrence {
+  margin: 0;
+  flex-shrink: 0;
+}
+.time-slot-list[data-expanded="true"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.time-slot-list:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 9px;
+}
+.time-slot-more {
+  display: block;
+  width: max-content;
+  min-height: 32px;
+  margin: 8px auto 0;
+  padding: 4px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .occurrence.chosen {
   border-color: var(--brand-blue);

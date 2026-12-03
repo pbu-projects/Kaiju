@@ -13,10 +13,8 @@ import {
 } from "lucide-react";
 import {
   contributionLabels,
-  dateLabel,
   projectUrl,
   projectSelection,
-  timeLabel,
   type Project,
 } from "@/lib/projects";
 import { usePreview } from "./preview-state";
@@ -24,6 +22,7 @@ import {
   LocationSummary,
   ProjectLocationPicker,
 } from "./project-location-picker";
+import { ProjectTimePicker } from "./project-time-picker";
 
 export function ProjectDetail({
   project,
@@ -180,39 +179,13 @@ export function ProjectDetail({
               </p>
             </>
           )}
-          <fieldset className="occurrences">
-            <legend>
-              <span>{timeHeading}</span>
-              <span aria-hidden="true">Needed</span>
-            </legend>
-            {location.occurrences.map((o) => {
-              const left = remaining(o);
-              return (
-                <label
-                  className={`occurrence ${occurrence.id === o.id ? "chosen" : ""} ${left === 0 ? "full" : ""}`}
-                  key={o.id}
-                >
-                  <input
-                    type="radio"
-                    name="occurrence"
-                    value={o.id}
-                    checked={occurrence.id === o.id}
-                    disabled={left === 0}
-                    aria-label={`${dateLabel(o, location.timezone)}, ${timeLabel(o, location.timezone)}, ${left === 0 ? "Full; choose another time" : `${left} more needed`}`}
-                    onChange={() => selectLocation(location.id, o.id)}
-                  />
-                  <span className="occurrence-time">
-                    <strong>{dateLabel(o, location.timezone)}</strong>
-                    <span>{timeLabel(o, location.timezone)}</span>
-                  </span>
-                  <span className="occurrence-availability" aria-hidden="true">
-                    <strong>{left === 0 ? "Full" : left}</strong>
-                    {left > 0 && <span>more</span>}
-                  </span>
-                </label>
-              );
-            })}
-          </fieldset>
+          <ProjectTimePicker
+            key={location.id}
+            location={location}
+            occurrenceId={occurrence.id}
+            heading={timeHeading}
+            onChange={(timeId) => selectLocation(location.id, timeId)}
+          />
           {remaining(occurrence) > 0 ? (
             <Link
               className="button full-width"
@@ -222,7 +195,7 @@ export function ProjectDetail({
                 if (isPending) event.preventDefault();
               }}
             >
-              Choose this time
+              Sign me up!
             </Link>
           ) : (
             <p role="status">This time is full. Please choose another time.</p>

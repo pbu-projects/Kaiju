@@ -146,7 +146,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   await expect(
     page.getByRole("radio", { name: /\b12 more needed$/ }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Choose this time" }).click();
+  await page.getByRole("link", { name: "Sign me up!" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
     .getByRole("textbox", { name: "Email address" })
@@ -166,7 +166,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   await expect(
     page.getByRole("radio", { name: /\b10 more needed$/ }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Choose this time" }).click();
+  await page.getByRole("link", { name: "Sign me up!" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
     .getByRole("textbox", { name: "Email address" })
@@ -282,7 +282,7 @@ test("changing project location shows its own times and preserves the selection 
   await expect(picker).toContainText("2200 S 1100 East");
   await expect(page.getByRole("radio").nth(1)).toBeChecked();
   await expect(
-    page.getByRole("link", { name: "Choose this time", exact: true }),
+    page.getByRole("link", { name: "Sign me up!", exact: true }),
   ).toHaveAttribute(
     "href",
     /locationId=neighborhood-sugar-house&shiftId=neighborhood-sugar-house-sat-pm/,
@@ -344,9 +344,7 @@ test("signup and cancellation keep the selected venue and its availability separ
   await expect(
     page.getByRole("radio", { name: /\b6 more needed$/ }),
   ).toBeVisible();
-  await page
-    .getByRole("link", { name: "Choose this time", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Sign me up!", exact: true }).click();
   await expect(page.locator(".signup-summary")).toContainText(
     "Sugar House Pantry",
   );
@@ -430,6 +428,82 @@ test("searching for a venue opens that location on the project", async ({
   await expect(page.locator(".meeting-location")).toContainText(
     "2200 S 1100 East",
   );
+});
+
+test("More times reveals a half-card preview and preserves later selections", async ({
+  page,
+}) => {
+  await page.goto(
+    `${multiDetail}?locationId=${sugarHouse}&shiftId=${sugarMorning}`,
+  );
+  const more = page.getByRole("button", { name: "More times", exact: true });
+  const signup = page.getByRole("link", { name: "Sign me up!", exact: true });
+  await expect(page.getByRole("radio")).toHaveCount(3);
+  await expect(more).toBeVisible();
+  const moreBox = await more.boundingBox();
+  const listBox = await page.locator(".time-slot-list").boundingBox();
+  const signupBox = await signup.boundingBox();
+  if (!moreBox || !listBox || !signupBox)
+    throw new Error("Time controls are missing");
+  expect(
+    Math.abs(moreBox.x + moreBox.width / 2 - listBox.x - listBox.width / 2),
+  ).toBeLessThan(1);
+  expect(signupBox.y).toBeGreaterThan(moreBox.y + moreBox.height);
+  await more.click();
+  await expect(page.getByRole("radio")).toHaveCount(6);
+  await expect(more).toHaveCount(0);
+  const area = page.getByRole("region", { name: "Available project times" });
+  await expect(area).toBeFocused();
+  const peek = await area.evaluate((element) => {
+    const fourth = element.children[3] as HTMLElement;
+    return {
+      fraction: (element.clientHeight - fourth.offsetTop) / fourth.offsetHeight,
+      scrollable: element.scrollHeight > element.clientHeight,
+    };
+  });
+  expect(peek.scrollable).toBe(true);
+  expect(peek.fraction).toBeGreaterThan(0.45);
+  expect(peek.fraction).toBeLessThan(0.55);
+  await area.hover();
+  await page.mouse.wheel(0, 600);
+  await expect
+    .poll(() => area.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  await page.getByRole("radio").last().check();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("shiftId") ===
+      "neighborhood-sugar-house-sun-evening",
+  );
+  await page.reload();
+  await expect(page.getByRole("radio")).toHaveCount(6);
+  await expect(page.getByRole("radio").last()).toBeChecked();
+  expect(
+    await area.evaluate((element) => {
+      const selected = element.querySelector(".chosen") as HTMLElement;
+      return (
+        selected.offsetTop >= element.scrollTop - 1 &&
+        selected.offsetTop + selected.offsetHeight <=
+          element.scrollTop + element.clientHeight + 1
+      );
+    }),
+  ).toBe(true);
+  await signup.click();
+  await expect(page.locator(".signup-summary")).toContainText(
+    "Sugar House Pantry",
+  );
+  await expect(page.locator(".signup-summary")).toContainText(
+    /6:30 PM.*8:30 PM/,
+  );
+  await page
+    .getByRole("link", { name: "Back to opportunity", exact: true })
+    .click();
+  await chooseLocation(page, "Downtown Pantry");
+  await expect(page.getByRole("radio")).toHaveCount(3);
+  await expect(more).toHaveCount(0);
+  await chooseLocation(page, "Sugar House Pantry");
+  await expect(page.getByRole("radio")).toHaveCount(3);
+  await expect(more).toBeVisible();
 });
 
 test("primary screens have no detected WCAG A or AA violations and no horizontal overflow", async ({

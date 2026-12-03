@@ -42,7 +42,9 @@ The sample calendar is fixed to December 2–6, 2026. Location search currently 
 
 ### Projects with multiple locations
 
-Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations with three scheduled times at each location. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
+Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations. Downtown Pantry and Westside Pantry have three times each; Sugar House Pantry has six. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
+
+Locations with more than three times initially show three cards and a centered “More times” link above “Sign me up!”. Expanding shows three full cards and half of the fourth in a scrollable area. A later time stays visible after reload or a direct selected-time link. Changing venues resets the initial list for the new location. “Sign me up!” opens signup for the selected venue and time.
 
 The location control shows a pin, venue name and full address both when closed and for each dropdown option. Multi-location projects omit a duplicate address below the control; single-location projects retain their static “Location” summary. The popup supports arrow keys, Home/End, typeahead, Enter/Space selection, Escape dismissal and Tab navigation. It is positioned outside the booking card’s scroll container so its options remain accessible in short viewports.
 
