@@ -37,9 +37,6 @@ import java.net.http.HttpClient as JavaHttpClient
 import java.net.http.HttpRequest as JavaHttpRequest
 import java.net.http.HttpResponse as JavaHttpResponse
 import java.nio.charset.StandardCharsets
-import java.sql.Connection
-import java.sql.PreparedStatement
-import java.sql.Types
 
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.token.jwt.enabled", value = "true")
@@ -90,24 +87,6 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
     def cleanup() {
         dataBuilder.cleanupTrackedEntities()
-    }
-
-    private void restoreUser(User user) {
-        try (Connection conn = dataBuilder.rawDataSource.connection;
-             PreparedStatement stmt = conn.prepareStatement(
-                     "INSERT INTO users (id, email, role, created_at) VALUES (?, ?, ?, ?) " +
-                             "ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, role = EXCLUDED.role, created_at = EXCLUDED.created_at"
-             )) {
-            stmt.setObject(1, user.id())
-            stmt.setString(2, user.email())
-            stmt.setString(3, user.role().name())
-            if (user.createdAt() != null) {
-                stmt.setObject(4, user.createdAt())
-            } else {
-                stmt.setNull(4, Types.TIMESTAMP_WITH_TIMEZONE)
-            }
-            stmt.executeUpdate()
-        }
     }
 
     def "live Authentik endpoint publishes valid OpenID configuration and JWKS with RS256 key"() {
@@ -371,13 +350,15 @@ class AuthentikOidcIntegrationSpec extends Specification {
         ex.status == HttpStatus.UNAUTHORIZED
     }
 
-    def "live Authentik token for Jenny Niu triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
-        given: "unseeded persona Jenny Niu who exists only in Authentik"
-        String jennyEmail = "jenny.niu@kaiju.local"
-        assert !userRepository.findByEmail(jennyEmail).isPresent(): "Jenny should not exist in database before test"
+    def "live Authentik token for unseeded standard user triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
+        given: "an unseeded temporary standard user who exists only in Authentik"
+        String tempUserEmail = "jit-user-${UUID.randomUUID()}@kaiju.local"
+        Integer tempAuthUserId = authentikDriver.createTempUser(tempUserEmail, "JIT User Test", "Kaiju Standard Users")
+        AuthentikTestDriver.OAuthLoginResult loginResult = null
+        assert !userRepository.findByEmail(tempUserEmail).isPresent(): "Temporary user should not exist in database before test"
 
-        when: "Jenny logs into Authentik and completes browser OAuth login flow to Kaiju"
-        def loginResult = authentikDriver.executeBrowserOAuthLogin(embeddedServer.port, jennyEmail)
+        when: "the temporary user logs into Authentik and completes browser OAuth login flow to Kaiju"
+        loginResult = authentikDriver.executeBrowserOAuthLogin(embeddedServer.port, tempUserEmail)
 
         then: "Kaiju initiates OAuth redirect with state, PKCE, and nonce cookies"
         verifyAll(loginResult) {
@@ -400,11 +381,11 @@ class AuthentikOidcIntegrationSpec extends Specification {
             hasJwtCookie()
         }
 
-        and: "Jenny now physically exists in PostgreSQL as a STANDARD_USER"
-        Optional<User> dbUserOpt = userRepository.findByEmail(jennyEmail)
+        and: "the temporary user now physically exists in PostgreSQL as a STANDARD_USER"
+        Optional<User> dbUserOpt = userRepository.findByEmail(tempUserEmail)
         verifyAll {
             dbUserOpt.isPresent()
-            dbUserOpt.get().email() == jennyEmail
+            dbUserOpt.get().email() == tempUserEmail
             dbUserOpt.get().role() == UserRole.STANDARD_USER
         }
 
@@ -421,7 +402,9 @@ class AuthentikOidcIntegrationSpec extends Specification {
         }
 
         cleanup:
-        userRepository.findByEmail(jennyEmail).ifPresent { userRepository.delete(it) }
+        loginResult?.authenticatedClient()?.close()
+        userRepository.findByEmail(tempUserEmail).ifPresent { userRepository.delete(it) }
+        authentikDriver.deleteTempUser(tempAuthUserId)
     }
 
     def "live Authentik token for Alice Smith grants access to protected /projects endpoint with 200 OK"() {
@@ -496,19 +479,20 @@ class AuthentikOidcIntegrationSpec extends Specification {
     }
 
     def "Rachel State Director (REGION_DIRECTOR) can manage her own region users but is denied system user management"() {
-        given: "a live Authentik token for Rachel State Director"
+        given: "a live Authentik token for Rachel State Director and an isolated target user"
         Map<String, String> tokens = authentikDriver.obtainLiveTokens("rachel.state.director1@kaiju.local")
-        User victor = userRepository.findByEmail("victor.volunteer1@kaiju.local").orElseThrow()
+        User targetUser = dataBuilder.user().asVolunteer().persist()
 
         when: "Rachel calls POST /region-users to assign a user within Colorado State Region"
         def regionUserResponse = client.exchange(
                 HttpRequest.POST("/region-users", [
-                        userId  : victor.id().toString(),
+                        userId  : targetUser.id().toString(),
                         regionId: TestPersonas.COLORADO_STATE_REGION_ID.toString(),
                         role    : "REGION_AGENT"
                 ]).header("Authorization", "Bearer ${tokens.idToken}"),
                 Map
         )
+        dataBuilder.trackRegionUser(targetUser.id(), TestPersonas.COLORADO_STATE_REGION_ID)
 
         then: "region user management is granted with 200 OK verifying region:manage permission"
         verifyAll {
@@ -525,12 +509,6 @@ class AuthentikOidcIntegrationSpec extends Specification {
         then: "access is strictly rejected with 403 Forbidden demonstrating privilege containment"
         HttpClientResponseException ex = thrown()
         ex.status == HttpStatus.FORBIDDEN
-
-        cleanup:
-        client.exchange(
-                HttpRequest.DELETE("/region-users/${victor.id()}/${TestPersonas.COLORADO_STATE_REGION_ID}")
-                        .header("Authorization", "Bearer ${tokens.idToken}")
-        )
     }
 
     def "Nathan National Admin (ORG_ADMIN / system STANDARD_USER) can access projects but is denied regional and system administration"() {
@@ -594,15 +572,15 @@ class AuthentikOidcIntegrationSpec extends Specification {
     }
 
     def "dynamic RBAC reflects immediate permission elevation and revocation with the same live Authentik token"() {
-        given: "Victor Volunteer with standard user role and a valid live Authentik token"
-        String victorEmail = "victor.volunteer1@kaiju.local"
-        Map<String, String> tokens = authentikDriver.obtainLiveTokens(victorEmail)
-        User victor = userRepository.findByEmail(victorEmail).get()
-        assert victor.role() == UserRole.STANDARD_USER
+        given: "an isolated standard user in PostgreSQL and a matching temporary Authentik user"
+        User testUser = dataBuilder.user().asVolunteer().persist()
+        assert testUser.role() == UserRole.STANDARD_USER
+        Integer tempAuthUserId = authentikDriver.createTempUser(testUser.email(), "Dynamic RBAC User", "Kaiju Standard Users")
+        Map<String, String> tokens = authentikDriver.obtainLiveTokens(testUser.email())
         UUID createdRegionId = null
 
-        when: "Victor calls POST /administrative-regions with his initial STANDARD_USER role"
-        def preRegion = data.region().withName("Victor Pre-Promotion Region").asRequest()
+        when: "the user calls POST /administrative-regions with their initial STANDARD_USER role"
+        def preRegion = data.region().withName("Dynamic RBAC Pre-Promotion Region").asRequest()
         client.exchange(
                 HttpRequest.POST("/administrative-regions", preRegion)
                         .header("Authorization", "Bearer ${tokens.idToken}")
@@ -612,11 +590,11 @@ class AuthentikOidcIntegrationSpec extends Specification {
         HttpClientResponseException preEx = thrown()
         preEx.status == HttpStatus.FORBIDDEN
 
-        when: "Victor is dynamically promoted to GLOBAL_ADMIN in the authoritative database"
-        userService.updateRole(victor.id(), UserRole.GLOBAL_ADMIN, TestPersonas.SARAH_ADMIN.id)
+        when: "the user is dynamically promoted to GLOBAL_ADMIN in the authoritative database"
+        userService.updateRole(testUser.id(), UserRole.GLOBAL_ADMIN, TestPersonas.SARAH_ADMIN.id)
 
-        and: "Victor presents the exact same live Authentik token to POST /administrative-regions"
-        def promotedRegion = data.region().withName("Victor Promoted Region").asRequest()
+        and: "the user presents the exact same live Authentik token to POST /administrative-regions"
+        def promotedRegion = data.region().withName("Dynamic RBAC Promoted Region").asRequest()
         def elevatedResponse = client.exchange(
                 HttpRequest.POST("/administrative-regions", promotedRegion)
                         .header("Authorization", "Bearer ${tokens.idToken}"),
@@ -633,11 +611,11 @@ class AuthentikOidcIntegrationSpec extends Specification {
             createdRegionId != null
         }
 
-        when: "Victor is dynamically demoted back to STANDARD_USER in the database"
-        userService.updateRole(victor.id(), UserRole.STANDARD_USER, TestPersonas.SARAH_ADMIN.id)
+        when: "the user is dynamically demoted back to STANDARD_USER in the database"
+        userService.updateRole(testUser.id(), UserRole.STANDARD_USER, TestPersonas.SARAH_ADMIN.id)
 
-        and: "Victor presents the exact same live Authentik token once again"
-        def demotedRegion = data.region().withName("Victor Demoted Region").asRequest()
+        and: "the user presents the exact same live Authentik token once again"
+        def demotedRegion = data.region().withName("Dynamic RBAC Demoted Region").asRequest()
         client.exchange(
                 HttpRequest.POST("/administrative-regions", demotedRegion)
                         .header("Authorization", "Bearer ${tokens.idToken}")
@@ -648,37 +626,33 @@ class AuthentikOidcIntegrationSpec extends Specification {
         postEx.status == HttpStatus.FORBIDDEN
 
         cleanup:
-        userService.updateRole(victor.id(), UserRole.STANDARD_USER, TestPersonas.SARAH_ADMIN.id)
+        authentikDriver.deleteTempUser(tempAuthUserId)
     }
 
     def "unseeded Authentik user with admin group is JIT provisioned into PostgreSQL with mapped role on first presentation"() {
-        given: "an unseeded admin persona in Authentik with Kaiju Global Admins group"
-        String garyEmail = "gary.admin2@kaiju.local"
-        User originalGary = userRepository.findByEmail(garyEmail).orElse(null)
-        if (originalGary != null) {
-            userRepository.delete(originalGary)
-        }
-        assert !userRepository.findByEmail(garyEmail).isPresent(): "Gary must not exist in database before first presentation"
+        given: "an unseeded temporary admin user in Authentik with Kaiju Global Admins group"
+        String tempAdminEmail = "jit-admin-${UUID.randomUUID()}@kaiju.local"
+        Integer tempAuthUserId = authentikDriver.createTempUser(tempAdminEmail, "JIT Admin Test", "Kaiju Global Admins")
+        assert !userRepository.findByEmail(tempAdminEmail).isPresent(): "Temporary admin must not exist in database before first presentation"
 
-        when: "Gary logs in via Authentik and calls GET /users presenting his live token"
-        Map<String, String> tokens = authentikDriver.obtainLiveTokens(garyEmail)
+        when: "the temporary admin logs in via Authentik and calls GET /users presenting their live token"
+        Map<String, String> tokens = authentikDriver.obtainLiveTokens(tempAdminEmail)
         def response = client.exchange(
                 HttpRequest.GET("/users")
                         .header("Authorization", "Bearer ${tokens.idToken}")
         )
 
         then: "access is granted with 200 OK due to JIT provisioning with mapped GLOBAL_ADMIN role"
-        Optional<User> provisionedUser = userRepository.findByEmail(garyEmail)
+        Optional<User> provisionedUser = userRepository.findByEmail(tempAdminEmail)
         provisionedUser.isPresent()
+        provisionedUser.ifPresent { dataBuilder.trackUser(it.id()) }
         verifyAll {
             response.status == HttpStatus.OK
             provisionedUser.orElse(null)?.role() == UserRole.GLOBAL_ADMIN
         }
 
         cleanup:
-        userRepository.findByEmail(garyEmail).ifPresent { userRepository.removeById(it.id()) }
-        if (originalGary != null) {
-            restoreUser(originalGary)
-        }
+        userRepository.findByEmail(tempAdminEmail).ifPresent { userRepository.removeById(it.id()) }
+        authentikDriver.deleteTempUser(tempAuthUserId)
     }
 }

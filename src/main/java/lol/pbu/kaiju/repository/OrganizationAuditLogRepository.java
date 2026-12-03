@@ -16,6 +16,8 @@ import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 @JdbcRepository(dialect = POSTGRES)
 public interface OrganizationAuditLogRepository extends PageableRepository<OrganizationAuditLog, UUID> {
     @NonNull
+    @Join(value = "organization", alias = "org_")
+    @Join(value = "actor", alias = "actor_")
     CursoredPage<OrganizationAuditLog> findAll(@NonNull CursoredPageable pageable);
 
     @NonNull

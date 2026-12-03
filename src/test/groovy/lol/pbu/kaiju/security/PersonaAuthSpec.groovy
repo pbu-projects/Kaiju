@@ -118,10 +118,11 @@ class PersonaAuthSpec extends Specification {
 
     def "all seeded regions in 3-tier regional hierarchy exist with correct parentage"() {
         when: "querying administrative regions from the database"
-        Map<UUID, Map<String, Object>> regions = [:]
-        administrativeRegionRepository.findAll().each { region ->
-            regions[region.id()] = [name: region.name(), parentId: region.parentRegionId()]
-        }
+        Map<UUID, Map<String, Object>> regions = administrativeRegionRepository.findAll()
+                .findAll { it.id() in TestPersonas.SEEDED_REGION_IDS }
+                .collectEntries { region ->
+                    [(region.id()): [name: region.name(), parentId: region.parentRegionId()]]
+                }
 
         then: "Level 1, Level 2, and Level 3 regions exist with correct parentage and total count matches"
         verifyAll {
