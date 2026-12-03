@@ -19,7 +19,6 @@ import {
 import {
   DEFAULT_LOCATION,
   LOCATIONS,
-  PREVIEW_TODAY,
   contributionLabels,
   distanceMiles,
   projects,
@@ -27,6 +26,12 @@ import {
 } from "@/lib/projects";
 import { ProjectCard } from "./project-card";
 import { usePreview } from "./preview-state";
+import {
+  matchesProjectDate,
+  projectDateFilterLabel,
+  readProjectDateFilter,
+} from "@/lib/project-dates";
+import { ProjectDateFields } from "./project-date-fields";
 
 export function SearchForm({ compact = false }: { compact?: boolean }) {
   const search = useSearchParams();
@@ -248,7 +253,9 @@ export function DiscoveryPage() {
   const { remaining } = usePreview();
   const query = useSearchParams();
   const router = useRouter();
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(() =>
+    ["range", "custom"].includes(query.get("date") || ""),
+  );
   const q = query.get("q") || "";
   const rawLocation = query.get("location") || DEFAULT_LOCATION;
   const location = Object.hasOwn(LOCATIONS, rawLocation)
@@ -258,13 +265,25 @@ export function DiscoveryPage() {
   const category = query.get("category") || "";
   const requestedRadius = Number(query.get("radius") || 25);
   const radius = [25, 50, 100].includes(requestedRadius) ? requestedRadius : 25;
-  const date = query.get("date") || "any";
+  const dateFilter = readProjectDateFilter(query);
+  const date = dateFilter.mode;
+  const dateFilterLabel = projectDateFilterLabel(dateFilter);
   const group = Math.max(1, Number(query.get("group") || 1));
   const sort = query.get("sort") || "distance";
   function update(name: string, value: string) {
     const params = new URLSearchParams(query);
-    if (value) params.set(name, value);
+    if (name === "date")
+      ["startDate", "endDate", "customDate"].forEach((key) =>
+        params.delete(key),
+      );
+    if (value && !(name === "date" && value === "any")) params.set(name, value);
     else params.delete(name);
+    router.replace(`/projects?${params}`, { scroll: false });
+  }
+  function applyDates(values: Record<string, string>) {
+    const params = new URLSearchParams(query);
+    ["startDate", "endDate", "customDate"].forEach((key) => params.delete(key));
+    Object.entries(values).forEach(([key, value]) => params.set(key, value));
     router.replace(`/projects?${params}`, { scroll: false });
   }
   const results = projects
@@ -289,14 +308,8 @@ export function DiscoveryPage() {
             (query.get("accessible") === "true" && !venue.accessible)
           )
             return [];
-          const matchingTimes = venue.occurrences.filter(
-            (o) =>
-              date === "any" ||
-              (date === "today"
-                ? o.start.startsWith(PREVIEW_TODAY)
-                : ["2026-12-05", "2026-12-06"].some((d) =>
-                    o.start.startsWith(d),
-                  )),
+          const matchingTimes = venue.occurrences.filter((o) =>
+            matchesProjectDate(o.start, venue.timezone, dateFilter),
           );
           const occurrence =
             matchingTimes.find((o) => remaining(o) >= group) ||
@@ -317,9 +330,9 @@ export function DiscoveryPage() {
     );
   const activeFilters = [
     category && { key: "category", label: category },
-    date !== "any" && {
+    dateFilterLabel && {
       key: "date",
-      label: date === "today" ? "Today" : "This weekend",
+      label: dateFilterLabel,
     },
     group > 1 && { key: "group", label: `Group of ${group}` },
     query.get("accessible") === "true" && {
@@ -360,24 +373,34 @@ export function DiscoveryPage() {
           {activeFilters.length > 0 && `(${activeFilters.length})`}
         </button>
       </div>
-      <div className="date-chips chips" aria-label="When to help">
-        {[
-          ["any", "Any time"],
-          ["today", "Today · Dec 2"],
-          ["weekend", "This weekend · Dec 5–6"],
-        ].map(([value, label]) => (
-          <button
-            key={value}
-            className={`chip subtle ${date === value ? "selected" : ""}`}
-            aria-pressed={date === value}
-            onClick={() => update("date", value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
       {filtersOpen && (
         <div id="search-filters" className="filter-panel">
+          <div
+            className="date-filter-group"
+            data-advanced={date === "range" || date === "custom"}
+          >
+            <label className="date-filter-control">
+              Date
+              <select
+                aria-label="Date"
+                value={date}
+                onChange={(event) => update("date", event.target.value)}
+              >
+                <option value="any">Any time</option>
+                <option value="today">Today · Dec 2</option>
+                <option value="weekend">This weekend · Dec 5–6</option>
+                <option value="range">Date Range</option>
+                <option value="custom">Custom Date</option>
+              </select>
+            </label>
+            {(date === "range" || date === "custom") && (
+              <ProjectDateFields
+                key={date}
+                selection={dateFilter}
+                onApply={applyDates}
+              />
+            )}
+          </div>
           <label>
             Distance
             <select

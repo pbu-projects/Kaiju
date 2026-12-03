@@ -104,6 +104,135 @@ test("location, date, group and remote filters change the result set", async ({
   ).toBeVisible();
 });
 
+test("date dropdown comes first and custom dates survive reloads and removal", async ({
+  page,
+}) => {
+  await page.goto("/projects");
+  await expect(page.locator(".date-chips")).toHaveCount(0);
+  await page.getByRole("button", { name: /Filters/ }).click();
+  const dates = page.getByRole("combobox", { name: "Date", exact: true });
+  await expect(page.locator(".filter-panel select").first()).toHaveAttribute(
+    "aria-label",
+    "Date",
+  );
+  expect(await dates.locator("option").allTextContents()).toEqual([
+    "Any time",
+    "Today · Dec 2",
+    "This weekend · Dec 5–6",
+    "Date Range",
+    "Custom Date",
+  ]);
+  await dates.selectOption("today");
+  await expect(page).toHaveURL(/date=today/);
+  await expect(page.locator("article.project-card")).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: "Share a little warmth", exact: true }),
+  ).toBeVisible();
+  await dates.selectOption("weekend");
+  await expect(
+    page
+      .locator("article.project-card")
+      .filter({ hasText: "Share a little warmth" }),
+  ).toContainText("Sat, Dec 5");
+  await dates.selectOption("custom");
+  await page.getByLabel("Choose a date", { exact: true }).fill("2026-12-06");
+  await page.getByRole("button", { name: "Apply dates", exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("date") === "custom" &&
+      url.searchParams.get("customDate") === "2026-12-06",
+  );
+  await expect(
+    page.getByRole("button", { name: "Apply dates", exact: true }),
+  ).toBeFocused();
+  await expect(page.locator("article.project-card")).toHaveCount(2);
+  for (const card of await page.locator("article.project-card").all())
+    await expect(card).toContainText("Sun, Dec 6");
+  await page.reload();
+  await expect(dates).toHaveValue("custom");
+  await expect(page.getByLabel("Choose a date", { exact: true })).toHaveValue(
+    "2026-12-06",
+  );
+  await expect(page.locator("article.project-card")).toHaveCount(2);
+  await page
+    .getByRole("button", { name: "Remove Dec 6, 2026 filter", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      !url.searchParams.has("date") && !url.searchParams.has("customDate"),
+  );
+  await expect(dates).toHaveValue("any");
+  await expect(page.getByLabel("Choose a date", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.locator("article.project-card")).toHaveCount(5);
+});
+
+test("date ranges validate their order and include both boundary dates", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await page.goto("/projects?category=Food+%26+Shelter&radius=50&sort=date");
+  await page.getByRole("button", { name: /Filters/ }).click();
+  await page
+    .getByRole("combobox", { name: "Date", exact: true })
+    .selectOption("range");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-12-06");
+  await page.getByLabel("End date", { exact: true }).fill("2026-12-05");
+  await page.getByRole("button", { name: "Apply dates", exact: true }).click();
+  await expect(
+    page.locator(".date-filter-fields").getByRole("alert"),
+  ).toHaveText("End date must be on or after start date.");
+  await expect(page.getByLabel("End date", { exact: true })).toBeFocused();
+  await expect(page).toHaveURL(
+    (url) =>
+      !url.searchParams.has("startDate") && !url.searchParams.has("endDate"),
+  );
+  await page.getByLabel("End date", { exact: true }).fill("2026-12-06");
+  await page.getByRole("button", { name: "Apply dates", exact: true }).click();
+  await expect(page.locator("article.project-card")).toHaveCount(2);
+  await page.getByLabel("Start date", { exact: true }).fill("2026-12-02");
+  await page.getByLabel("End date", { exact: true }).fill("2026-12-05");
+  await page.getByRole("button", { name: "Apply dates", exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("startDate") === "2026-12-02" &&
+      url.searchParams.get("endDate") === "2026-12-05" &&
+      url.searchParams.get("category") === "Food & Shelter" &&
+      url.searchParams.get("radius") === "50" &&
+      url.searchParams.get("sort") === "date",
+  );
+  await expect(page.locator("article.project-card")).toHaveCount(3);
+  await expect(
+    page
+      .locator("article.project-card")
+      .filter({ hasText: "Share a little warmth" }),
+  ).toContainText("Wed, Dec 2");
+  await expect(
+    page
+      .locator("article.project-card")
+      .filter({ hasText: "Pack a little kindness" }),
+  ).toContainText("Sat, Dec 5");
+  await page.reload();
+  await expect(page.getByLabel("Start date", { exact: true })).toHaveValue(
+    "2026-12-02",
+  );
+  await expect(page.getByLabel("End date", { exact: true })).toHaveValue(
+    "2026-12-05",
+  );
+  await page
+    .getByRole("button", { name: "Clear filters", exact: true })
+    .click();
+  await expect(page).toHaveURL((url) =>
+    ["date", "startDate", "endDate", "customDate", "category"].every(
+      (key) => !url.searchParams.has(key),
+    ),
+  );
+  await expect(page.locator("article.project-card")).toHaveCount(5);
+  expect(browserErrors).toEqual([]);
+});
+
 test("empty search offers a working recovery path", async ({ page }) => {
   await page.goto("/projects?q=no-such-project");
   await expect(

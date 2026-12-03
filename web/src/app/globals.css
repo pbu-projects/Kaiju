@@ -822,21 +822,6 @@ h3 {
   border-color: var(--brand-blue);
   color: white;
 }
-.chip.subtle {
-  border-color: transparent;
-  background: var(--surface);
-  padding: 8px 15px;
-  min-height: 38px;
-  font-size: 0.8rem;
-}
-.chip.subtle.selected {
-  background: #e8f5f8;
-  color: #002838;
-  border-color: #0081a0;
-}
-.date-chips {
-  margin-top: 19px;
-}
 .filter-toggle {
   display: flex;
   align-items: center;
@@ -855,7 +840,7 @@ h3 {
 }
 .filter-panel {
   display: grid;
-  grid-template-columns: repeat(3, 1fr) 1.1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: end;
   gap: 22px;
   padding: 24px;
@@ -864,13 +849,16 @@ h3 {
   margin-top: 18px;
   font-size: 0.875rem;
 }
-.filter-panel > label {
+.filter-panel > label,
+.date-filter-control,
+.date-filter-fields label {
   display: flex;
   flex-direction: column;
   gap: 8px;
   font-weight: 500;
 }
 .filter-panel select,
+.filter-panel input[type="date"],
 .signup-form input:not([type="checkbox"]) {
   border: 1px solid #939597;
   border-radius: 7px;
@@ -878,6 +866,9 @@ h3 {
   padding: 11px;
   color: var(--ink);
   width: 100%;
+}
+.filter-panel input[type="date"] {
+  min-width: 0;
 }
 .filter-panel select {
   --dropdown-inset: 11px;
@@ -899,7 +890,38 @@ h3 {
   flex-shrink: 0;
 }
 .filter-panel .check-label {
-  margin-bottom: 10px;
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.date-filter-group {
+  display: contents;
+}
+.date-filter-group[data-advanced="true"] {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 22px;
+}
+.date-filter-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+  align-items: end;
+  gap: 16px;
+}
+.date-filter-fields[data-mode="custom"] {
+  grid-template-columns: minmax(0, 220px) max-content;
+}
+.date-filter-fields .date-apply {
+  min-height: 46px;
+  padding: 10px 18px;
+  font-size: 0.875rem;
+}
+.date-filter-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #9a341b;
+  font-size: 0.875rem;
 }
 .results-heading {
   display: flex;
@@ -1880,15 +1902,6 @@ h3 {
     padding: 9px 11px;
     min-height: 39px;
   }
-  .date-chips {
-    gap: 5px;
-    margin-top: 15px;
-  }
-  .chip.subtle {
-    font-size: 0.7rem;
-    padding: 8px 9px;
-    min-height: 34px;
-  }
   .results-heading {
     padding-top: 22px;
     align-items: flex-start;
@@ -1914,6 +1927,20 @@ h3 {
     padding: 18px;
     gap: 18px;
     font-size: 0.8rem;
+  }
+  .date-filter-control,
+  .date-filter-fields .date-apply {
+    grid-column: 1 / -1;
+  }
+  .date-filter-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .date-filter-group[data-advanced="true"] {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .date-filter-fields[data-mode="custom"] {
+    grid-template-columns: 1fr;
   }
   .filter-panel select {
     --dropdown-inset: 7px;
@@ -2116,6 +2143,9 @@ h3 {
   .filter-panel {
     grid-template-columns: 1fr;
   }
+  .date-filter-fields {
+    grid-template-columns: 1fr;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -2142,7 +2172,6 @@ h3 {
 }
 @media (max-width: 760px) {
   .chip,
-  .chip.subtle,
   .filter-toggle,
   .results-heading > label,
   .results-heading select,
@@ -2178,13 +2207,6 @@ h3 {
     min-width: 0;
     scrollbar-width: none;
     padding: 4px 0;
-  }
-  .date-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin-top: 10px;
-    padding-bottom: 4px;
   }
   .results-heading {
     padding-top: 17px;

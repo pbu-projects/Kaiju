@@ -40,6 +40,8 @@ On mobile, the header shows a hamburger to the left of the JustServe logo and a 
 
 The sample calendar is fixed to December 2–6, 2026. Location search currently offers Salt Lake City, Provo, and Denver as explicit sample locations. Images are illustrative, and organization names and opportunities are fictional. The prototype is marked `noindex`.
 
+The filters panel begins with a Date dropdown: Any time, Today, This weekend, Date Range and Custom Date. The advanced choices reveal native calendar inputs and an Apply dates action. Ranges include both boundary dates and match occurrence start dates in each venue’s timezone; reversed ranges are rejected. Applied selections survive reloads through `date=range&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` or `date=custom&customDate=YYYY-MM-DD`. Removing the date chip clears its related parameters without clearing other filters. Existing `date=today` and `date=weekend` links remain supported.
+
 ### Projects with multiple locations
 
 Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations. Downtown Pantry and Westside Pantry have three times each; Sugar House Pantry has six. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
