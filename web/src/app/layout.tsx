@@ -7,10 +7,10 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: {
     default: "JustServe — Find your next good thing",
-    template: "%s | JustServe Preview",
+    template: "%s | JustServe",
   },
   description:
-    "A desktop and mobile preview of a more connected JustServe. Explore sample volunteer opportunities near you.",
+    "Find volunteer opportunities near you, support causes you care about, and make time for a little good with JustServe.",
   robots: { index: false, follow: false },
   icons: { icon: "/favicon.ico" },
 };

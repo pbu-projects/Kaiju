@@ -137,12 +137,6 @@ export function Footer() {
         </Link>
         <p>A little of your time. A lot of good.</p>
       </div>
-      <p>
-        Preview only. Organizations, opportunities, and availability are sample
-        data.
-        <br />
-        No real reservations or emails are created.
-      </p>
       <Link href="/projects">Find an opportunity</Link>
     </footer>
   );

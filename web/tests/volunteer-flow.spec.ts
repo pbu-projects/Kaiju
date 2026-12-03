@@ -126,7 +126,7 @@ test("saved opportunities persist across reloads and can be removed", async ({
   ).toBeVisible();
 });
 
-test("guest preview signup persists, prevents duplicates, and cancellation releases capacity", async ({
+test("guest signup persists, prevents duplicates, and cancellation releases capacity", async ({
   page,
 }) => {
   await page.goto(detail);
@@ -138,9 +138,9 @@ test("guest preview signup persists, prevents duplicates, and cancellation relea
     .fill("volunteer@example.test");
   await page.getByRole("spinbutton").fill("2");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Save my preview signup" }).click();
+  await page.getByRole("button", { name: "Save my signup" }).click();
   await expect(
-    page.getByRole("heading", { name: "Your preview signup is saved." }),
+    page.getByRole("heading", { name: "Your signup is saved." }),
   ).toBeVisible();
   const stored = await page.evaluate(() =>
     localStorage.getItem("justserve-preview-v1"),
@@ -155,19 +155,37 @@ test("guest preview signup persists, prevents duplicates, and cancellation relea
     .getByRole("textbox", { name: "Email address" })
     .fill("volunteer@example.test");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Save my preview signup" }).click();
+  await page.getByRole("button", { name: "Save my signup" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "already have a preview signup",
+    "already have a signup",
   );
   await page.goto("/dashboard");
   await page.reload();
   await expect(page.getByText("2 people", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel preview signup" }).click();
+  await page.getByRole("button", { name: "Cancel signup" }).click();
   await expect(
-    page.getByText("Cancelled in this preview", { exact: true }),
+    page.getByText("Cancelled", { exact: true }),
   ).toBeVisible();
   await page.goto(detail);
   await expect(page.getByText("12 of 20 places available")).toBeVisible();
+});
+
+test("a single volunteer can sign up with the default group size after a direct load", async ({
+  page,
+}) => {
+  await page.goto(`${detail}/signup?shiftId=pantry-sat`);
+  await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
+  await page
+    .getByRole("textbox", { name: "Email address" })
+    .fill("volunteer@example.test");
+  await page.getByRole("checkbox").check();
+  await expect(page.getByRole("spinbutton")).toHaveValue("1");
+  await page.getByRole("button", { name: "Save my signup", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Your signup is saved.", exact: true }),
+  ).toBeVisible();
+  await page.goto("/dashboard");
+  await expect(page.getByText("1 person", { exact: false })).toBeVisible();
 });
 
 test("full times are unavailable and group size has a real input bound", async ({
@@ -180,7 +198,7 @@ test("full times are unavailable and group size has a real input bound", async (
     "This time is full",
   );
   await expect(
-    page.getByRole("button", { name: "Save my preview signup" }),
+    page.getByRole("button", { name: "Save my signup" }),
   ).toBeDisabled();
   await page.goto(`${detail}/signup?shiftId=pantry-sat`);
   await page.getByRole("spinbutton").fill("7");

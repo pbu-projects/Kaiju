@@ -85,14 +85,14 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     groupSize: number,
   ) {
     if (!hydrated)
-      throw new Error("Please wait a moment while we load your preview plans.");
+      throw new Error("Please wait a moment while we load your plans.");
     if (
       plans.some(
         (p) => p.occurrenceId === occurrence.id && p.status === "active",
       )
     )
       throw new Error(
-        "You already have a preview signup for this time. You can manage it in My plans.",
+        "You already have a signup for this time. You can manage it in My plans.",
       );
     if (
       !Number.isInteger(groupSize) ||

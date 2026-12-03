@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { findProject } from "@/lib/projects";
 import { Signup } from "@/components/signup";
-export const metadata: Metadata = { title: "Save a preview signup" };
+export const metadata: Metadata = { title: "Save your signup" };
 export default async function Page({
   params,
   searchParams,

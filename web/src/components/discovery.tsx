@@ -195,7 +195,7 @@ export function HomePage() {
             <p className="eyebrow">Good things, right around the corner</p>
             <h2>A little closer to your community.</h2>
             <p>
-              <MapPin size={15} aria-hidden="true" /> Sample opportunities near
+              <MapPin size={15} aria-hidden="true" /> Opportunities near
               Salt Lake City, UT
             </p>
           </div>
@@ -496,10 +496,6 @@ export function DiscoveryPage() {
           </div>
         </section>
       )}
-      <p className="preview-calendar">
-        Sample calendar: December 2–6, 2026. Availability is for this preview
-        only.
-      </p>
     </main>
   );
 }

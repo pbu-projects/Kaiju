@@ -940,11 +940,6 @@ h3 {
   border-color: transparent;
   text-decoration: underline;
 }
-.preview-calendar {
-  color: var(--muted);
-  font-size: 0.8rem;
-  padding-top: 25px;
-}
 .empty-state {
   text-align: center;
   padding: 75px 25px 95px;
@@ -1162,14 +1157,6 @@ h3 {
   margin: 14px 0;
   line-height: 1.6;
 }
-.preview-note {
-  font-size: 0.8rem;
-  line-height: 1.65;
-  background: #eff5f8;
-  color: #002838;
-  padding: 14px 17px;
-  border-radius: 8px;
-}
 .signup-page {
   padding-top: 30px;
   padding-bottom: 70px;
@@ -1312,9 +1299,6 @@ h3 {
 .personal-page {
   min-height: 70vh;
   padding-bottom: 60px;
-}
-.personal-page > .preview-note {
-  margin-top: 30px;
 }
 .plan-list {
   display: flex;
@@ -1935,12 +1919,6 @@ h3 {
   .personal-page {
     padding-bottom: 35px;
   }
-  .preview-note {
-    font-size: 0.8rem;
-  }
-  .preview-calendar {
-    font-size: 0.75rem;
-  }
 }
 @media (max-width: 360px) {
   .wordmark img {
@@ -1965,7 +1943,6 @@ h3 {
 .org-line,
 .type-pill,
 .occurrence small,
-.preview-calendar,
 .filter-panel,
 .check-label,
 .field-help,

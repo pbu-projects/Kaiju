@@ -117,8 +117,7 @@ export function ProjectDetail({
             <div>
               <strong>A clear plan, before you commit.</strong>
               <p>
-                You’ll choose a time and group size before saving your preview
-                signup. This is a sample listing.
+                You’ll choose a time and group size before saving your signup.
               </p>
             </div>
           </div>
@@ -188,9 +187,6 @@ export function ProjectDetail({
             <br />
             You can change your mind later.
           </p>
-          <div className="preview-note">
-            Preview only: no real place will be booked.
-          </div>
         </aside>
       </div>
     </main>

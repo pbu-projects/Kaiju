@@ -40,7 +40,6 @@ export function SavedPage() {
           </Link>
         </section>
       )}
-      <p className="preview-calendar">Saved in this browser for the preview.</p>
     </main>
   );
 }
@@ -51,7 +50,7 @@ export function DashboardPage() {
       <div className="page-intro">
         <p className="eyebrow">Good things to look forward to</p>
         <h1>A little good in your plans.</h1>
-        <p>Your preview commitments, all in one place.</p>
+        <p>Your volunteering plans, all in one place.</p>
       </div>
       {!hydrated ? (
         <p role="status">Loading your plans…</p>
@@ -68,9 +67,7 @@ export function DashboardPage() {
                 <img src={`/images/${p.image}.jpg`} alt="" />
                 <div>
                   <span className={`plan-status ${plan.status}`}>
-                    {plan.status === "active"
-                      ? "Preview signup saved"
-                      : "Cancelled in this preview"}
+                    {plan.status === "active" ? "Signup saved" : "Cancelled"}
                   </span>
                   <h2>
                     <Link href={projectUrl(p)}>{p.title}</Link>
@@ -91,7 +88,7 @@ export function DashboardPage() {
                     className="button secondary"
                     onClick={() => cancel(plan.id)}
                   >
-                    Cancel preview signup
+                    Cancel signup
                   </button>
                 ) : (
                   <Link className="text-link" href={projectUrl(p)}>
@@ -107,18 +104,13 @@ export function DashboardPage() {
           <CalendarDays size={36} aria-hidden="true" />
           <h2>Your next good thing is out there.</h2>
           <p>
-            Choose an opportunity and a time. Your preview signup will appear
-            here.
+            Choose an opportunity and a time. Your signup will appear here.
           </p>
           <Link className="button" href="/projects">
             Explore opportunities
           </Link>
         </section>
       )}
-      <div className="preview-note">
-        These are browser-local preview plans. No real organizations have been
-        contacted and no real places are reserved.
-      </div>
     </main>
   );
 }

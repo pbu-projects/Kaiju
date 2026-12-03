@@ -9,8 +9,8 @@ export default function SignInPage() {
       <p className="eyebrow">Your next good thing starts here</p>
       <h1>Sign in or sign up.</h1>
       <p>
-        Account access isn’t available in this preview yet. You can still
-        explore opportunities and try a guest signup.
+        Find opportunities, save your favorites, and keep your plans in one
+        place.
       </p>
       <Link className="button" href="/projects">
         Explore opportunities
