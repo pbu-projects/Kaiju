@@ -484,7 +484,7 @@ h3 {
 }
 .search-form .search-location > svg:last-child {
   position: absolute;
-  right: 18px;
+  right: 16px;
   pointer-events: none;
 }
 .search-form .button {
@@ -879,6 +879,9 @@ h3 {
   color: var(--ink);
   width: 100%;
 }
+.filter-panel select {
+  --dropdown-inset: 11px;
+}
 .filter-panel .check-label,
 .check-label {
   display: flex;
@@ -918,6 +921,7 @@ h3 {
   font-size: 0.8rem;
 }
 .results-heading select {
+  --dropdown-inset: 4px;
   background: white;
   color: var(--ink);
   border: 0;
@@ -1138,6 +1142,7 @@ h3 {
   white-space: nowrap;
 }
 .project-location-picker select {
+  --dropdown-inset: 12px;
   width: 100%;
   min-height: 48px;
   padding: 10px 12px;
@@ -1146,6 +1151,26 @@ h3 {
   background: #fff;
   color: var(--ink);
   font-size: 0.94rem;
+}
+.project-location-picker select,
+.filter-panel select,
+.results-heading select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23002838' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--dropdown-inset) center;
+  background-size: 16px 16px;
+  padding-right: calc(var(--dropdown-inset) + 24px);
+  cursor: pointer;
+}
+@media (forced-colors: active) {
+  .project-location-picker select,
+  .filter-panel select,
+  .results-heading select {
+    appearance: auto;
+    background-image: none;
+    padding-right: var(--dropdown-inset);
+  }
 }
 .booking-panel .button[aria-disabled="true"] {
   pointer-events: none;
@@ -1796,7 +1821,7 @@ h3 {
   }
   .results-heading select {
     font-size: 0.7rem;
-    max-width: 110px;
+    max-width: 120px;
   }
   .filter-panel {
     padding: 18px;
@@ -1804,8 +1829,9 @@ h3 {
     font-size: 0.8rem;
   }
   .filter-panel select {
+    --dropdown-inset: 7px;
     font-size: 0.8rem;
-    padding: 10px 7px;
+    padding: 10px calc(var(--dropdown-inset) + 24px) 10px var(--dropdown-inset);
   }
   .filter-panel .check-label {
     margin: 0;
@@ -1999,6 +2025,9 @@ h3 {
 @media (max-width: 360px) {
   .wordmark img {
     width: 124px;
+  }
+  .filter-panel {
+    grid-template-columns: 1fr;
   }
 }
 @media (prefers-reduced-motion: reduce) {
