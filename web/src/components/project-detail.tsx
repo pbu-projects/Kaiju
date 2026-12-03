@@ -152,7 +152,7 @@ export function ProjectDetail({
                     <small>
                       {left === 0
                         ? "Full · choose another time"
-                        : `${left} of ${o.capacity} places available`}
+                        : `${left} more needed`}
                     </small>
                   </span>
                   {selected === o.id && <Check size={17} aria-hidden="true" />}

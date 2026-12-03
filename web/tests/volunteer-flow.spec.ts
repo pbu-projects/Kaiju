@@ -130,7 +130,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   page,
 }) => {
   await page.goto(detail);
-  await expect(page.getByText("12 of 20 places available")).toBeVisible();
+  await expect(page.getByText("12 more needed")).toBeVisible();
   await page.getByRole("link", { name: "Choose this time" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
@@ -148,7 +148,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
   expect(stored).not.toContain("volunteer@example.test");
   expect(stored).not.toContain("Test Volunteer");
   await page.goto(detail);
-  await expect(page.getByText("10 of 20 places available")).toBeVisible();
+  await expect(page.getByText("10 more needed")).toBeVisible();
   await page.getByRole("link", { name: "Choose this time" }).click();
   await page.getByRole("textbox", { name: "Your name" }).fill("Test Volunteer");
   await page
@@ -167,7 +167,7 @@ test("guest signup persists, prevents duplicates, and cancellation releases capa
     page.getByText("Cancelled", { exact: true }),
   ).toBeVisible();
   await page.goto(detail);
-  await expect(page.getByText("12 of 20 places available")).toBeVisible();
+  await expect(page.getByText("12 more needed")).toBeVisible();
 });
 
 test("a single volunteer can sign up with the default group size after a direct load", async ({
