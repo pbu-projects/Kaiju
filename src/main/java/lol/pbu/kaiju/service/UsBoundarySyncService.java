@@ -100,29 +100,6 @@ public class UsBoundarySyncService {
     public UsBoundarySyncService(
             BoundaryIngestionService boundaryIngestionService,
             JdbcOperations jdbcOperations,
-            ObjectMapper objectMapper,
-            String baseUrl,
-            int statesLayerId,
-            int countiesLayerId,
-            int placesLayerId,
-            int cdpsLayerId
-    ) {
-        this(
-                boundaryIngestionService,
-                jdbcOperations,
-                objectMapper,
-                baseUrl,
-                statesLayerId,
-                countiesLayerId,
-                placesLayerId,
-                cdpsLayerId,
-                DEFAULT_SYNC_LOCK_TIMEOUT_MS
-        );
-    }
-
-    public UsBoundarySyncService(
-            BoundaryIngestionService boundaryIngestionService,
-            JdbcOperations jdbcOperations,
             ObjectMapper objectMapper
     ) {
         this(

@@ -4,12 +4,15 @@ import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.domain.OrganizationAuditLog
+import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.repository.OrganizationAuditLogRepository
+import spock.lang.Unroll
 
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -114,5 +117,79 @@ class OrganizationAuditLogControllerSpec extends BaseControllerSpec {
             collectedIds.containsAll(expectedLogIds)
             allLogs.size() >= expectedLogIds.size()
         }
+    }
+
+    @Unroll
+    def "LIST | GET /organization-audit-logs for #personaLabel should return #expectedOutcome"(
+            String personaLabel,
+            TestPersonas.Persona persona,
+            boolean shouldSucceed,
+            String expectedOutcome
+    ) {
+        given: "populated organization audit log rows in the database"
+        def org = dataBuilder.organization().persist()
+        def actor = dataBuilder.user().persist()
+        List<UUID> expectedLogIds = (1..3).collect { idx ->
+            def auditLog = organizationAuditLogRepository.save(
+                    new OrganizationAuditLog(null, org, actor, "UNVERIFIED", "VERIFIED", "Audit reason ${idx}", OffsetDateTime.now())
+            )
+            createdLogIds << auditLog.id()
+            return auditLog.id()
+        }
+
+        when: "requesting GET /organization-audit-logs and each seeded log as #personaLabel"
+        HttpResponse<Map> response = null
+        HttpClientResponseException listAuthFailure = null
+        List<HttpResponse<OrganizationAuditLog>> readResponses = []
+        List<HttpClientResponseException> readAuthFailures = []
+        if (shouldSucceed) {
+            response = client.exchange(asPersona(HttpRequest.GET("/organization-audit-logs"), persona), Map)
+            readResponses = expectedLogIds.collect { id ->
+                client.exchange(asPersona(HttpRequest.GET("/organization-audit-logs/${id}"), persona), OrganizationAuditLog)
+            }
+        } else {
+            try {
+                client.exchange(asPersona(HttpRequest.GET("/organization-audit-logs"), persona), Map)
+            } catch (HttpClientResponseException ex) {
+                listAuthFailure = ex
+            }
+            expectedLogIds.each { id ->
+                try {
+                    client.exchange(asPersona(HttpRequest.GET("/organization-audit-logs/${id}"), persona), OrganizationAuditLog)
+                } catch (HttpClientResponseException ex) {
+                    readAuthFailures << ex
+                }
+            }
+        }
+
+        then: "global admin retrieves an audit log page and each seeded log while non-global-admin personas receive 403 FORBIDDEN"
+        if (shouldSucceed) {
+            Map body = response?.body()
+            List content = body?.content instanceof List ? (List) body.content : []
+            List<String> returnedIds = content.collect { (it as Map)?.id?.toString() }
+            verifyAll {
+                response.status == HttpStatus.OK
+                body?.content instanceof List
+                !body.content.isEmpty()
+                returnedIds.size() == returnedIds.toSet().size()
+                readResponses.size() == expectedLogIds.size()
+                readResponses.every { it.status == HttpStatus.OK }
+                readResponses.collect { it.body()?.id() } == expectedLogIds
+            }
+        } else {
+            verifyAll {
+                listAuthFailure != null
+                listAuthFailure.status == HttpStatus.FORBIDDEN
+                readAuthFailures.size() == expectedLogIds.size()
+                readAuthFailures.every { it.status == HttpStatus.FORBIDDEN }
+            }
+        }
+
+        where:
+        personaLabel      | persona                            | shouldSucceed | expectedOutcome
+        "GLOBAL_ADMIN"    | TestPersonas.GARY_ADMIN            | true          | "200 OK with audit log page"
+        "STANDARD_USER"   | TestPersonas.VICTOR_VOLUNTEER      | false         | "403 FORBIDDEN"
+        "ORG_ADMIN"       | TestPersonas.LEO_LOCAL_ADMIN       | false         | "403 FORBIDDEN"
+        "REGION_DIRECTOR" | TestPersonas.RACHEL_STATE_DIRECTOR | false         | "403 FORBIDDEN"
     }
 }

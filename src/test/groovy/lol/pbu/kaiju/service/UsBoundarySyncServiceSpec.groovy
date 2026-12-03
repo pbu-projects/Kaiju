@@ -132,17 +132,6 @@ class UsBoundarySyncServiceSpec extends Specification {
         return ids
     }
 
-    private <T> T querySql(String sql, Closure<T> rowMapper) {
-        return jdbcOperations.execute { status ->
-            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
-            conn.prepareStatement(sql).withCloseable { stmt ->
-                stmt.executeQuery().withCloseable { rs ->
-                    rowMapper.call(rs)
-                }
-            }
-        }
-    }
-
     private void executeBatchById(String sql, Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return

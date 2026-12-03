@@ -8,6 +8,7 @@ import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.MediaType
+import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import io.micronaut.views.ViewsRenderer
@@ -18,6 +19,7 @@ import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.Tag
+import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.FeaturedProjectView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
@@ -483,6 +485,144 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             css != null
             css.contains("--action-primary: #4A2545")
         }
+    }
+
+    @Unroll
+    def "discovery pages and search endpoints return real DB-hydrated data for #personaLabel"(
+            String personaLabel,
+            TestPersonas.Persona persona,
+            double coordOffset
+    ) {
+        given: "an isolated region, Grand Junction location, verified org, active project, tag, and upcoming shift"
+        String suffix = UUID.randomUUID().toString().substring(0, 8)
+        double lon = -108.5506 + coordOffset
+        double lat = 39.0639 + coordOffset
+
+        AdministrativeRegion region = dataBuilder.region()
+                .withName("Mesa Region ${suffix}")
+                .persist()
+        Location location = dataBuilder.location()
+                .withName("Grand Junction Hub ${suffix}")
+                .withAddress("250 N 5th St", "Grand Junction", "CO", "81501", "US")
+                .atPoint(lon, lat)
+                .persist()
+        Organization org = dataBuilder.organization()
+                .withName("Grand Junction Relief ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(region)
+                .atLocation(location)
+                .withTitle("Grand Junction Pantry ${suffix}")
+                .withDescription("Pack and distribute weekend food boxes ${suffix}.")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        Tag tag = dataBuilder.tag()
+                .withName("Mesa Food Aid ${suffix}")
+                .persist()
+        Shift shift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withStartTime(OffsetDateTime.now(ZoneOffset.UTC).plusDays(3))
+                .withTag(tag)
+                .persist()
+
+        when: "requesting GET /, GET /projects (HTML and JSON), GET /projects/search-by-location, and GET /projects/{id}"
+        HttpResponse<String> landingResponse = client.exchange(
+                withPersona(HttpRequest.GET("/").accept(MediaType.TEXT_HTML), persona),
+                String
+        )
+        HttpResponse<String> discoveryPageResponse = client.exchange(
+                withPersona(HttpRequest.GET("/projects").accept(MediaType.TEXT_HTML), persona),
+                String
+        )
+        String projectsJsonUri = UriBuilder.of("/projects")
+                .queryParam("title", project.title())
+                .build()
+                .toString()
+        HttpResponse<Map> projectsJsonResponse = client.exchange(
+                withPersona(HttpRequest.GET(projectsJsonUri), persona),
+                Map
+        )
+        List<Map> projectsJsonContent = (projectsJsonResponse.body()?.content as List<Map>) ?: []
+
+        String searchUri = UriBuilder.of("/projects/search-by-location")
+                .queryParam("longitude", lon)
+                .queryParam("latitude", lat)
+                .queryParam("radiusMeters", 5000)
+                .queryParam("size", 20)
+                .build()
+                .toString()
+        HttpResponse<Map> searchResponse = client.exchange(
+                withPersona(HttpRequest.GET(searchUri), persona),
+                Map
+        )
+        List<Map> searchCards = (searchResponse.body()?.content as List<Map>) ?: []
+        Map matchingCard = searchCards.find { it.projectId == project.id().toString() }
+
+        HttpResponse<Map> detailResponse = client.exchange(
+                withPersona(HttpRequest.GET("/projects/${project.id()}"), persona),
+                Map
+        )
+        Map detail = detailResponse.body()
+
+        then: "every endpoint returns 200 OK with real DB-hydrated project, organization, and location details"
+        String landingHtml = landingResponse.body()
+        String discoveryHtml = discoveryPageResponse.body()
+        verifyAll {
+            landingResponse.status == HttpStatus.OK
+            landingHtml != null
+            landingHtml.contains("Meaningful service, matched to what you bring.")
+            landingHtml.contains('aria-label="Featured volunteer opportunity"')
+            !landingHtml.contains("No featured listing is active right now")
+            !landingHtml.contains("Example Listing")
+
+            discoveryPageResponse.status == HttpStatus.OK
+            discoveryHtml != null
+            discoveryHtml.contains("<!DOCTYPE html>")
+            discoveryHtml.contains('id="scheduled-shifts-queue"')
+            discoveryHtml.contains('id="related-opportunities-queue"')
+
+            projectsJsonResponse.status == HttpStatus.OK
+            projectsJsonContent.size() == 1
+            projectsJsonContent[0].id == project.id().toString()
+            projectsJsonContent[0].title == project.title()
+            projectsJsonContent[0].organization?.name == org.name()
+
+            searchResponse.status == HttpStatus.OK
+            !searchCards.isEmpty()
+            matchingCard != null
+            matchingCard.projectTitle == project.title()
+            matchingCard.locationId == location.id().toString()
+            matchingCard.locationName == location.name()
+            matchingCard.nextShiftStart != null
+
+            detailResponse.status == HttpStatus.OK
+            detail != null
+            detail.id == project.id().toString()
+            detail.title == project.title()
+            detail.organization?.name == org.name()
+            detail.managingRegion?.name == region.name()
+            (detail.locations as List<Map>)?.size() == 1
+            (detail.locations as List<Map>)[0].name == location.name()
+            (detail.locations as List<Map>)[0].city == "Grand Junction"
+            (detail.locations as List<Map>)[0].stateProvince == "CO"
+        }
+
+        where:
+        personaLabel         | persona                            | coordOffset
+        "anonymous visitor"  | null                               | 0.0001
+        "standard volunteer" | TestPersonas.VICTOR_VOLUNTEER      | 0.0002
+        "organization admin" | TestPersonas.LEO_LOCAL_ADMIN       | 0.0003
+        "region director"    | TestPersonas.RACHEL_STATE_DIRECTOR | 0.0004
+        "global admin"       | TestPersonas.GARY_ADMIN            | 0.0005
+    }
+
+    private <T> MutableHttpRequest<T> withPersona(MutableHttpRequest<T> request, TestPersonas.Persona persona) {
+        return persona == null ? request : asPersona(request, persona)
     }
 
     private Project findActiveProjectFromRepository(UUID projectId) {
