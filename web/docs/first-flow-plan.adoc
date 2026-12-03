@@ -1,0 +1,70 @@
+= JustServe first volunteer flow implementation plan
+:revdate: December 2, 2026
+:toc:
+
+The first increment is a responsive React prototype for the JustServe replacement. Desktop and mobile are equal design targets. This increment demonstrates home, discovery, project details, guest signup, confirmation, saved opportunities and preview cancellation. Kaiju remains the intended backend and the authority for real availability, permissions and commitments.
+
+== Requirements baseline
+
+The uploaded functional specification supplies replacement parity through CUR identifiers. The UX review updates that baseline with contribution types (SE-01), slot scheduling (SE-02), self-service organization registration (SE-03), and guest signup (SE-04). Recommendations such as saved-search alerts (SE-05), waitlists (SE-06), and platform-mediated contact (SE-08) are not silently treated as approved features.
+
+The user's React direction supersedes the documents' JTE and Compose proposal for this web application. Next.js preserves server-rendered public content and one shared React component library serves desktop and mobile. Native application delivery remains a separate workstream. The preview is deliberately noindex; production indexing, canonical URLs and share metadata need migration-aware configuration.
+
+== Screen and acceptance mapping
+
+[cols="2,2,5",options="header"]
+|===
+|Screen |Requirement |Acceptance criteria
+|Home (`/`) |CUR-001, UX-031 |States the purpose, offers a working search, shows the active sample location, and links to nearby opportunities without an account.
+|Discovery (`/projects`) |CUR-001, CUR-003, CUR-004; UX-004, UX-005, UX-014, UX-018, UX-019 |Keyword, location, radius, cause, date, group size, contribution type and accessibility filters affect the same result set. Filters and sort are shareable URL state. Cards show labelled contribution type, date, proximity and availability. Empty results offer working recovery actions.
+|Project details (`/projects/{id}/{slug}`) |CUR-010, CUR-012; UX-016, UX-020, UX-021 |Anonymous visitors can read the project and inspect occurrences. Age, group size, accessibility and preparation are visible. A full occurrence cannot be selected. Times explicitly use the opportunity's local timezone.
+|Guest signup (`.../signup?shiftId=...`) |CUR-020, UX-006 / SE-04 |Collects name, email and group size with labels and validation. Confirms selected occurrence. Blocks groups over the applicable limit and duplicate active preview signups. Real implementation requires atomic capacity checks and server idempotency.
+|Confirmation (`/confirmation`) |UX-022, CUR-046 |Names the project, time, location and preparation. Clearly explains the preview's lack of real reservation/email. Production requires confirmed backend booking status and a secure management link.
+|Saved (`/saved`) |CUR-023 |Saved cards survive reloads in this browser and can be removed. Production requires authenticated cross-device persistence.
+|My plans (`/dashboard`) |CUR-021, CUR-022 |Preview commitments survive navigation and reloads. Cancellation changes visible status and restores browser-local availability. Real commitments require authenticated or signed-link access and an authoritative server response.
+|All screens |UX Tier 1, WCAG 2.2 AA target |One h1, named controls, semantic navigation, visible focus, keyboard access, responsive layout, and labelled badges. Automated accessibility checks supplement manual and assistive-technology review; they do not establish complete conformance.
+|===
+
+== Kaiju evidence and current API fit
+
+Inspected `pbu-projects/Kaiju` main at commit `98290541ee18a2dc40b72282916908a27706ee0f`. Published OpenAPI blob SHA: `c5cfa398b78101444163a75cdb94037e2cdc6e4a`. This is a source/contract review, not a test against a deployed backend. Current source takes precedence over historical production-readiness notes in the uploaded documents.
+
+[cols="2,3,5",options="header"]
+|Need |Existing endpoint or source |Status and required work
+|Local search |`GET /projects/search-by-location` |Anonymous in ProjectController. Accepts longitude (-180..180), latitude (-90..90), radiusMeters (>0, <=500000), and Pageable. Public card contains projectId, projectTitle, locationId, locationName, nextShiftStart. It lacks organization summary, contribution type, images, remaining capacity, distance and structured participation constraints required by the target UI. Define an enriched public discovery response and filtering contract. UI miles must convert to meters.
+|Project lookup |`GET /projects/{id}` |Anonymous reads of ACTIVE projects are supported. Non-active projects require scope checks. Response is the current Project schema; it is not the proposed enriched view model. Slugs belong to URL compatibility and routing rather than the current lookup signature.
+|Text listing |`GET /projects` |Anonymous, title filtering, cursor pagination. Do not assume this has the same pagination envelope as spatial search.
+|Occurrence viewing |`GET /shifts`, `GET /shifts/{id}` |ShiftController is authenticated at class level; nullable Principal does not grant anonymous access. Public occurrence access and a project-specific filter/route need agreement. Shift DTO currently omits capacity and remaining places.
+|Guest booking / cancellation |No published endpoint |New capability required. Define create, lookup, cancel, duplicate handling, atomic capacity enforcement, idempotency, guest-to-account claiming, abuse controls, and signed management-link lifecycle. Paths and payloads are not agreed yet; no speculative API is called by the prototype.
+|Appointment slots |No published slot resource |Model slots under occurrences with capacity and contribution semantics. Sequence backend model before live UI integration. The preview chooses existing occurrence times; it does not implement the complete appointment-slot model.
+|Contribution types and group constraints |ProjectType + generic tags |Current ProjectType values are STANDARD, OPEN_DOOR and REGIONAL; isVirtual is a separate Shift property. These are not equivalent to a project's multiple ways to help. Define contribution records, availability units, minimum age, maximum group size and physical demands before wiring the enriched filters.
+|Confirmation / reminders |Kaiju issue #158 |Core notification dispatcher/outbox is tracked as backend work. A real booking confirmation needs an explicit event-to-recipient contract. The prototype sends no messages.
+|Identity and permissions |ADR 0001, Kaiju security configuration |Reuse Kaiju identity mapping and capability permissions. Validate real OIDC exchange/session behavior on staging. Do not implement a second authority for permissions in React.
+|Saved items / personal plans |`GET /users/me`; no published commitment/favorites resource |Current user lookup does not supply these capabilities. Specify authorization, pagination and persistence contracts before cross-device integration.
+|===
+
+Related tracked backend work: https://github.com/pbu-projects/Kaiju/issues/151[#151 public discovery], https://github.com/pbu-projects/Kaiju/issues/152[#152 shifts], https://github.com/pbu-projects/Kaiju/issues/154[#154 organizations], https://github.com/pbu-projects/Kaiju/issues/155[#155 project lifecycle], https://github.com/pbu-projects/Kaiju/issues/156[#156 moderation], https://github.com/pbu-projects/Kaiju/issues/158[#158 notifications]. Verify their implementation state when scheduling integration.
+
+== Decisions to resolve before live integration
+
+[cols="1,3,4,3",options="header"]
+|ID |Conflict or missing input |Recommended working position |Impact
+|D1 |Functional spec permits public, signup-enabled projects under review; current source and issue #151 limit public discovery to ACTIVE. |Preserve current ACTIVE-only behavior in this prototype. Product owner must choose the production rule before submission/review integration. |Public results, direct links, eligibility, reviewer copy.
+|D2 |UX-017 supports remote as a facet; issue #151 requests a separate remote search. |Prototype uses an explicit Help from home tab. Remote opportunities do not inflate local radius counts. Confirm the combined-view policy before implementing the production API. |Search counts, filters, ranking, API query design.
+|D3 |Technical model/security matrix uses a 48-hour review window; functional baseline describes a multi-tier 3/3/7-day chain and earlier assessment mentions a 72-hour first window. |Do not promise a review deadline in public copy. Agree exact initial SLA, escalation tiers, calendars and owning role. |Organization intake, moderation queues, notifications.
+|D4 |API lacks guest and slot resources although the UX review confirms both. |Keep the preview local; backend owner defines and reviews contracts before live booking implementation. Guest management links must not be implemented as a public UUID-only lookup. |Signup, duplicate policy, cancellation, account association.
+|D5 |Exact Mavely screenshots and staging URL/identity setup remain outstanding. |Use public Mavely references for layout. JustServe branding is now sourced from the live site at the user's direction: official unmodified header/footer logo and favicon, orange #EF5E39, blue #0081A0 and dark blue #002838. The frontend source, assets and run instructions are delivered under Kaiju's `web/` directory. |Visual fidelity and integration setup.
+|D6 |Legacy database/export access, user identity mapping, asset ownership, redirect inventory, rollout territories/languages and release target are unknown. |Plan a migration rehearsal and regional pilot before production cutover; resolve required privacy workflows with the operator. |Full replacement release planning.
+|===
+
+== Increment boundaries
+
+Implemented: desktop/mobile home, sample search with URL state, result filters and recovery, project details, occurrence selection, guest preview signup, browser-local saved items, confirmation, personal plans and cancellation. Illustrative organizations are fictional and sample dates are fixed to December 2–6, 2026. No PII entered into the form is persisted.
+
+Next integration increment: agree enriched discovery and public occurrence contracts, connect read-only staging endpoints, validate anonymous parity and actual timezone data, then implement server-backed guest commitments and cancellation. Never silently fall back from a failed real booking to a local preview success.
+
+Follow-on release work: real basemap and map/list parity; complete contribution and slot models; organization onboarding and draft-safe project creation; scope-aware moderation; production email; account migration; complete localization and content/organization parity. The first volunteer prototype alone is not the minimum viable replacement described in the functional specification.
+
+== Verification
+
+Playwright covers both 1440px desktop and 390px mobile, the complete preview signup/cancel journey, duplicate prevention, full occurrences, group limits, filter correctness, persistence, absence of stored form PII, empty-state recovery, useful missing-resource states, server-rendered public content without JavaScript, horizontal overflow, and automated WCAG A/AA checks on primary screens. TypeScript and a production Next.js build are required before delivery. Backend behavior, email delivery, legacy migration and complete accessibility conformance require separate integration validation.

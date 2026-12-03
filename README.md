@@ -7,6 +7,12 @@ This is the backend service for Volunteer Monster. It helps connect volunteers w
 > [!NOTE]
 > **Work in Progress**: We are still building Kaiju. We will add setup and run guides here as things settle down.
 
+## Web Prototype
+
+The responsive React and Next.js website lives in [`web/`](web/README.md). It includes the JustServe home, opportunity discovery, project details, saved opportunities, and a complete preview signup and cancellation flow. See its README for Node.js setup, production commands, asset sources, and browser checks.
+
+The website currently uses sample data and browser-local preview state. Live Kaiju authentication, availability, and booking integration are described in the [frontend implementation plan](web/docs/first-flow-plan.adoc).
+
 ## Why Volunteer Monster?
 
 Nonprofits should not have to pick between old, slow tools and software that costs too much. Kaiju is built to help real people get things done:
