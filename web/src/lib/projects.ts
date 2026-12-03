@@ -107,7 +107,7 @@ export const projects: Project[] = [
     organizerAvatar: "/images/organizers/pantry.jpg",
     category: "Food & Shelter",
     contribution: "in-person",
-    image: "food",
+    image: "pantry-produce",
     color: "peach",
     description:
       "Help neighbors stock their shelves. Sort fresh produce and pack grocery boxes with a friendly team at one of our three neighborhood pantries. Choose the location and time that work for you, and we’ll show you what to do when you arrive.",

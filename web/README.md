@@ -83,6 +83,7 @@ Illustrative photography is downloaded from these Unsplash sources:
 - `hero-community.jpg`: a higher-resolution version of the same community photo for the full-width banner.
 - `garden.jpg`: https://images.unsplash.com/photo-1416879595882-3373a0480b5b
 - `food.jpg`: https://images.unsplash.com/photo-1593113598332-cd288d649433
+- `pantry-produce.jpg` (Good food, close to home): [Nick Fewings on Unsplash](https://unsplash.com/photos/a-couple-of-boxes-filled-with-different-types-of-vegetables-yrf7EwzaSDU), downloaded from https://images.unsplash.com/photo-1635450370155-d6a650322fa5 under the Unsplash License.
 - `nature.jpg`: https://images.unsplash.com/photo-1472396961693-142e6e269027
 
 The invitation banner’s [`service-yardwork.png`](public/images/service-yardwork.png) is a generated lifestyle image of fictional neighbors enjoying yardwork together, created for this prototype. The complete image is included in the repository.
