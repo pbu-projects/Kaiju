@@ -42,6 +42,7 @@ import jakarta.annotation.Generated;
     Shift.JSON_PROPERTY_END_TIME,
     Shift.JSON_PROPERTY_TAGS,
     Shift.JSON_PROPERTY_LOCATION,
+    Shift.JSON_PROPERTY_CAPACITY,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -54,6 +55,7 @@ public class Shift {
     public static final String JSON_PROPERTY_END_TIME = "endTime";
     public static final String JSON_PROPERTY_TAGS = "tags";
     public static final String JSON_PROPERTY_LOCATION = "location";
+    public static final String JSON_PROPERTY_CAPACITY = "capacity";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -85,6 +87,12 @@ public class Shift {
     @JsonProperty(JSON_PROPERTY_LOCATION)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Location location;
+
+    @Nullable
+    @Min(value = 1, message = "Shift capacity must be at least 1.")
+    @JsonProperty(JSON_PROPERTY_CAPACITY)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer capacity;
 
     public Shift() {
     }
@@ -290,6 +298,32 @@ public class Shift {
         return this;
     }
 
+    /**
+     * @return the capacity property value
+     */
+    public Integer getCapacity() {
+        return capacity;
+    }
+
+    /**
+     * Set the capacity property value
+     *
+     * @param capacity property value to set
+     */
+    public void setCapacity(Integer capacity) {
+        this.capacity = capacity;
+    }
+
+    /**
+     * Set capacity in a chainable fashion.
+     *
+     * @return The same instance of Shift for chaining.
+     */
+    public Shift capacity(Integer capacity) {
+        this.capacity = capacity;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -305,12 +339,13 @@ public class Shift {
             && Objects.equals(this.startTime, shift.startTime)
             && Objects.equals(this.endTime, shift.endTime)
             && Objects.equals(this.tags, shift.tags)
-            && Objects.equals(this.location, shift.location);
+            && Objects.equals(this.location, shift.location)
+            && Objects.equals(this.capacity, shift.capacity);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, location);
+        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, location, capacity);
     }
 
     @Override
@@ -322,7 +357,8 @@ public class Shift {
             + "startTime: " + getStartTime() + ", "
             + "endTime: " + getEndTime() + ", "
             + "tags: " + getTags() + ", "
-            + "location: " + getLocation()
+            + "location: " + getLocation() + ", "
+            + "capacity: " + getCapacity()
             + ")";
     }
 

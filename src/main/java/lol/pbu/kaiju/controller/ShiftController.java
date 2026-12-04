@@ -10,6 +10,7 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
+import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
@@ -20,6 +21,7 @@ import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.Tag;
 import lol.pbu.kaiju.dto.CreateShiftRequest;
 import lol.pbu.kaiju.dto.UpdateShiftRequest;
+import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ShiftService;
 import lol.pbu.kaiju.util.PageRequests;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static io.micronaut.security.rules.SecurityRule.IS_ANONYMOUS;
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
 
 @ExecuteOn(TaskExecutors.VIRTUAL)
@@ -49,23 +52,32 @@ public class ShiftController {
         this.authorizationService = authorizationService;
     }
 
+    @Secured(IS_ANONYMOUS)
     @Get
-    public CursoredPage<Shift> getShifts(@Nullable @Valid CursoredPageable pageable, @Nullable Principal principal) {
+    public CursoredPage<ShiftView> getShifts(
+            @Nullable @QueryValue UUID projectId,
+            @Nullable @Valid CursoredPageable pageable,
+            @Nullable Principal principal
+    ) {
         CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD);
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         if (authorizationService.isSystemAdmin(userId)) {
-            return shiftService.getShifts(resolved);
+            return shiftService.getShiftViews(projectId, resolved);
         }
-        return shiftService.getActiveShifts(resolved);
+        return shiftService.getActiveShiftViews(projectId, resolved);
     }
 
+    @Secured(IS_ANONYMOUS)
     @Get("/{id}")
-    public Optional<Shift> getShift(@PathVariable UUID id, @Nullable Principal principal) {
+    public Optional<ShiftView> getShift(@PathVariable UUID id, @Nullable Principal principal) {
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         return shiftService.getShiftById(id)
+                .filter(shift -> userId != null || authorizationService.canViewShift(null, shift))
                 .map(shift -> {
-                    authorizationService.authorizeShiftView(userId, shift);
-                    return shift;
+                    if (userId != null) {
+                        authorizationService.authorizeShiftView(userId, shift);
+                    }
+                    return shiftService.toShiftView(shift);
                 });
     }
 
@@ -78,6 +90,7 @@ public class ShiftController {
                 stubLocation(request.locationId()),
                 request.startTime(),
                 request.endTime(),
+                request.capacity(),
                 stubTags(request.tagIds())
         );
         UUID actorUserId = UUID.fromString(principal.getName());
@@ -104,6 +117,7 @@ public class ShiftController {
                 stubLocation(request.locationId()),
                 request.startTime(),
                 request.endTime(),
+                request.capacity(),
                 stubTags(request.tagIds())
         );
         UUID actorUserId = UUID.fromString(principal.getName());

@@ -16,7 +16,7 @@ import lol.pbu.kaiju.client.model.CursoredPageOrganizationUser
 import lol.pbu.kaiju.client.model.CursoredPageProject
 import lol.pbu.kaiju.client.model.CursoredPageProjectAuditLog
 import lol.pbu.kaiju.client.model.CursoredPageRegionUser
-import lol.pbu.kaiju.client.model.CursoredPageShift
+import lol.pbu.kaiju.client.model.CursoredPageShiftView
 import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
@@ -225,10 +225,20 @@ class ApiClientSpec extends BaseControllerSpec {
         projects != null
 
         when: "fetching shifts"
-        CursoredPageShift shifts = defaultApi.getShifts(null)
+        CursoredPageShiftView shifts = defaultApi.getShifts(null, null)
 
         then: "shifts response is valid"
         shifts != null
+
+        when: "fetching shifts anonymously"
+        ClientAuthFilter.token = null
+        CursoredPageShiftView publicShifts = defaultApi.getShifts(null, null)
+
+        then: "public shifts response is valid"
+        verifyAll(publicShifts) {
+            it != null
+            content != null
+        }
     }
 
     def "can list locations and boundaries"() {

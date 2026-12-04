@@ -38,7 +38,7 @@ import lol.pbu.kaiju.client.model.CursoredPageOrganizationUser;
 import lol.pbu.kaiju.client.model.CursoredPageProject;
 import lol.pbu.kaiju.client.model.CursoredPageProjectAuditLog;
 import lol.pbu.kaiju.client.model.CursoredPageRegionUser;
-import lol.pbu.kaiju.client.model.CursoredPageShift;
+import lol.pbu.kaiju.client.model.CursoredPageShiftView;
 import lol.pbu.kaiju.client.model.CursoredPageTag;
 import lol.pbu.kaiju.client.model.CursoredPageUser;
 import lol.pbu.kaiju.client.model.CursoredPageable;
@@ -55,6 +55,7 @@ import lol.pbu.kaiju.client.model.Project;
 import lol.pbu.kaiju.client.model.ProjectAuditLog;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.Shift;
+import lol.pbu.kaiju.client.model.ShiftView;
 import lol.pbu.kaiju.client.model.Tag;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.UpdateAdministrativeRegionRequest;
@@ -603,19 +604,21 @@ public interface DefaultApi {
      * @return getShift 200 response (status code 200)
      */
     @Get("/shifts/{id}")
-    Shift getShift(
+    ShiftView getShift(
         @PathVariable("id") @NotNull UUID id
     );
 
     /**
      * getShifts
      *
+     * @param projectId (optional)
      * @param pageable (optional)
      *
      * @return getShifts 200 response (status code 200)
      */
     @Get("/shifts")
-    CursoredPageShift getShifts(
+    CursoredPageShiftView getShifts(
+        @QueryValue("projectId") @Nullable UUID projectId,
         @QueryValue("pageable") @Nullable @Valid CursoredPageable pageable
     );
 

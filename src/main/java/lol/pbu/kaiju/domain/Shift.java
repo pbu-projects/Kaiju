@@ -8,6 +8,7 @@ import io.micronaut.data.annotation.Relation;
 import io.micronaut.data.annotation.sql.JoinTable;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.ValidationException;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.OffsetDateTime;
@@ -39,6 +40,10 @@ public record Shift(
         @NotNull(message = "Shift end time is required.")
         OffsetDateTime endTime,
 
+        @Nullable
+        @Min(value = 1, message = "Shift capacity must be at least 1.")
+        Integer capacity,
+
         @Relation(MANY_TO_MANY)
         @JoinTable(name = "shift_tags")
         List<Tag> tags
@@ -47,6 +52,21 @@ public record Shift(
         if ((isVirtual && location != null) || (!isVirtual && location == null)) {
             throw new ValidationException("A shift must have a location if it is not virtual, and must not have a location if it is virtual.");
         }
+        if (capacity != null && capacity < 1) {
+            throw new ValidationException("Shift capacity must be at least 1.");
+        }
+    }
+
+    public Shift(
+            UUID id,
+            Project project,
+            boolean isVirtual,
+            @Nullable Location location,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            List<Tag> tags
+    ) {
+        this(id, project, isVirtual, location, startTime, endTime, null, tags);
     }
 
     public static Shift forSubmission(
@@ -58,7 +78,20 @@ public record Shift(
             @NotNull OffsetDateTime endTime,
             @Nullable List<Tag> tags
     ) {
-        return new Shift(id, project, isVirtual, location, startTime, endTime, tags);
+        return forSubmission(id, project, isVirtual, location, startTime, endTime, null, tags);
+    }
+
+    public static Shift forSubmission(
+            @Nullable UUID id,
+            @Nullable Project project,
+            boolean isVirtual,
+            @Nullable Location location,
+            @NotNull OffsetDateTime startTime,
+            @NotNull OffsetDateTime endTime,
+            @Nullable Integer capacity,
+            @Nullable List<Tag> tags
+    ) {
+        return new Shift(id, project, isVirtual, location, startTime, endTime, capacity, tags);
     }
 
     /**
@@ -76,6 +109,7 @@ public record Shift(
                 this.location(),
                 this.startTime(),
                 this.endTime(),
+                this.capacity(),
                 this.tags()
         );
     }
@@ -92,6 +126,7 @@ public record Shift(
                 newLocation,
                 this.startTime(),
                 this.endTime(),
+                this.capacity(),
                 newTags
         );
     }
@@ -108,6 +143,7 @@ public record Shift(
                 newLocation,
                 source.startTime(),
                 source.endTime(),
+                source.capacity(),
                 newTags
         );
     }

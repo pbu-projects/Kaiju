@@ -1,11 +1,14 @@
 package lol.pbu.kaiju.service
 
+import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Pageable.Cursor
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import jakarta.validation.ValidationException
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
@@ -15,6 +18,9 @@ import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.ShiftSignupCount
+import lol.pbu.kaiju.model.ShiftTagRow
+import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.BoundaryRepository
@@ -390,5 +396,167 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         then: "NOT_FOUND is thrown"
         HttpStatusException ex = thrown()
         ex.status == HttpStatus.NOT_FOUND
+    }
+
+    def "createShift and updateShift persist and update capacity including unlimited null"() {
+        given: "an active virtual project"
+        def ctx = createShiftTestContext()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+        OffsetDateTime end = start.plusHours(2)
+
+        when: "creating a shift with capacity 12"
+        Shift created = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 12, []),
+                ctx.admin.id()
+        ))
+
+        then: "capacity is persisted"
+        verifyAll(created) {
+            id() != null
+            capacity() == 12
+        }
+
+        when: "updating the shift to unlimited (null) capacity"
+        Shift updated = shiftService.updateShift(
+                created.id(),
+                Shift.forSubmission(created.id(), null, true, null, start.plusHours(1), end.plusHours(1), null, []),
+                ctx.admin.id()
+        )
+
+        then: "capacity is cleared to null"
+        verifyAll(updated) {
+            capacity() == null
+            shiftRepository.findById(created.id()).orElseThrow().capacity() == null
+        }
+    }
+
+    @Unroll
+    def "Shift.forSubmission rejects invalid capacity #invalidCapacity for #operation with ValidationException"() {
+        given: "an active virtual project and shift times"
+        def ctx = createShiftTestContext()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+
+        when: "building and submitting a shift with invalid capacity"
+        Shift payload = Shift.forSubmission(
+                operation == "updateShift" ? UUID.randomUUID() : null,
+                operation == "updateShift" ? null : ctx.virtualProject,
+                true,
+                null,
+                start,
+                start.plusHours(2),
+                invalidCapacity,
+                []
+        )
+        if (operation == "updateShift") {
+            shiftService.updateShift(payload.id(), payload, ctx.admin.id())
+        } else {
+            shiftService.createShift(payload, ctx.admin.id())
+        }
+
+        then: "ValidationException is thrown by the Shift invariant"
+        ValidationException ex = thrown()
+        ex.message == "Shift capacity must be at least 1."
+
+        where:
+        [operation, invalidCapacity] << [["createShift", "updateShift"], [0, -5]].combinations()
+    }
+
+    def "getActiveShiftViews filters by projectId and computes remainingSpots in one batch"() {
+        given: "two active projects with shifts and signups in mixed statuses"
+        def ctx = createShiftTestContext()
+        def volunteer1 = dataBuilder.user().asStandardUser().persist()
+        def volunteer2 = dataBuilder.user().asStandardUser().persist()
+        def volunteer3 = dataBuilder.user().asStandardUser().persist()
+        def volunteer4 = dataBuilder.user().asStandardUser().persist()
+
+        def limitedShift = dataBuilder.shift().forProject(ctx.activeProject).atLocation(ctx.allowedLoc).withCapacity(3).persist()
+        def fullShift = dataBuilder.shift().forProject(ctx.activeProject).atLocation(ctx.allowedLoc).withCapacity(1).persist()
+        def unlimitedShift = dataBuilder.shift().forProject(ctx.activeProject).atLocation(ctx.allowedLoc).withCapacity(null).persist()
+        def otherProjectShift = dataBuilder.shift().forProject(ctx.virtualProject).asVirtual().withCapacity(5).persist()
+
+        dataBuilder.addShiftSignup(limitedShift, volunteer1, "REGISTERED")
+        dataBuilder.addShiftSignup(limitedShift, volunteer2, "ATTENDED")
+        dataBuilder.addShiftSignup(limitedShift, volunteer3, "CANCELLED")
+        dataBuilder.addShiftSignup(limitedShift, volunteer4, "NO_SHOW")
+
+        dataBuilder.addShiftSignup(fullShift, volunteer1, "REGISTERED")
+        dataBuilder.addShiftSignup(fullShift, volunteer2, "ATTENDED")
+
+        when: "fetching active shift views filtered by activeProject"
+        def page = shiftService.getActiveShiftViews(ctx.activeProject.id(), CursoredPageable.from(20, Sort.UNSORTED))
+        Map<UUID, ShiftView> byId = page.content.collectEntries { [(it.id()): it] }
+
+        then: "only shifts for activeProject are returned with accurate remainingSpots"
+        verifyAll {
+            byId.size() == 3
+            !byId.containsKey(otherProjectShift.id())
+            byId[limitedShift.id()].capacity() == 3
+            byId[limitedShift.id()].remainingSpots() == 1
+            byId[fullShift.id()].capacity() == 1
+            byId[fullShift.id()].remainingSpots() == 0
+            byId[unlimitedShift.id()].capacity() == null
+            byId[unlimitedShift.id()].remainingSpots() == null
+        }
+    }
+
+    def "toShiftViews batches signup count and tag lookups once and skips empty queries"() {
+        given: "a DefaultShiftService with mocked repository"
+        def h = createMockShiftHarness()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        Shift s1 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(1), 5, [])
+        Shift s2 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(2), 2, [])
+        Shift s3 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(3), null, [])
+        UUID tagId = UUID.randomUUID()
+        def pageWithCapacity = CursoredPage.of(
+                [s1, s2, s3],
+                CursoredPageable.from(10, Sort.UNSORTED),
+                [s1, s2, s3].collect { Cursor.of(it.id()) },
+                3L
+        )
+        def pageUnlimitedOnly = CursoredPage.of(
+                [s3],
+                CursoredPageable.from(10, Sort.UNSORTED),
+                [Cursor.of(s3.id())],
+                1L
+        )
+        def emptyPage = CursoredPage.of(
+                [],
+                CursoredPageable.from(10, Sort.UNSORTED),
+                [],
+                0L
+        )
+
+        when: "enriching a page containing shifts with capacity and tags"
+        def views = h.unitService.toShiftViews(pageWithCapacity)
+
+        then: "countActiveSignupsByShiftIds and findTagsByShiftIds are each called once in batch"
+        1 * h.mockShiftRepo.countActiveSignupsByShiftIds([s1.id(), s2.id()]) >> [new ShiftSignupCount(s1.id(), 2L)]
+        1 * h.mockShiftRepo.findTagsByShiftIds([s1.id(), s2.id(), s3.id()]) >> [new ShiftTagRow(s1.id(), tagId, "Outdoor")]
+        verifyAll(views.content) {
+            size() == 3
+            get(0).remainingSpots() == 3
+            get(0).tags()*.id() == [tagId]
+            get(0).tags()*.name() == ["Outdoor"]
+            get(1).remainingSpots() == 2
+            get(1).tags().isEmpty()
+            get(2).remainingSpots() == null
+            get(2).tags().isEmpty()
+        }
+
+        when: "enriching a page with only unlimited-capacity shifts"
+        def unlimitedViews = h.unitService.toShiftViews(pageUnlimitedOnly)
+
+        then: "no signup count query is issued while tag batch lookup runs once"
+        0 * h.mockShiftRepo.countActiveSignupsByShiftIds(_)
+        1 * h.mockShiftRepo.findTagsByShiftIds([s3.id()]) >> []
+        unlimitedViews.content[0].remainingSpots() == null
+
+        when: "enriching an empty page"
+        def emptyViews = h.unitService.toShiftViews(emptyPage)
+
+        then: "neither batch query is issued"
+        0 * h.mockShiftRepo.countActiveSignupsByShiftIds(_)
+        0 * h.mockShiftRepo.findTagsByShiftIds(_)
+        emptyViews.content.isEmpty()
     }
 }

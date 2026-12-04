@@ -929,6 +929,53 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         service.canViewShift(UUID.randomUUID(), fixtures.activeShift as Shift) == true
     }
 
+    @Unroll
+    def "canViewShift returns #expected when #viewerLabel views an active shift under a #orgLabel organization"() {
+        given: "an active project shift under the target organization state"
+        def org = dataBuilder.organization()
+                .withName("Shift Visibility Org ${UUID.randomUUID().toString().take(8)}")
+                .withPublic(isPublic)
+                .withVerificationStatus(verificationStatus)
+                .persist()
+        def proj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Shift Org Vis Proj ${UUID.randomUUID()}")
+                .withDescription("Active project testing organization visibility on shifts.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        def shift = new Shift(null, proj, true, null, start, start.plusHours(2), [])
+        def admin = saveUser(UserRole.GLOBAL_ADMIN)
+        def outsider = saveUser(UserRole.STANDARD_USER)
+        def orgMember = saveUser(UserRole.STANDARD_USER)
+        dataBuilder.organizationUser().asOrgMember(orgMember, org).persist()
+
+        UUID viewerId = switch (viewerLabel) {
+            case "anonymous" -> null
+            case "outsider" -> outsider.id()
+            case "orgMember" -> orgMember.id()
+            case "admin" -> admin.id()
+            default -> throw new IllegalArgumentException("Unknown viewerLabel: ${viewerLabel}")
+        }
+
+        expect:
+        service.canViewShift(viewerId, shift) == expected
+
+        where:
+        orgLabel                | isPublic | verificationStatus                | viewerLabel | expected
+        "private"               | false    | VerificationStatus.VERIFIED       | "anonymous" | false
+        "private"               | false    | VerificationStatus.VERIFIED       | "outsider"  | false
+        "private"               | false    | VerificationStatus.VERIFIED       | "orgMember" | true
+        "private"               | false    | VerificationStatus.VERIFIED       | "admin"     | true
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | "anonymous" | false
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | "outsider"  | false
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | "orgMember" | true
+        "revoked"               | true     | VerificationStatus.REVOKED        | "anonymous" | false
+        "revoked"               | true     | VerificationStatus.REVOKED        | "admin"     | true
+        "public UNVERIFIED"     | true     | VerificationStatus.UNVERIFIED     | "anonymous" | true
+        "public PENDING_REVIEW" | true     | VerificationStatus.PENDING_REVIEW | "anonymous" | true
+    }
+
     def "authorizeShiftView allows a project sponsor to view a pending shift"() {
         given: "a pending shift and its sponsor"
         def fixtures = persistProjectAndShiftViewFixtures()

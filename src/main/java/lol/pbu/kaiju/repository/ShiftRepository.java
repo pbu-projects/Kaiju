@@ -9,8 +9,12 @@ import io.micronaut.data.repository.PageableRepository;
 import jakarta.validation.Valid;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.ShiftSignupCount;
+import lol.pbu.kaiju.model.ShiftTagRow;
+import lol.pbu.kaiju.model.VerificationStatus;
 import org.jspecify.annotations.NonNull;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,27 +27,69 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @NonNull
     @Join("project")
     @Join("project.organization")
-    @Join(value = "location", type = Join.Type.LEFT_FETCH)
+    @Join(value = "location", type = LEFT_FETCH)
     CursoredPage<Shift> findAll(@NonNull @Valid CursoredPageable pageable);
 
     @NonNull
     @Join("project")
     @Join("project.organization")
-    @Join(value = "location", type = Join.Type.LEFT_FETCH)
+    @Join(value = "location", type = LEFT_FETCH)
     CursoredPage<Shift> findByProjectDeletedAtIsNull(@NonNull @Valid CursoredPageable pageable);
 
     @NonNull
     @Join("project")
     @Join("project.organization")
-    @Join(value = "location", type = Join.Type.LEFT_FETCH)
-    CursoredPage<Shift> findByProjectStatusAndProjectDeletedAtIsNull(
-            @NonNull ProjectStatus status,
+    @Join(value = "location", type = LEFT_FETCH)
+    CursoredPage<Shift> findByProjectIdAndProjectDeletedAtIsNull(
+            @NonNull UUID projectId,
             @NonNull @Valid CursoredPageable pageable
     );
 
+    @NonNull
+    @Join("project")
+    @Join("project.organization")
+    @Join(value = "location", type = LEFT_FETCH)
+    CursoredPage<Shift> findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+            @NonNull ProjectStatus status,
+            @NonNull List<VerificationStatus> excludedStatuses,
+            @NonNull @Valid CursoredPageable pageable
+    );
+
+    @NonNull
+    @Join("project")
+    @Join("project.organization")
+    @Join(value = "location", type = LEFT_FETCH)
+    CursoredPage<Shift> findByProjectIdAndProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+            @NonNull UUID projectId,
+            @NonNull ProjectStatus status,
+            @NonNull List<VerificationStatus> excludedStatuses,
+            @NonNull @Valid CursoredPageable pageable
+    );
+
+    @Query("""
+            SELECT shift_id, COUNT(*) AS count
+            FROM shift_signups
+            WHERE shift_id IN (:shiftIds)
+              AND status IN ('REGISTERED', 'ATTENDED')
+            GROUP BY shift_id
+            """)
+    List<ShiftSignupCount> countActiveSignupsByShiftIds(@NonNull List<UUID> shiftIds);
+
+    @Query("""
+            SELECT st.shift_id AS shift_id, t.id AS tag_id, t.name AS tag_name
+            FROM shift_tags st
+            INNER JOIN tags t ON t.id = st.tag_id
+            WHERE st.shift_id IN (:shiftIds)
+            ORDER BY t.name ASC
+            """)
+    List<ShiftTagRow> findTagsByShiftIds(@NonNull List<UUID> shiftIds);
+
     long countByProjectDeletedAtIsNull();
 
-    long countByProjectStatusAndProjectDeletedAtIsNull(@NonNull ProjectStatus status);
+    long countByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+            @NonNull ProjectStatus status,
+            @NonNull List<VerificationStatus> excludedStatuses
+    );
 
     @NonNull
     @Join("project")

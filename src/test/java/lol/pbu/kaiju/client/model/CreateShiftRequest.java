@@ -37,6 +37,7 @@ import jakarta.annotation.Generated;
     CreateShiftRequest.JSON_PROPERTY_START_TIME,
     CreateShiftRequest.JSON_PROPERTY_END_TIME,
     CreateShiftRequest.JSON_PROPERTY_LOCATION_ID,
+    CreateShiftRequest.JSON_PROPERTY_CAPACITY,
     CreateShiftRequest.JSON_PROPERTY_TAG_IDS,
 })
 @Serdeable
@@ -48,6 +49,7 @@ public class CreateShiftRequest {
     public static final String JSON_PROPERTY_START_TIME = "startTime";
     public static final String JSON_PROPERTY_END_TIME = "endTime";
     public static final String JSON_PROPERTY_LOCATION_ID = "locationId";
+    public static final String JSON_PROPERTY_CAPACITY = "capacity";
     public static final String JSON_PROPERTY_TAG_IDS = "tagIds";
 
     @NotNull(message = "Shift project is required.")
@@ -70,6 +72,12 @@ public class CreateShiftRequest {
     @JsonProperty(JSON_PROPERTY_LOCATION_ID)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private UUID locationId;
+
+    @Nullable
+    @Min(value = 1, message = "Shift capacity must be at least 1.")
+    @JsonProperty(JSON_PROPERTY_CAPACITY)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer capacity;
 
     @Nullable
     @Size(max = 50, message = "A shift cannot have more than 50 tags.")
@@ -218,6 +226,32 @@ public class CreateShiftRequest {
     }
 
     /**
+     * @return the capacity property value
+     */
+    public Integer getCapacity() {
+        return capacity;
+    }
+
+    /**
+     * Set the capacity property value
+     *
+     * @param capacity property value to set
+     */
+    public void setCapacity(Integer capacity) {
+        this.capacity = capacity;
+    }
+
+    /**
+     * Set capacity in a chainable fashion.
+     *
+     * @return The same instance of CreateShiftRequest for chaining.
+     */
+    public CreateShiftRequest capacity(Integer capacity) {
+        this.capacity = capacity;
+        return this;
+    }
+
+    /**
      * @return the tagIds property value
      */
     public List<@NotNull UUID> getTagIds() {
@@ -270,12 +304,13 @@ public class CreateShiftRequest {
             && Objects.equals(this.startTime, createShiftRequest.startTime)
             && Objects.equals(this.endTime, createShiftRequest.endTime)
             && Objects.equals(this.locationId, createShiftRequest.locationId)
+            && Objects.equals(this.capacity, createShiftRequest.capacity)
             && Objects.equals(this.tagIds, createShiftRequest.tagIds);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(projectId, isVirtual, startTime, endTime, locationId, tagIds);
+        return Objects.hash(projectId, isVirtual, startTime, endTime, locationId, capacity, tagIds);
     }
 
     @Override
@@ -286,6 +321,7 @@ public class CreateShiftRequest {
             + "startTime: " + getStartTime() + ", "
             + "endTime: " + getEndTime() + ", "
             + "locationId: " + getLocationId() + ", "
+            + "capacity: " + getCapacity() + ", "
             + "tagIds: " + getTagIds()
             + ")";
     }

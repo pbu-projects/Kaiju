@@ -1183,6 +1183,13 @@ paths:
     get:
       operationId: getShifts
       parameters:
+      - name: projectId
+        in: query
+        explode: false
+        schema:
+          type: string
+          format: uuid
+          nullable: true
       - name: pageable
         in: query
         explode: false
@@ -1196,7 +1203,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CursoredPage_Shift_"
+                $ref: "#/components/schemas/CursoredPage_ShiftView_"
     post:
       operationId: addShift
       requestBody:
@@ -1228,7 +1235,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Shift"
+                $ref: "#/components/schemas/ShiftView"
     put:
       summary: Updates an existing shift by its ID after validating that it exists.
       description: "Updates an existing shift by its ID after validating that it exists.\
@@ -1875,6 +1882,12 @@ components:
           type: string
           format: date-time
           x-not-null-message: Shift end time is required.
+        capacity:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Shift capacity must be at least 1.
         tagIds:
           maxItems: 50
           type: array
@@ -2122,15 +2135,15 @@ components:
             type: array
             items:
               $ref: "#/components/schemas/Pageable.Cursor"
-    CursoredPage_Shift_:
+    CursoredPage_ShiftView_:
       required:
       - cursors
       - totalPages
       - totalSize
       type: object
       allOf:
-      - $ref: "#/components/schemas/Page_Shift_"
-      - $ref: "#/components/schemas/Slice_Shift_"
+      - $ref: "#/components/schemas/Page_ShiftView_"
+      - $ref: "#/components/schemas/Slice_ShiftView_"
       - type: object
         properties:
           totalSize:
@@ -2660,13 +2673,13 @@ components:
           totalPages:
             type: integer
             format: int32
-    Page_Shift_:
+    Page_ShiftView_:
       required:
       - totalPages
       - totalSize
       type: object
       allOf:
-      - $ref: "#/components/schemas/Slice_Shift_"
+      - $ref: "#/components/schemas/Slice_ShiftView_"
       - type: object
         properties:
           totalSize:
@@ -3071,6 +3084,51 @@ components:
           type: string
           format: date-time
           x-not-null-message: Shift end time is required.
+        capacity:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Shift capacity must be at least 1.
+        tags:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tag"
+    ShiftView:
+      required:
+      - endTime
+      - id
+      - isVirtual
+      - project
+      - startTime
+      - tags
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        project:
+          $ref: "#/components/schemas/Project"
+        isVirtual:
+          type: boolean
+        location:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Location"
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        capacity:
+          type: integer
+          format: int32
+          nullable: true
+        remainingSpots:
+          type: integer
+          format: int32
+          nullable: true
         tags:
           type: array
           items:
@@ -3416,7 +3474,7 @@ components:
         numberOfElements:
           type: integer
           format: int32
-    Slice_Shift_:
+    Slice_ShiftView_:
       required:
       - content
       - empty
@@ -3430,7 +3488,7 @@ components:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/Shift"
+            $ref: "#/components/schemas/ShiftView"
         pageable:
           $ref: "#/components/schemas/Pageable"
         pageNumber:
@@ -3763,6 +3821,12 @@ components:
           type: string
           format: date-time
           x-not-null-message: Shift end time is required.
+        capacity:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Shift capacity must be at least 1.
         tagIds:
           maxItems: 50
           type: array

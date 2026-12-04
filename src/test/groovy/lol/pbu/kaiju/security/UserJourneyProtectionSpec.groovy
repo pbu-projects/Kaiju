@@ -18,6 +18,7 @@ import lol.pbu.kaiju.dto.UpdateLocationRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.service.OrganizationService
 import lol.pbu.kaiju.service.ProjectService
@@ -161,7 +162,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         when: "the authorized caller fetches the draft project's shift"
         def response = client.exchange(
                 asPersona(HttpRequest.GET("/shifts/${draftShift.id()}").accept(MediaType.APPLICATION_JSON_TYPE), caller),
-                Shift
+                ShiftView
         )
 
         then: "200 OK is returned with the shift"
@@ -192,7 +193,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         when: "an unrelated standard user fetches the draft project's shift"
         client.exchange(
                 asStandardUser(HttpRequest.GET("/shifts/${draftShift.id()}").accept(MediaType.APPLICATION_JSON_TYPE), TestPersonas.VICTOR_VOLUNTEER),
-                Shift
+                ShiftView
         )
 
         then: "access is blocked with 403 FORBIDDEN"
@@ -217,7 +218,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         when: "a user fetches the soft-deleted project's shift"
         client.exchange(
                 asOrgManager(HttpRequest.GET("/shifts/${deletedShift.id()}").accept(MediaType.APPLICATION_JSON_TYPE), TestPersonas.LAURA_LOCAL_MANAGER),
-                Shift
+                ShiftView
         )
 
         then: "404 NOT_FOUND is returned"
