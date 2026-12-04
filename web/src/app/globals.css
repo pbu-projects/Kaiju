@@ -1553,6 +1553,449 @@ h3 {
 .plan-card.cancelled > img {
   filter: grayscale(1);
 }
+/* Public organizer and inspiration pages share the site's existing palette. */
+.outreach-page {
+  padding-bottom: 72px;
+}
+.outreach-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  align-items: center;
+  gap: 64px;
+  padding-block: 72px 80px;
+}
+.outreach-hero-copy h1,
+.inspiration-intro h1 {
+  font-size: clamp(2.6rem, 4.4vw, 4.15rem);
+  line-height: 1.07;
+  margin-bottom: 26px;
+}
+.outreach-hero-copy h1 span,
+.inspiration-intro h1 span {
+  color: var(--brand-blue);
+}
+.outreach-hero-copy > p:not(.eyebrow) {
+  max-width: 445px;
+  margin-bottom: 28px;
+  color: var(--muted);
+  font-size: 1.08rem;
+}
+.outreach-secondary {
+  display: block;
+  width: fit-content;
+  margin-top: 18px;
+}
+.outreach-hero-image {
+  position: relative;
+  margin: 0 0 22px;
+}
+.outreach-hero-image > img {
+  width: 100%;
+  height: 510px;
+  object-fit: cover;
+  object-position: 55% center;
+  border-radius: 24px 24px 72px 24px;
+}
+.outreach-hero-image figcaption {
+  position: absolute;
+  left: -25px;
+  bottom: -22px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 20px 24px;
+  background: #fff;
+  box-shadow: 0 8px 30px rgba(0, 40, 56, 0.08);
+  font-size: 0.9rem;
+}
+.outreach-hero-image figcaption > svg {
+  color: var(--brand-blue);
+  flex-shrink: 0;
+}
+.outreach-benefits {
+  padding-block: 64px;
+  background: var(--sage);
+}
+.outreach-section {
+  padding-block: 72px;
+  scroll-margin-top: 28px;
+}
+.outreach-section-heading {
+  max-width: 680px;
+  margin-bottom: 36px;
+}
+.outreach-section-heading .eyebrow {
+  margin-bottom: 14px;
+}
+.outreach-section-heading h2 {
+  margin-bottom: 16px;
+}
+.outreach-section-heading > p:last-child,
+.outreach-benefit-grid p,
+.organizer-steps p,
+.organizer-readiness p:not(.eyebrow) {
+  color: var(--muted);
+  margin-bottom: 0;
+}
+.outreach-benefit-grid,
+.organizer-steps,
+.inspiration-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+}
+.outreach-icon {
+  display: grid;
+  place-items: center;
+  width: 55px;
+  height: 55px;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--brand-blue);
+  margin-bottom: 24px;
+}
+.outreach-benefit-grid h3,
+.organizer-steps h3 {
+  margin-bottom: 14px;
+  font-size: 1.4rem;
+}
+.organizer-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.organizer-steps li {
+  border-top: 1px solid var(--border);
+  padding-top: 23px;
+}
+.organizer-step-number {
+  display: block;
+  color: var(--brand-blue);
+  font-size: 0.85rem;
+  font-weight: 650;
+  margin-bottom: 28px;
+}
+.organizer-readiness {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 60px;
+  background: var(--surface);
+  padding: 44px;
+  border-radius: 18px;
+}
+.organizer-readiness h2 {
+  margin-bottom: 18px;
+}
+.organizer-readiness ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  align-content: center;
+  gap: 17px;
+}
+.organizer-readiness li {
+  display: flex;
+  gap: 12px;
+}
+.organizer-readiness li svg {
+  color: var(--brand-blue);
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.outreach-invitation {
+  margin-top: 72px;
+  border-radius: 22px;
+  background: var(--ink);
+  color: #fff;
+  padding: 54px 32px;
+  text-align: center;
+}
+.outreach-invitation h2 {
+  font-size: clamp(2rem, 3.2vw, 2.8rem);
+  margin-bottom: 20px;
+}
+.outreach-invitation .eyebrow,
+.outreach-invitation > p:not(.eyebrow) {
+  color: #d4e8ed;
+}
+.outreach-invitation > p:not(.eyebrow) {
+  margin-bottom: 26px;
+}
+.outreach-page .button,
+.inspiration-article .button {
+  font-size: 1.18rem;
+  font-weight: 700;
+}
+.outreach-page .button:hover,
+.inspiration-article .button:hover {
+  background: var(--orange);
+  border-color: var(--orange);
+  box-shadow: 0 5px 14px rgba(0, 40, 56, 0.15);
+  transform: translateY(-1px);
+}
+.outreach-invitation a:focus-visible {
+  outline-color: #fff;
+}
+.inspiration-intro {
+  padding-block: 64px 44px;
+  text-align: center;
+}
+.inspiration-intro > p:last-child {
+  max-width: 570px;
+  margin: auto;
+  color: var(--muted);
+  font-size: 1.08rem;
+}
+.inspiration-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  background: var(--peach);
+  border-radius: 22px;
+  overflow: hidden;
+}
+.inspiration-feature > img {
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  object-fit: cover;
+}
+.inspiration-feature > div {
+  padding: 48px;
+  align-self: center;
+}
+.inspiration-feature h2 {
+  font-size: 2.7rem;
+  margin-bottom: 22px;
+}
+.inspiration-feature p:not(.eyebrow) {
+  color: var(--muted);
+}
+.inspiration-feature .text-link,
+.inspiration-read,
+.article-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.inspiration-feature .text-link > svg,
+.inspiration-read > svg,
+.outreach-page .button > svg,
+.inspiration-article .button > svg {
+  flex-shrink: 0;
+}
+.inspiration-card {
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  overflow: hidden;
+  transition:
+    box-shadow 0.2s,
+    transform 0.2s;
+}
+.inspiration-card:hover {
+  box-shadow: 0 8px 24px rgba(0, 40, 56, 0.09);
+  transform: translateY(-3px);
+}
+.inspiration-card > a {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.inspiration-card > a:focus-visible {
+  outline-offset: -4px;
+}
+.inspiration-card img {
+  height: 220px;
+  width: 100%;
+  object-fit: cover;
+}
+.inspiration-card a > div {
+  padding: 25px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.inspiration-card .eyebrow {
+  font-size: 0.7rem;
+  margin-bottom: 15px;
+}
+.inspiration-card h3 {
+  font-size: 1.55rem;
+  margin-bottom: 18px;
+}
+.inspiration-card a:hover h3 {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.inspiration-card p:not(.eyebrow) {
+  color: var(--muted);
+  font-size: 0.94rem;
+  margin-bottom: 26px;
+}
+.inspiration-read {
+  margin-top: auto;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.inspiration-page .outreach-invitation {
+  margin-top: 0;
+}
+.inspiration-article {
+  padding-block: 40px 72px;
+}
+.article-back {
+  margin-bottom: 45px;
+}
+.inspiration-article article > header {
+  max-width: 800px;
+  margin-inline: auto;
+  text-align: center;
+}
+.inspiration-article h1 {
+  font-size: clamp(2.5rem, 4.2vw, 3.8rem);
+  margin-bottom: 22px;
+}
+.article-deck {
+  max-width: 610px;
+  margin: 0 auto 38px;
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.article-photo {
+  width: 100%;
+  height: 460px;
+  object-fit: cover;
+  border-radius: 18px;
+}
+.article-prose {
+  max-width: 690px;
+  margin: 40px auto 0;
+}
+.article-prose p {
+  color: #50575b;
+  line-height: 1.8;
+}
+.article-prose .article-intro {
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+.article-prose section {
+  margin-top: 34px;
+}
+.article-prose h2 {
+  font-size: 1.75rem;
+  margin-bottom: 16px;
+}
+.article-prose .button {
+  margin-top: 20px;
+}
+.sign-in-return {
+  margin-top: 26px;
+}
+@media (max-width: 1100px) {
+  .outreach-hero {
+    gap: 36px;
+    padding-top: 50px;
+  }
+  .outreach-hero-image > img {
+    height: 450px;
+  }
+  .inspiration-feature > div {
+    padding: 30px;
+  }
+  .inspiration-grid {
+    gap: 20px;
+  }
+  .inspiration-card a > div {
+    padding: 20px;
+  }
+}
+@media (max-width: 760px) {
+  .outreach-page {
+    padding-bottom: 44px;
+  }
+  .outreach-hero {
+    grid-template-columns: 1fr;
+    gap: 36px;
+    padding-block: 40px 54px;
+  }
+  .outreach-hero-copy > p:not(.eyebrow) {
+    font-size: 1rem;
+  }
+  .outreach-hero-image > img {
+    height: 340px;
+    border-radius: 18px 18px 50px 18px;
+  }
+  .outreach-hero-image figcaption {
+    left: 14px;
+    padding: 16px;
+    font-size: 0.8rem;
+  }
+  .outreach-benefits,
+  .outreach-section {
+    padding-block: 44px;
+  }
+  .outreach-benefit-grid,
+  .organizer-steps,
+  .inspiration-grid,
+  .organizer-readiness,
+  .inspiration-feature {
+    grid-template-columns: 1fr;
+  }
+  .outreach-benefit-grid {
+    gap: 30px;
+  }
+  .outreach-icon {
+    margin-bottom: 18px;
+  }
+  .organizer-step-number {
+    margin-bottom: 15px;
+  }
+  .organizer-readiness {
+    padding: 28px 24px;
+    gap: 28px;
+  }
+  .outreach-invitation {
+    padding: 38px 22px;
+    margin-top: 44px;
+  }
+  .outreach-page .button,
+  .inspiration-article .button {
+    font-size: 1.18rem;
+    max-width: 100%;
+  }
+  .inspiration-intro {
+    padding-block: 40px 32px;
+  }
+  .inspiration-feature > img {
+    min-height: 0;
+    height: 270px;
+  }
+  .inspiration-feature > div {
+    padding: 28px 24px;
+  }
+  .inspiration-feature h2 {
+    font-size: 2.2rem;
+  }
+  .inspiration-card img {
+    height: 230px;
+  }
+  .inspiration-article {
+    padding-block: 28px 50px;
+  }
+  .article-back {
+    margin-bottom: 32px;
+  }
+  .article-photo {
+    height: 270px;
+  }
+  .article-prose {
+    margin-top: 30px;
+  }
+}
 @media (min-width: 1440px) {
   .content-width {
     max-width: 1230px;
@@ -1628,7 +2071,7 @@ h3 {
     font-size: 0.75rem;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 1100px) {
   .header-inner {
     min-height: 73px;
     padding: 0 20px;
@@ -1712,6 +2155,8 @@ h3 {
   .site-masthead--overlay .header-inner nav a:focus-visible {
     outline-color: var(--ink);
   }
+}
+@media (max-width: 760px) {
   .content-width {
     width: calc(100% - 40px);
   }

@@ -26,7 +26,7 @@ export default function RootLayout({
           Skip to main content
         </a>
         <PreviewProvider>
-          <Header />
+          <Header user={null} />
           <Suspense
             fallback={
               <main id="main-content" className="content-width empty-state">
