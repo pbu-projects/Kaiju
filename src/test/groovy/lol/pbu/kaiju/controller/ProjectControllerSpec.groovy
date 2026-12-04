@@ -911,32 +911,35 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     /********** SEARCH BY LOCATION Tests **********/
 
-    private Map createSearchProject(Map params = [:]) {
-        Organization org = params.org ?: dataBuilder.organization()
+    private List<Map> createSearchProjects(Map shared = [:], List<Map> specs) {
+        Organization org = (shared.org ?: dataBuilder.organization()
                 .withName("Search Org ${faker.number().digits(5)}")
                 .asPublic()
-                .persist()
-        Project project = dataBuilder.project()
-                .forOrg(org)
-                .withTitle((params.title ?: "Project ${faker.number().digits(5)}") as String)
-                .withDescription("Description with at least twenty characters here.")
-                .withType(STANDARD)
-                .withStatus((params.status ?: ACTIVE) as ProjectStatus)
-                .persist()
+                .persist()) as Organization
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        List locations = (params.sites ?: []).collect { Map site ->
-            def loc = dataBuilder.location()
-                    .withName((site.name ?: "Site") as String)
-                    .atPoint(site.lon as double, site.lat as double)
+        specs.collect { Map spec ->
+            Project project = dataBuilder.project()
+                    .forOrg(org)
+                    .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
+                    .withDescription("Description with at least twenty characters here.")
+                    .withType(STANDARD)
+                    .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
                     .persist()
-            dataBuilder.addProjectLocation(project, loc)
-            boolean activeShift = site.active != null ? site.active : true
-            OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
-            OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
-            dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, end).persist()
-            loc
+            List sites = spec.sites ?: []
+            List locations = sites.collect { Map site ->
+                def loc = dataBuilder.location()
+                        .withName((site.name ?: "Site") as String)
+                        .atPoint(site.lon as double, site.lat as double)
+                        .persist()
+                dataBuilder.addProjectLocation(project, loc)
+                boolean activeShift = site.active != null ? site.active : true
+                OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
+                OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
+                dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, end).persist()
+                loc
+            }
+            [project: project, locations: locations, sites: sites]
         }
-        [project: project, locations: locations]
     }
 
     private def searchProjectsByLocation(Map params = [:]) {
@@ -955,36 +958,31 @@ class ProjectControllerSpec extends BaseControllerSpec {
     @Unroll
     def "SEARCH BY LOCATION | returns closest projects sorted by distance when includeCoordinates is #label"() {
         given: "an org with active projects at known distances and one out-of-range project"
-        def org = dataBuilder.organization().withName("Distance Test Org").asPublic().persist()
-        def projA = createSearchProject(org: org, title: "Project A", sites: [
-                [name: "Location A1", lon: -104.9903d, lat: 39.7392d],
-                [name: "Location A2", lon: -104.9903d, lat: 39.8292d],
-                [name: "Location A3", lon: -104.9903d, lat: 40.1892d]
-        ])
-        def projMid = createSearchProject(org: org, title: "Project Mid", sites: [
-                [name: "Location Mid", lon: -104.9803d, lat: 39.7492d]
-        ])
-        def projB = createSearchProject(org: org, title: "Project B", sites: [
-                [name: "Location B1", lon: -104.9903d, lat: 39.7572d]
-        ])
-        def projE = createSearchProject(org: org, title: "Project E", sites: [
-                [name: "Location E1", lon: -104.9903d, lat: 39.8472d]
-        ])
-        def projC = createSearchProject(org: org, title: "Project C", sites: [
-                [name: "Location C1", lon: -104.9903d, lat: 39.8742d]
-        ])
-        def projD = createSearchProject(org: org, title: "Project D", sites: [
-                [name: "Location D1", lon: -104.9903d, lat: 40.1892d]
+        def (projA, projMid, projB, projE, projC, projD) = createSearchProjects([
+                [title: "Project A", sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7392d],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d],
+                        [name: "Location A3", lon: -104.9903d, lat: 40.1892d]
+                ]],
+                [title: "Project Mid", sites: [
+                        [name: "Location Mid", lon: -104.9803d, lat: 39.7492d]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7572d]
+                ]],
+                [title: "Project E", sites: [
+                        [name: "Location E1", lon: -104.9903d, lat: 39.8472d]
+                ]],
+                [title: "Project C", sites: [
+                        [name: "Location C1", lon: -104.9903d, lat: 39.8742d]
+                ]],
+                [title: "Project D", sites: [
+                        [name: "Location D1", lon: -104.9903d, lat: 40.1892d]
+                ]]
         ])
 
-        List expectedEntries = [
-                [entry: projA, closestLoc: projA.locations[0], lon: -104.9903d, lat: 39.7392d],
-                [entry: projMid, closestLoc: projMid.locations[0], lon: -104.9803d, lat: 39.7492d],
-                [entry: projB, closestLoc: projB.locations[0], lon: -104.9903d, lat: 39.7572d],
-                [entry: projE, closestLoc: projE.locations[0], lon: -104.9903d, lat: 39.8472d],
-                [entry: projC, closestLoc: projC.locations[0], lon: -104.9903d, lat: 39.8742d]
-        ]
-        Set seededProjectIds = (expectedEntries*.entry + [projD]).collect { it.project.id().toString() } as Set
+        List expectedEntries = [projA, projMid, projB, projE, projC]
+        Set seededProjectIds = (expectedEntries + [projD]).collect { it.project.id().toString() } as Set
 
         when: "searching projects within 20km of Project A's closest location"
         def response = searchProjectsByLocation(includeCoordinates: includeCoordinates)
@@ -995,7 +993,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
         verifyAll {
             response.status == HttpStatus.OK
             testResults.size() == expectedEntries.size()
-            testResults.collect { it.projectId as String } == expectedEntries.collect { it.entry.project.id().toString() }
+            testResults.collect { it.projectId as String } == expectedEntries.collect { it.project.id().toString() }
             testResults.every { (it.distanceMeters as double) >= 0.0d }
             Math.abs((testResults[0].distanceMeters as double) - 0.0d) < 0.01d
             (testResults[1].distanceMeters as double) > 1300.0d && (testResults[1].distanceMeters as double) < 1500.0d
@@ -1004,15 +1002,15 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 (testResults[i].distanceMeters as double) < (testResults[i + 1].distanceMeters as double)
             }
             [testResults, expectedEntries].transpose().every { card, expected ->
-                card.locationId == expected.closestLoc.id().toString()
+                card.locationId == expected.locations[0].id().toString()
             }
             testResults.every { card ->
                 card.containsKey("latitude") == expectCoords &&
                         card.containsKey("longitude") == expectCoords
             }
             !expectCoords || [testResults, expectedEntries].transpose().every { card, expected ->
-                Math.abs((card.latitude as double) - (expected.lat as double)) < 1e-6d &&
-                        Math.abs((card.longitude as double) - (expected.lon as double)) < 1e-6d
+                Math.abs((card.latitude as double) - (expected.sites[0].lat as double)) < 1e-6d &&
+                        Math.abs((card.longitude as double) - (expected.sites[0].lon as double)) < 1e-6d
             }
         }
 
@@ -1026,13 +1024,14 @@ class ProjectControllerSpec extends BaseControllerSpec {
     @Unroll
     def "SEARCH BY LOCATION | filters by project status #status and active shift state #shiftActive"() {
         given: "an org with Project A in the tested status and Project B active"
-        def org = dataBuilder.organization().withName("Status Test Org").asPublic().persist()
-        def projA = createSearchProject(org: org, title: "Project A", status: ProjectStatus.valueOf(status), sites: [
-                [name: "Location A1", lon: -104.9903d, lat: 39.7572d, active: shiftActive],
-                [name: "Location A2", lon: -104.9903d, lat: 39.8292d, active: true]
-        ])
-        def projB = createSearchProject(org: org, title: "Project B", sites: [
-                [name: "Location B1", lon: -104.9903d, lat: 39.7842d]
+        def (projA, projB) = createSearchProjects([
+                [title: "Project A", status: ProjectStatus.valueOf(status), sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7572d, active: shiftActive],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d, active: true]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7842d]
+                ]]
         ])
         Set seededProjectIds = [projA.project.id().toString(), projB.project.id().toString()] as Set
 
