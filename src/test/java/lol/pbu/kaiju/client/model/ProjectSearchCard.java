@@ -34,6 +34,9 @@ import jakarta.annotation.Generated;
     ProjectSearchCard.JSON_PROPERTY_LOCATION_ID,
     ProjectSearchCard.JSON_PROPERTY_LOCATION_NAME,
     ProjectSearchCard.JSON_PROPERTY_NEXT_SHIFT_START,
+    ProjectSearchCard.JSON_PROPERTY_DISTANCE_METERS,
+    ProjectSearchCard.JSON_PROPERTY_LATITUDE,
+    ProjectSearchCard.JSON_PROPERTY_LONGITUDE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -44,6 +47,9 @@ public class ProjectSearchCard {
     public static final String JSON_PROPERTY_LOCATION_ID = "locationId";
     public static final String JSON_PROPERTY_LOCATION_NAME = "locationName";
     public static final String JSON_PROPERTY_NEXT_SHIFT_START = "nextShiftStart";
+    public static final String JSON_PROPERTY_DISTANCE_METERS = "distanceMeters";
+    public static final String JSON_PROPERTY_LATITUDE = "latitude";
+    public static final String JSON_PROPERTY_LONGITUDE = "longitude";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_PROJECT_ID)
@@ -65,15 +71,30 @@ public class ProjectSearchCard {
     @JsonProperty(JSON_PROPERTY_NEXT_SHIFT_START)
     private ZonedDateTime nextShiftStart;
 
+    @NotNull
+    @JsonProperty(JSON_PROPERTY_DISTANCE_METERS)
+    private Double distanceMeters;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_LATITUDE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Double latitude;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_LONGITUDE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Double longitude;
+
     public ProjectSearchCard() {
     }
 
-    public ProjectSearchCard(UUID projectId, String projectTitle, UUID locationId, String locationName, ZonedDateTime nextShiftStart) {
+    public ProjectSearchCard(UUID projectId, String projectTitle, UUID locationId, String locationName, ZonedDateTime nextShiftStart, Double distanceMeters) {
         this.projectId = projectId;
         this.projectTitle = projectTitle;
         this.locationId = locationId;
         this.locationName = locationName;
         this.nextShiftStart = nextShiftStart;
+        this.distanceMeters = distanceMeters;
     }
 
     /**
@@ -206,6 +227,84 @@ public class ProjectSearchCard {
         return this;
     }
 
+    /**
+     * @return the distanceMeters property value
+     */
+    public Double getDistanceMeters() {
+        return distanceMeters;
+    }
+
+    /**
+     * Set the distanceMeters property value
+     *
+     * @param distanceMeters property value to set
+     */
+    public void setDistanceMeters(Double distanceMeters) {
+        this.distanceMeters = distanceMeters;
+    }
+
+    /**
+     * Set distanceMeters in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard distanceMeters(Double distanceMeters) {
+        this.distanceMeters = distanceMeters;
+        return this;
+    }
+
+    /**
+     * @return the latitude property value
+     */
+    public Double getLatitude() {
+        return latitude;
+    }
+
+    /**
+     * Set the latitude property value
+     *
+     * @param latitude property value to set
+     */
+    public void setLatitude(Double latitude) {
+        this.latitude = latitude;
+    }
+
+    /**
+     * Set latitude in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard latitude(Double latitude) {
+        this.latitude = latitude;
+        return this;
+    }
+
+    /**
+     * @return the longitude property value
+     */
+    public Double getLongitude() {
+        return longitude;
+    }
+
+    /**
+     * Set the longitude property value
+     *
+     * @param longitude property value to set
+     */
+    public void setLongitude(Double longitude) {
+        this.longitude = longitude;
+    }
+
+    /**
+     * Set longitude in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard longitude(Double longitude) {
+        this.longitude = longitude;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -219,12 +318,15 @@ public class ProjectSearchCard {
             && Objects.equals(this.projectTitle, projectSearchCard.projectTitle)
             && Objects.equals(this.locationId, projectSearchCard.locationId)
             && Objects.equals(this.locationName, projectSearchCard.locationName)
-            && Objects.equals(this.nextShiftStart, projectSearchCard.nextShiftStart);
+            && Objects.equals(this.nextShiftStart, projectSearchCard.nextShiftStart)
+            && Objects.equals(this.distanceMeters, projectSearchCard.distanceMeters)
+            && Objects.equals(this.latitude, projectSearchCard.latitude)
+            && Objects.equals(this.longitude, projectSearchCard.longitude);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(projectId, projectTitle, locationId, locationName, nextShiftStart);
+        return Objects.hash(projectId, projectTitle, locationId, locationName, nextShiftStart, distanceMeters, latitude, longitude);
     }
 
     @Override
@@ -234,7 +336,10 @@ public class ProjectSearchCard {
             + "projectTitle: " + getProjectTitle() + ", "
             + "locationId: " + getLocationId() + ", "
             + "locationName: " + getLocationName() + ", "
-            + "nextShiftStart: " + getNextShiftStart()
+            + "nextShiftStart: " + getNextShiftStart() + ", "
+            + "distanceMeters: " + getDistanceMeters() + ", "
+            + "latitude: " + getLatitude() + ", "
+            + "longitude: " + getLongitude()
             + ")";
     }
 

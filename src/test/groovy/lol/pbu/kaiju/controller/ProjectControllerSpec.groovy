@@ -955,7 +955,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 .build().toString()
         def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
 
-        then: "only active projects in range are returned sorted by closest location, with no duplicates per project"
+        then: "only active projects in range are returned sorted by closest location, with distanceMeters and no coordinates by default"
         List items = response.body().content as List
         List testResults = items.findAll { (it.projectId as String) in [projA.id(), projB.id(), projC.id(), projD.id(), projE.id()].collect { it.toString() } }
         verifyAll {
@@ -965,6 +965,142 @@ class ProjectControllerSpec extends BaseControllerSpec {
             testResults[1].projectId == projB.id().toString()
             testResults[2].projectId == projE.id().toString()
             testResults[3].projectId == projC.id().toString()
+            testResults.every { (it.distanceMeters as double) >= 0.0d }
+            testResults[0].distanceMeters > 1900.0d && testResults[0].distanceMeters < 2100.0d
+            testResults[0].distanceMeters < testResults[1].distanceMeters
+            testResults[1].distanceMeters < testResults[2].distanceMeters
+            testResults[2].distanceMeters < testResults[3].distanceMeters
+            testResults.every { !it.containsKey("latitude") && !it.containsKey("longitude") }
+        }
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | omits coordinates when includeCoordinates is #label"() {
+        given: "an active project with an active shift at a known location"
+        def org = dataBuilder.organization().withName("Omit Coords Org").asPublic().persist()
+        def proj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Omit Coords Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Omit Coords Loc")
+                .withAddressLine("100 Main St")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.7572)
+                .persist()
+        dataBuilder.addProjectLocation(proj, loc)
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        dataBuilder.shift().forProject(proj).atLocation(loc).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
+
+        when: "searching projects by location"
+        def builder = UriBuilder.of("/projects/search-by-location")
+                .queryParam("longitude", -104.9903)
+                .queryParam("latitude", 39.7392)
+                .queryParam("radiusMeters", 20000.0)
+                .queryParam("size", 100)
+        if (includeCoordinates != null) {
+            builder.queryParam("includeCoordinates", includeCoordinates)
+        }
+        def response = client.exchange(HttpRequest.GET(builder.build().toString()), Map)
+        Map card = (response.body().content as List).find { it.projectId == proj.id().toString() } as Map
+
+        then: "distanceMeters is returned and coordinates are omitted from JSON"
+        verifyAll {
+            response.status == HttpStatus.OK
+            card != null
+            (card.distanceMeters as double) > 1900.0d
+            (card.distanceMeters as double) < 2100.0d
+            !card.containsKey("latitude")
+            !card.containsKey("longitude")
+        }
+
+        where:
+        label     | includeCoordinates
+        "omitted" | null
+        "false"   | false
+    }
+
+    def "SEARCH BY LOCATION | returns closest location coordinates and ordered distances when includeCoordinates is true"() {
+        given: "two active projects where one has two locations at different distances"
+        def org = dataBuilder.organization().withName("Include Coords Org").asPublic().persist()
+        def nearProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Near Coords Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .persist()
+        def midProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Mid Coords Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .persist()
+
+        def nearClosestLoc = dataBuilder.location()
+                .withName("Near Closest")
+                .withAddressLine("100 Closest Way")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.7392)
+                .persist()
+        def nearFurtherLoc = dataBuilder.location()
+                .withName("Near Further")
+                .withAddressLine("900 Far Way")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.8292)
+                .persist()
+        def midLoc = dataBuilder.location()
+                .withName("Mid Loc")
+                .withAddressLine("500 Mid Way")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9803, 39.7492)
+                .persist()
+
+        dataBuilder.addProjectLocation(nearProj, nearClosestLoc)
+        dataBuilder.addProjectLocation(nearProj, nearFurtherLoc)
+        dataBuilder.addProjectLocation(midProj, midLoc)
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        dataBuilder.shift().forProject(nearProj).atLocation(nearClosestLoc).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
+        dataBuilder.shift().forProject(nearProj).atLocation(nearFurtherLoc).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
+        dataBuilder.shift().forProject(midProj).atLocation(midLoc).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
+
+        when: "searching projects with includeCoordinates=true centered on nearClosestLoc"
+        def uri = UriBuilder.of("/projects/search-by-location")
+                .queryParam("longitude", -104.9903)
+                .queryParam("latitude", 39.7392)
+                .queryParam("radiusMeters", 20000.0)
+                .queryParam("includeCoordinates", true)
+                .queryParam("size", 100)
+                .build().toString()
+        def response = client.exchange(HttpRequest.GET(uri), Map)
+        List testResults = (response.body().content as List).findAll {
+            (it.projectId as String) in [nearProj.id().toString(), midProj.id().toString()]
+        }
+
+        then: "results are ordered by distanceMeters ascending and include the closest location coordinates"
+        verifyAll {
+            response.status == HttpStatus.OK
+            testResults.size() == 2
+            testResults[0].projectId == nearProj.id().toString()
+            testResults[0].locationId == nearClosestLoc.id().toString()
+            Math.abs((testResults[0].distanceMeters as double) - 0.0d) < 0.01d
+            Math.abs((testResults[0].latitude as double) - 39.7392d) < 1e-6d
+            Math.abs((testResults[0].longitude as double) - (-104.9903d)) < 1e-6d
+            testResults[1].projectId == midProj.id().toString()
+            testResults[1].locationId == midLoc.id().toString()
+            (testResults[1].distanceMeters as double) > (testResults[0].distanceMeters as double)
+            (testResults[1].distanceMeters as double) > 1300.0d && (testResults[1].distanceMeters as double) < 1500.0d
+            Math.abs((testResults[1].latitude as double) - 39.7492d) < 1e-6d
+            Math.abs((testResults[1].longitude as double) - (-104.9803d)) < 1e-6d
         }
     }
 

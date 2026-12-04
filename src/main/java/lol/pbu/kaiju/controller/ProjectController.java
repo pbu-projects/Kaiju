@@ -182,13 +182,14 @@ public class ProjectController {
     }
 
     /**
-     * Searches active projects by their closest location coordinates within a given radius.
-     * Each project is returned only once, representing its closest location within range.
+     * Searches active projects by their closest location within a given radius.
+     * Each project is returned once, using its closest location in range.
      *
-     * @param longitude    the longitude of the center point
-     * @param latitude     the latitude of the center point
-     * @param radiusMeters the search radius in meters
-     * @param pageable     pagination information
+     * @param longitude          the longitude of the search center
+     * @param latitude           the latitude of the search center
+     * @param radiusMeters       the search radius in meters
+     * @param includeCoordinates whether to include location coordinates on each result
+     * @param pageable           pagination information
      * @return a page of project search cards sorted by distance
      */
     @Secured(IS_ANONYMOUS)
@@ -197,10 +198,12 @@ public class ProjectController {
             @QueryValue @Min(-180) @Max(180) double longitude,
             @QueryValue @Min(-90) @Max(90) double latitude,
             @QueryValue @Positive @Max(500000) double radiusMeters,
+            @QueryValue(defaultValue = "false") boolean includeCoordinates,
             @Valid Pageable pageable
     ) {
         Point point = spatialMappingService.toPoint(longitude, latitude);
-        return projectRepository.searchByLocation(point, radiusMeters, pageable);
+        Page<ProjectSearchCard> results = projectRepository.searchByLocation(point, radiusMeters, pageable);
+        return includeCoordinates ? results : results.map(ProjectSearchCard::withoutCoordinates);
     }
 
     /**

@@ -920,16 +920,14 @@ paths:
                 $ref: "#/components/schemas/Project"
   /projects/search-by-location:
     get:
-      summary: Searches active projects by their closest location coordinates within
-        a given radius.
-      description: "Searches active projects by their closest location coordinates\
-        \ within a given radius. Each project is returned only once, representing\
-        \ its closest location within range."
+      summary: Searches active projects by their closest location within a given radius.
+      description: "Searches active projects by their closest location within a given\
+        \ radius. Each project is returned once, using its closest location in range."
       operationId: searchByLocation_1
       parameters:
       - name: longitude
         in: query
-        description: the longitude of the center point
+        description: the longitude of the search center
         required: true
         explode: false
         schema:
@@ -939,7 +937,7 @@ paths:
           format: double
       - name: latitude
         in: query
-        description: the latitude of the center point
+        description: the latitude of the search center
         required: true
         explode: false
         schema:
@@ -958,6 +956,13 @@ paths:
           exclusiveMinimum: true
           type: number
           format: double
+      - name: includeCoordinates
+        in: query
+        description: whether to include location coordinates on each result
+        explode: false
+        schema:
+          type: boolean
+          default: false
       - name: pageable
         in: query
         description: pagination information
@@ -2956,6 +2961,7 @@ components:
         Excludes `id` so callers cannot overwrite existing location records directly.
     ProjectSearchCard:
       required:
+      - distanceMeters
       - locationId
       - locationName
       - nextShiftStart
@@ -2976,6 +2982,17 @@ components:
         nextShiftStart:
           type: string
           format: date-time
+        distanceMeters:
+          type: number
+          format: double
+        latitude:
+          type: number
+          format: double
+          nullable: true
+        longitude:
+          type: number
+          format: double
+          nullable: true
     ProjectStatus:
       type: string
       enum:

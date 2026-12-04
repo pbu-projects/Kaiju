@@ -71,7 +71,10 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                        project_.project_title,
                        project_.location_id,
                        project_.location_name,
-                       project_.next_shift_start
+                       project_.next_shift_start,
+                       ST_Distance(project_.geom, CAST(:point AS geography)) AS distance_meters,
+                       ST_Y(CAST(project_.geom AS geometry)) AS latitude,
+                       ST_X(CAST(project_.geom AS geometry)) AS longitude
                 FROM (
                     SELECT DISTINCT ON (p.id)
                         p.id AS id,
