@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useOptimistic, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Accessibility,
-  Check,
   ChevronRight,
   Heart,
   MapPin,
@@ -13,29 +13,53 @@ import {
 } from "lucide-react";
 import {
   contributionLabels,
-  dateLabel,
   projectUrl,
-  timeLabel,
+  projectSelection,
   type Project,
 } from "@/lib/projects";
 import { usePreview } from "./preview-state";
+import {
+  LocationSummary,
+  ProjectLocationPicker,
+} from "./project-location-picker";
+import { ProjectTimePicker } from "./project-time-picker";
 
 export function ProjectDetail({
   project,
+  initialLocationId,
   initialOccurrenceId,
 }: {
   project: Project;
+  initialLocationId?: string;
   initialOccurrenceId?: string;
 }) {
   const { saved, toggleSaved, remaining } = usePreview();
-  const [selected, setSelected] = useState(
-    project.occurrences.find(
-      (o) => o.id === initialOccurrenceId && remaining(o) > 0,
-    )?.id ||
-      project.occurrences.find((o) => remaining(o) > 0)?.id ||
-      project.occurrences[0].id,
+  const router = useRouter();
+  const query = useSearchParams();
+  const [isPending, startTransition] = useTransition();
+  const selection = projectSelection(
+    project,
+    query.get("locationId") || initialLocationId,
+    query.get("shiftId") || initialOccurrenceId,
   );
-  const occurrence = project.occurrences.find((o) => o.id === selected)!;
+  const [{ location, occurrence }, showSelection] = useOptimistic(selection);
+  const availableTimeCount = location.occurrences.filter(
+    (time) => remaining(time) > 0,
+  ).length;
+  const timeHeading = availableTimeCount > 1 ? "Choose a time" : "Time";
+  function selectLocation(locationId: string, occurrenceId?: string) {
+    const next = projectSelection(project, locationId, occurrenceId);
+    startTransition(() => {
+      showSelection(next);
+      router.replace(
+        projectUrl(project, {
+          locationId: next.location.id,
+          occurrenceId: next.occurrence.id,
+        }),
+        { scroll: false },
+      );
+    });
+  }
   return (
     <main id="main-content" className="content-width detail-page">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -85,7 +109,13 @@ export function ProjectDetail({
               <Users size={19} aria-hidden="true" />
               Groups up to {project.maxGroupSize}
             </span>
-            {project.accessible && (
+            {project.locations.length > 1 && (
+              <span>
+                <MapPin size={19} aria-hidden="true" />
+                {project.locations.length} locations
+              </span>
+            )}
+            {location.accessible && (
               <span>
                 <Accessibility size={19} aria-hidden="true" />
                 Wheelchair accessible
@@ -102,14 +132,20 @@ export function ProjectDetail({
             <h3>What to bring</h3>
             <p>{project.bring}</p>
             <h3>Where we’ll meet</h3>
-            <p>
-              {project.address}
+            <p className="meeting-location">
+              <strong>{location.name}</strong>
               <br />
-              {project.city}
+              {location.address}
+              <br />
+              {location.city}
             </p>
+            {project.locations.length > 1 && (
+              <a className="text-link" href="#project-location">
+                Choose another location
+              </a>
+            )}
             <p className="detail-timezone">
-              All times are shown in Mountain Time, the opportunity’s local
-              time.
+              Times are shown in this location’s local time.
             </p>
           </section>
           <div className="trust-note">
@@ -117,56 +153,49 @@ export function ProjectDetail({
             <div>
               <strong>A clear plan, before you commit.</strong>
               <p>
-                You’ll choose a time and group size before saving your preview
-                signup. This is a sample listing.
+                You’ll choose a time and group size before saving your signup.
               </p>
             </div>
           </div>
         </div>
-        <aside className="booking-panel" aria-label="Choose a time">
+        <aside
+          className="booking-panel"
+          aria-label={timeHeading}
+          aria-busy={isPending}
+        >
           <p className="eyebrow">Make a little time for good</p>
           <h2>Find a time that fits.</h2>
-          <p className="booking-location">
-            <MapPin size={16} aria-hidden="true" />
-            {project.city}
-          </p>
-          <fieldset className="occurrences">
-            <legend>Available times</legend>
-            {project.occurrences.map((o) => {
-              const left = remaining(o);
-              return (
-                <label
-                  className={`occurrence ${selected === o.id ? "chosen" : ""} ${left === 0 ? "full" : ""}`}
-                  key={o.id}
-                >
-                  <input
-                    type="radio"
-                    name="occurrence"
-                    value={o.id}
-                    checked={selected === o.id}
-                    disabled={left === 0}
-                    onChange={() => setSelected(o.id)}
-                  />
-                  <span>
-                    <strong>{dateLabel(o, project.timezone)}</strong>
-                    <span>{timeLabel(o, project.timezone)}</span>
-                    <small>
-                      {left === 0
-                        ? "Full · choose another time"
-                        : `${left} of ${o.capacity} places available`}
-                    </small>
-                  </span>
-                  {selected === o.id && <Check size={17} aria-hidden="true" />}
-                </label>
-              );
-            })}
-          </fieldset>
+          {project.locations.length > 1 ? (
+            <ProjectLocationPicker
+              locations={project.locations}
+              location={location}
+              onChange={selectLocation}
+            />
+          ) : (
+            <>
+              <h3 className="project-location-heading">Location</h3>
+              <p className="booking-location">
+                <LocationSummary location={location} />
+              </p>
+            </>
+          )}
+          <ProjectTimePicker
+            key={location.id}
+            location={location}
+            occurrenceId={occurrence.id}
+            heading={timeHeading}
+            onChange={(timeId) => selectLocation(location.id, timeId)}
+          />
           {remaining(occurrence) > 0 ? (
             <Link
               className="button full-width"
-              href={`${projectUrl(project)}/signup?shiftId=${occurrence.id}`}
+              href={`${projectUrl(project)}/signup?${new URLSearchParams({ locationId: location.id, shiftId: occurrence.id })}`}
+              aria-disabled={isPending}
+              onClick={(event) => {
+                if (isPending) event.preventDefault();
+              }}
             >
-              Choose this time
+              Sign me up!
             </Link>
           ) : (
             <p role="status">This time is full. Please choose another time.</p>
@@ -188,9 +217,6 @@ export function ProjectDetail({
             <br />
             You can change your mind later.
           </p>
-          <div className="preview-note">
-            Preview only: no real place will be booked.
-          </div>
         </aside>
       </div>
     </main>

@@ -1,24 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CalendarDays, Check, CheckCircle2, MapPin, Users } from "lucide-react";
+import { CalendarDays, CheckCircle2, MapPin, Users } from "lucide-react";
 import {
   dateLabel,
   findProject,
+  findProjectOccurrence,
   projectUrl,
   timeLabel,
   type Occurrence,
   type Project,
+  type ProjectLocation,
 } from "@/lib/projects";
 import { usePreview } from "./preview-state";
 
 export function Signup({
   project,
+  location,
   occurrence,
 }: {
   project: Project;
+  location: ProjectLocation;
   occurrence: Occurrence;
 }) {
   const { reserve, remaining, hydrated } = usePreview();
@@ -27,7 +31,13 @@ export function Signup({
   const [error, setError] = useState("");
   const [groupSize, setGroupSize] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [formReady, setFormReady] = useState(false);
+  useEffect(() => setFormReady(true), []);
   const available = remaining(occurrence);
+  const detailUrl = projectUrl(project, {
+    locationId: location.id,
+    occurrenceId: occurrence.id,
+  });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (lock.current) return;
@@ -40,7 +50,7 @@ export function Signup({
       setError(
         e instanceof Error
           ? e.message
-          : "We couldn’t save this preview signup. Please try again.",
+          : "We couldn’t save your signup. Please try again.",
       );
       lock.current = false;
       setSubmitting(false);
@@ -48,7 +58,7 @@ export function Signup({
   }
   return (
     <main id="main-content" className="content-width signup-page">
-      <Link className="text-link" href={projectUrl(project)}>
+      <Link className="text-link" href={detailUrl}>
         Back to opportunity
       </Link>
       <div className="signup-layout">
@@ -77,10 +87,6 @@ export function Signup({
                 maxLength={254}
                 placeholder="you@example.com"
               />
-              <span className="field-help">
-                In the finished app, this is where your confirmation and
-                manage-signup link will go.
-              </span>
             </label>
             <label>
               How many people are coming?
@@ -107,10 +113,6 @@ export function Signup({
                 : ""}
               .
             </label>
-            <div className="preview-note">
-              This saves a signup in this browser only. No real place is booked,
-              no email is sent, and your name and email are not stored.
-            </div>
             {error && (
               <p className="form-error" role="alert">
                 {error} <Link href="/dashboard">View My plans</Link>
@@ -119,15 +121,17 @@ export function Signup({
             {available === 0 && (
               <p className="form-error" role="alert">
                 This time is full.{" "}
-                <Link href={projectUrl(project)}>Choose another time</Link>.
+                <Link href={detailUrl}>Choose another time</Link>.
               </p>
             )}
             <button
               className="button full-width"
               type="submit"
-              disabled={!hydrated || available === 0 || submitting}
+              disabled={
+                !formReady || !hydrated || available === 0 || submitting
+              }
             >
-              {submitting ? "Saving your preview…" : "Save my preview signup"}
+              {submitting ? "Saving your signup…" : "Save my signup"}
             </button>
             <p className="booking-reassurance">
               No account to create. No pressure to stay.
@@ -144,17 +148,19 @@ export function Signup({
               <li>
                 <CalendarDays size={19} aria-hidden="true" />
                 <span>
-                  <strong>{dateLabel(occurrence, project.timezone)}</strong>
+                  <strong>{dateLabel(occurrence, location.timezone)}</strong>
                   <br />
-                  {timeLabel(occurrence, project.timezone)}
+                  {timeLabel(occurrence, location.timezone)}
                 </span>
               </li>
               <li>
                 <MapPin size={19} aria-hidden="true" />
                 <span>
-                  {project.address}
+                  <strong>{location.name}</strong>
                   <br />
-                  {project.city}
+                  {location.address}
+                  <br />
+                  {location.city}
                 </span>
               </li>
               <li>
@@ -179,22 +185,21 @@ export function Confirmation() {
   const { plans, hydrated } = usePreview();
   const plan = plans.find((p) => p.id === query.get("id"));
   const project = plan && findProject(plan.projectId);
-  const occurrence = project?.occurrences.find(
-    (o) => o.id === plan?.occurrenceId,
-  );
+  const selected =
+    project && findProjectOccurrence(project, plan?.occurrenceId);
+  const occurrence = selected?.occurrence;
+  const location = selected?.location;
   if (!hydrated)
     return (
       <main id="main-content" className="content-width empty-state">
-        <p role="status">Loading your preview signup…</p>
+        <p role="status">Loading your signup…</p>
       </main>
     );
-  if (!plan || !project || !occurrence)
+  if (!plan || !project || !occurrence || !location)
     return (
       <main id="main-content" className="content-width empty-state">
-        <h1>We couldn’t find that preview signup.</h1>
-        <p>
-          Preview signups are stored only in the browser where you made them.
-        </p>
+        <h1>We couldn’t find that signup.</h1>
+        <p>Check My plans, or choose another opportunity to get started.</p>
         <Link className="button" href="/dashboard">
           View My plans
         </Link>
@@ -206,27 +211,25 @@ export function Confirmation() {
         <CheckCircle2 size={40} aria-hidden="true" />
       </div>
       <p className="eyebrow">A little good, on your calendar</p>
-      <h1>Your preview signup is saved.</h1>
+      <h1>Your signup is saved.</h1>
       <p>
-        {plan.groupSize === 1 ? "You’re" : `Your group of ${plan.groupSize} is`}{" "}
-        on the preview list for <strong>{project.title}</strong>.
+        You’ve added <strong>{project.title}</strong> to your plans
+        {plan.groupSize > 1 ? ` for your group of ${plan.groupSize}.` : "."}
       </p>
       <div className="confirmation-summary">
-        <strong>{dateLabel(occurrence, project.timezone)}</strong>
+        <strong>{dateLabel(occurrence, location.timezone)}</strong>
         <p>
-          {timeLabel(occurrence, project.timezone)}
+          {timeLabel(occurrence, location.timezone)}
           <br />
-          {project.address}, {project.city}
+          <strong>{location.name}</strong>
+          <br />
+          {location.address}, {location.city}
         </p>
         <p>
           <strong>What to bring</strong>
           <br />
           {project.bring}
         </p>
-      </div>
-      <div className="preview-note">
-        No real reservation was made and no email was sent. In the finished app,
-        you’ll receive a confirmation and a secure link to manage your signup.
       </div>
       <div className="empty-actions">
         <Link className="button" href="/dashboard">

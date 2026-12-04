@@ -36,9 +36,31 @@ This is a **sample-data prototype**, not a live JustServe client. It never write
 
 The header's sign-in/sign-up entry opens a preview placeholder. Real authentication remains pending the Kaiju/OIDC integration.
 
+Public navigation includes Home, Discover, Find Volunteers and Get Inspired. Saved and My Plans render only when `Header` receives a server-verified `user` (`id` and `displayName`); the root layout currently passes `null`, so all visitors remain anonymous. Browser-local saved items and guest commitments do not establish authentication. The authenticated header uses an account entry instead of Sign in/Sign up. This is navigation visibility, not an authorization boundary: the existing guest plan and saved-item routes remain reachable directly until real session and access rules are integrated.
+
+`/find-volunteers` introduces the organizer experience, explains how to prepare a project and invites organizers to create their first project. At the user's direction, its actions lead to the existing in-app `/sign-in?intent=organize` placeholder with organizer-specific copy and a return link. They do not create or publish a project. `/get-inspired` offers three original practical guides at `/get-inspired/[slug]`, with next steps into discovery or organizer onboarding; these are editorial guides, not claims about actual volunteer outcomes. Both landing pages and the guides render without JavaScript and reuse the bundled illustrative photos.
+
 On mobile, the header shows a hamburger to the left of the JustServe logo and a text-only “Sign In” link on the right. The hamburger opens the main navigation in a dropdown, replacing the bottom navigation. It closes after choosing a link, pressing Escape, clicking outside the header, or moving focus away.
 
+The expanded navigation switches to the hamburger layout at 1100px and below to leave room for all authenticated links on tablet widths.
+
 The sample calendar is fixed to December 2–6, 2026. Location search currently offers Salt Lake City, Provo, and Denver as explicit sample locations. Images are illustrative, and organization names and opportunities are fictional. The prototype is marked `noindex`.
+
+The filters panel begins with a Date dropdown: Any time, Today, This weekend, Date Range and Custom Date. The advanced choices reveal native calendar inputs and an Apply dates action. Ranges include both boundary dates and match occurrence start dates in each venue’s timezone; reversed ranges are rejected. Applied selections survive reloads through `date=range&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` or `date=custom&customDate=YYYY-MM-DD`. Removing the date chip clears its related parameters without clearing other filters. Existing `date=today` and `date=weekend` links remain supported.
+
+### Projects with multiple locations
+
+Open [Good food, close to home](http://localhost:3000/projects/neighborhood-pantry/good-food-close-to-home) to try three pantry locations. Downtown Pantry and Westside Pantry have three times each; Sugar House Pantry has six. The details page offers a “Choose a location” selector, then shows only that location’s times, address and availability. One downtown time is full so that state can also be explored. Single-location projects keep the simpler time-only layout.
+
+Locations with more than three times initially show three cards and a centered “More times” link above “Sign me up!”. Expanding shows three full cards and half of the fourth in a scrollable area. A later time stays visible after reload or a direct selected-time link. Changing venues resets the initial list for the new location. “Sign me up!” opens signup for the selected venue and time.
+
+The location control shows a pin, venue name and full address both when closed and for each dropdown option. Multi-location projects omit a duplicate address below the control; single-location projects retain their static “Location” summary. The popup supports arrow keys, Home/End, typeahead, Enter/Space selection, Escape dismissal and Tab navigation. It is positioned outside the booking card’s scroll container so its options remain accessible in short viewports.
+
+`Project.locations` contains named venues, each with its own address, coordinates, accessibility, timezone and nonempty `occurrences` list. Project and occurrence IDs remain stable; existing saved plans still resolve their venue without a storage migration. Location and time selections are shareable as `?locationId=...&shiftId=...` and carry through signup, confirmation and My plans. Legacy links with only `shiftId` still work. Mismatched location/time pairs are rejected.
+
+Discovery filters each venue and its schedule together before choosing a matching venue for the project card. Searching for “Sugar House” opens the example at Sugar House Pantry. Capacity and cancellation are tracked per occurrence, so booking one venue does not reduce availability at another.
+
+This increment adds the volunteer experience and frontend data model. The organizer authoring screens remain a later workstream. Kaiju already accepts project locations and a `locationId` for each physical shift; a live adapter must group those shifts under their venues and supply the remaining public schedule fields described in the implementation plan.
 
 See [the first flow implementation plan](docs/first-flow-plan.adoc) for requirements, acceptance criteria, existing API mappings, proposed backend capabilities, and unresolved product decisions. Fixture IDs are local slugs and must never be sent to the real UUID-based Kaiju API.
 
@@ -71,6 +93,7 @@ Illustrative photography is downloaded from these Unsplash sources:
 - `hero-community.jpg`: a higher-resolution version of the same community photo for the full-width banner.
 - `garden.jpg`: https://images.unsplash.com/photo-1416879595882-3373a0480b5b
 - `food.jpg`: https://images.unsplash.com/photo-1593113598332-cd288d649433
+- `pantry-produce.jpg` (Good food, close to home): [Nick Fewings on Unsplash](https://unsplash.com/photos/a-couple-of-boxes-filled-with-different-types-of-vegetables-yrf7EwzaSDU), downloaded from https://images.unsplash.com/photo-1635450370155-d6a650322fa5 under the Unsplash License.
 - `nature.jpg`: https://images.unsplash.com/photo-1472396961693-142e6e269027
 
 The invitation banner’s [`service-yardwork.png`](public/images/service-yardwork.png) is a generated lifestyle image of fictional neighbors enjoying yardwork together, created for this prototype. The complete image is included in the repository.

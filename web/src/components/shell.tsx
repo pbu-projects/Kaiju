@@ -8,11 +8,17 @@ import { Menu, UserRound, X } from "lucide-react";
 const links = [
   { href: "/", label: "Home" },
   { href: "/projects", label: "Discover" },
-  { href: "/saved", label: "Saved" },
-  { href: "/dashboard", label: "My plans" },
+  { href: "/find-volunteers", label: "Find Volunteers" },
+  { href: "/get-inspired", label: "Get Inspired" },
+  { href: "/saved", label: "Saved", requiresAuthentication: true },
+  { href: "/dashboard", label: "My Plans", requiresAuthentication: true },
 ];
-export function Header() {
-  const pathname = usePathname();
+export type HeaderUser = { id: string; displayName: string };
+
+// Supply a server-verified user when Kaiju/OIDC is connected. Saved items and
+// guest signups in browser storage never establish an authenticated identity.
+export function Header({ user = null }: { user?: HeaderUser | null }) {
+  const pathname = usePathname() || "/";
   const isHome = pathname === "/";
   const [menuOpen, setMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
@@ -37,7 +43,7 @@ export function Header() {
         setMenuOpen(false);
       }
     }
-    const desktop = window.matchMedia("(min-width: 761px)");
+    const desktop = window.matchMedia("(min-width: 1101px)");
     function handleViewportChange() {
       if (desktop.matches) setMenuOpen(false);
     }
@@ -92,28 +98,39 @@ export function Header() {
             aria-label="Main navigation"
             data-open={menuOpen}
           >
-            {links.map(({ href, label }) => (
-              <Link
-                key={href}
-                href={href}
-                onClick={() => setMenuOpen(false)}
-                aria-current={
-                  (href === "/" ? pathname === "/" : pathname.startsWith(href))
-                    ? "page"
-                    : undefined
-                }
-              >
-                {label}
-              </Link>
-            ))}
+            {links
+              .filter((link) => !link.requiresAuthentication || user)
+              .map(({ href, label }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setMenuOpen(false)}
+                  aria-current={
+                    (
+                      href === "/"
+                        ? pathname === "/"
+                        : pathname.startsWith(href)
+                    )
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  {label}
+                </Link>
+              ))}
           </nav>
           <Link
-            className="header-account"
-            href="/sign-in"
+            className={`header-account${user ? " header-account--authenticated" : ""}`}
+            href={user ? "/dashboard" : "/sign-in"}
+            aria-label={user ? `Account for ${user.displayName}` : undefined}
             onClick={() => setMenuOpen(false)}
           >
-            <span className="header-account-label">Sign in/Sign up</span>
-            <span className="header-account-mobile-label">Sign In</span>
+            <span className="header-account-label">
+              {user ? "My account" : "Sign in/Sign up"}
+            </span>
+            <span className="header-account-mobile-label">
+              {user ? "Account" : "Sign In"}
+            </span>
             <span className="header-avatar" aria-hidden="true">
               <UserRound size={23} strokeWidth={1.7} />
             </span>
@@ -137,12 +154,6 @@ export function Footer() {
         </Link>
         <p>A little of your time. A lot of good.</p>
       </div>
-      <p>
-        Preview only. Organizations, opportunities, and availability are sample
-        data.
-        <br />
-        No real reservations or emails are created.
-      </p>
       <Link href="/projects">Find an opportunity</Link>
     </footer>
   );
