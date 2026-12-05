@@ -3,7 +3,7 @@ package lol.pbu.kaiju.service;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.model.ProjectVenuesView;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -19,7 +19,7 @@ public interface ProjectService {
     Optional<Project> getProjectById(@NonNull UUID id);
 
     @NonNull
-    Optional<ProjectVenuesView> getProjectVenues(
+    Optional<ProjectLocationsView> getProjectLocations(
             @NonNull UUID id,
             boolean upcomingOnly,
             @Nullable UUID actorUserId

@@ -9,15 +9,15 @@ import java.util.UUID;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS;
 
 @Serdeable
-public record ProjectVenuesView(
+public record ProjectLocationsView(
         UUID projectId,
         @JsonInclude(ALWAYS)
-        List<VenueScheduleView> venues,
+        List<LocationScheduleView> locations,
         @JsonInclude(ALWAYS)
-        List<VenueShiftView> virtualShifts
+        List<LocationShiftView> virtualShifts
 ) {
-    public ProjectVenuesView {
-        venues = venues != null ? venues : List.of();
+    public ProjectLocationsView {
+        locations = locations != null ? locations : List.of();
         virtualShifts = virtualShifts != null ? virtualShifts : List.of();
     }
 }

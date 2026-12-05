@@ -30,20 +30,20 @@ import io.micronaut.core.annotation.Nullable;
 import jakarta.annotation.Generated;
 
 /**
- * VenueShiftView
+ * LocationShiftView
  */
 @JsonPropertyOrder({
-    VenueShiftView.JSON_PROPERTY_ID,
-    VenueShiftView.JSON_PROPERTY_IS_VIRTUAL,
-    VenueShiftView.JSON_PROPERTY_START_TIME,
-    VenueShiftView.JSON_PROPERTY_END_TIME,
-    VenueShiftView.JSON_PROPERTY_TAGS,
-    VenueShiftView.JSON_PROPERTY_CAPACITY,
-    VenueShiftView.JSON_PROPERTY_REMAINING_SPOTS,
+    LocationShiftView.JSON_PROPERTY_ID,
+    LocationShiftView.JSON_PROPERTY_IS_VIRTUAL,
+    LocationShiftView.JSON_PROPERTY_START_TIME,
+    LocationShiftView.JSON_PROPERTY_END_TIME,
+    LocationShiftView.JSON_PROPERTY_TAGS,
+    LocationShiftView.JSON_PROPERTY_CAPACITY,
+    LocationShiftView.JSON_PROPERTY_REMAINING_SPOTS,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
-public class VenueShiftView {
+public class LocationShiftView {
 
     public static final String JSON_PROPERTY_ID = "id";
     public static final String JSON_PROPERTY_IS_VIRTUAL = "isVirtual";
@@ -83,10 +83,10 @@ public class VenueShiftView {
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Integer remainingSpots;
 
-    public VenueShiftView() {
+    public LocationShiftView() {
     }
 
-    public VenueShiftView(UUID id, Boolean isVirtual, ZonedDateTime startTime, ZonedDateTime endTime, List<@Valid Tag> tags) {
+    public LocationShiftView(UUID id, Boolean isVirtual, ZonedDateTime startTime, ZonedDateTime endTime, List<@Valid Tag> tags) {
         this.id = id;
         this.isVirtual = isVirtual;
         this.startTime = startTime;
@@ -113,9 +113,9 @@ public class VenueShiftView {
     /**
      * Set id in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView id(UUID id) {
+    public LocationShiftView id(UUID id) {
         this.id = id;
         return this;
     }
@@ -139,9 +139,9 @@ public class VenueShiftView {
     /**
      * Set isVirtual in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView isVirtual(Boolean isVirtual) {
+    public LocationShiftView isVirtual(Boolean isVirtual) {
         this.isVirtual = isVirtual;
         return this;
     }
@@ -165,9 +165,9 @@ public class VenueShiftView {
     /**
      * Set startTime in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView startTime(ZonedDateTime startTime) {
+    public LocationShiftView startTime(ZonedDateTime startTime) {
         this.startTime = startTime;
         return this;
     }
@@ -191,9 +191,9 @@ public class VenueShiftView {
     /**
      * Set endTime in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView endTime(ZonedDateTime endTime) {
+    public LocationShiftView endTime(ZonedDateTime endTime) {
         this.endTime = endTime;
         return this;
     }
@@ -217,9 +217,9 @@ public class VenueShiftView {
     /**
      * Set tags in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView tags(List<@Valid Tag> tags) {
+    public LocationShiftView tags(List<@Valid Tag> tags) {
         this.tags = tags;
         return this;
     }
@@ -227,9 +227,9 @@ public class VenueShiftView {
     /**
      * Add an item to the tags property in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView addTagsItem(Tag tagsItem) {
+    public LocationShiftView addTagsItem(Tag tagsItem) {
         tags.add(tagsItem);
         return this;
     }
@@ -253,9 +253,9 @@ public class VenueShiftView {
     /**
      * Set capacity in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView capacity(Integer capacity) {
+    public LocationShiftView capacity(Integer capacity) {
         this.capacity = capacity;
         return this;
     }
@@ -279,9 +279,9 @@ public class VenueShiftView {
     /**
      * Set remainingSpots in a chainable fashion.
      *
-     * @return The same instance of VenueShiftView for chaining.
+     * @return The same instance of LocationShiftView for chaining.
      */
-    public VenueShiftView remainingSpots(Integer remainingSpots) {
+    public LocationShiftView remainingSpots(Integer remainingSpots) {
         this.remainingSpots = remainingSpots;
         return this;
     }
@@ -294,14 +294,14 @@ public class VenueShiftView {
         if (o == null || getClass() != o.getClass()) {
             return false;
         }
-        var venueShiftView = (VenueShiftView) o;
-        return Objects.equals(this.id, venueShiftView.id)
-            && Objects.equals(this.isVirtual, venueShiftView.isVirtual)
-            && Objects.equals(this.startTime, venueShiftView.startTime)
-            && Objects.equals(this.endTime, venueShiftView.endTime)
-            && Objects.equals(this.tags, venueShiftView.tags)
-            && Objects.equals(this.capacity, venueShiftView.capacity)
-            && Objects.equals(this.remainingSpots, venueShiftView.remainingSpots);
+        var locationShiftView = (LocationShiftView) o;
+        return Objects.equals(this.id, locationShiftView.id)
+            && Objects.equals(this.isVirtual, locationShiftView.isVirtual)
+            && Objects.equals(this.startTime, locationShiftView.startTime)
+            && Objects.equals(this.endTime, locationShiftView.endTime)
+            && Objects.equals(this.tags, locationShiftView.tags)
+            && Objects.equals(this.capacity, locationShiftView.capacity)
+            && Objects.equals(this.remainingSpots, locationShiftView.remainingSpots);
     }
 
     @Override
@@ -311,7 +311,7 @@ public class VenueShiftView {
 
     @Override
     public String toString() {
-        return "VenueShiftView("
+        return "LocationShiftView("
             + "id: " + getId() + ", "
             + "isVirtual: " + getIsVirtual() + ", "
             + "startTime: " + getStartTime() + ", "

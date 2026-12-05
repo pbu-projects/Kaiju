@@ -15,11 +15,11 @@ import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.AuditAction;
+import lol.pbu.kaiju.model.LocationScheduleView;
+import lol.pbu.kaiju.model.LocationShiftView;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectStatus;
-import lol.pbu.kaiju.model.ProjectVenuesView;
 import lol.pbu.kaiju.model.ShiftView;
-import lol.pbu.kaiju.model.VenueScheduleView;
-import lol.pbu.kaiju.model.VenueShiftView;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
 import lol.pbu.kaiju.repository.BoundaryRepository;
 import lol.pbu.kaiju.repository.LocationRepository;
@@ -114,7 +114,7 @@ public class DefaultProjectService implements ProjectService {
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public Optional<ProjectVenuesView> getProjectVenues(
+    public Optional<ProjectLocationsView> getProjectLocations(
             @NonNull UUID id,
             boolean upcomingOnly,
             @Nullable UUID actorUserId
@@ -139,17 +139,17 @@ public class DefaultProjectService implements ProjectService {
                 .toList();
         List<ShiftView> shiftViews = shiftService.toShiftViews(projectShifts);
 
-        Map<UUID, List<VenueShiftView>> shiftsByLocationId = shiftViews.stream()
+        Map<UUID, List<LocationShiftView>> shiftsByLocationId = shiftViews.stream()
                 .filter(shift -> !shift.isVirtual() && shift.location() != null && shift.location().id() != null)
                 .collect(Collectors.groupingBy(
                         shift -> shift.location().id(),
                         LinkedHashMap::new,
-                        Collectors.mapping(VenueShiftView::from, Collectors.toList())
+                        Collectors.mapping(LocationShiftView::from, Collectors.toList())
                 ));
 
-        List<VenueShiftView> virtualShifts = shiftViews.stream()
+        List<LocationShiftView> virtualShifts = shiftViews.stream()
                 .filter(ShiftView::isVirtual)
-                .map(VenueShiftView::from)
+                .map(LocationShiftView::from)
                 .toList();
 
         Map<UUID, Location> allLocationsById = Stream.concat(
@@ -166,17 +166,17 @@ public class DefaultProjectService implements ProjectService {
                         LinkedHashMap::new
                 ));
 
-        List<VenueScheduleView> venues = allLocationsById.values().stream()
+        List<LocationScheduleView> locations = allLocationsById.values().stream()
                 .sorted(Comparator
                         .comparing(Location::name, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
                         .thenComparing(Location::id, Comparator.nullsLast(Comparator.naturalOrder())))
-                .map(location -> VenueScheduleView.from(
+                .map(location -> LocationScheduleView.from(
                         location,
                         shiftsByLocationId.getOrDefault(location.id(), List.of())
                 ))
                 .toList();
 
-        return Optional.of(new ProjectVenuesView(project.id(), venues, virtualShifts));
+        return Optional.of(new ProjectLocationsView(project.id(), locations, virtualShifts));
     }
 
     @Override

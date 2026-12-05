@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.Coordinates;
-import lol.pbu.kaiju.client.model.VenueShiftView;
+import lol.pbu.kaiju.client.model.LocationShiftView;
 import com.fasterxml.jackson.annotation.*;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.constraints.*;
@@ -30,24 +30,24 @@ import io.micronaut.core.annotation.Nullable;
 import jakarta.annotation.Generated;
 
 /**
- * VenueScheduleView
+ * LocationScheduleView
  */
 @JsonPropertyOrder({
-    VenueScheduleView.JSON_PROPERTY_ID,
-    VenueScheduleView.JSON_PROPERTY_NAME,
-    VenueScheduleView.JSON_PROPERTY_ADDRESS_LINE,
-    VenueScheduleView.JSON_PROPERTY_CITY,
-    VenueScheduleView.JSON_PROPERTY_COUNTRY_CODE,
-    VenueScheduleView.JSON_PROPERTY_SHIFTS,
-    VenueScheduleView.JSON_PROPERTY_STATE_PROVINCE,
-    VenueScheduleView.JSON_PROPERTY_POSTAL_CODE,
-    VenueScheduleView.JSON_PROPERTY_COORDINATES,
-    VenueScheduleView.JSON_PROPERTY_ACCESSIBILITY_NOTES,
-    VenueScheduleView.JSON_PROPERTY_TIMEZONE,
+    LocationScheduleView.JSON_PROPERTY_ID,
+    LocationScheduleView.JSON_PROPERTY_NAME,
+    LocationScheduleView.JSON_PROPERTY_ADDRESS_LINE,
+    LocationScheduleView.JSON_PROPERTY_CITY,
+    LocationScheduleView.JSON_PROPERTY_COUNTRY_CODE,
+    LocationScheduleView.JSON_PROPERTY_SHIFTS,
+    LocationScheduleView.JSON_PROPERTY_STATE_PROVINCE,
+    LocationScheduleView.JSON_PROPERTY_POSTAL_CODE,
+    LocationScheduleView.JSON_PROPERTY_COORDINATES,
+    LocationScheduleView.JSON_PROPERTY_ACCESSIBILITY_NOTES,
+    LocationScheduleView.JSON_PROPERTY_TIMEZONE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
-public class VenueScheduleView {
+public class LocationScheduleView {
 
     public static final String JSON_PROPERTY_ID = "id";
     public static final String JSON_PROPERTY_NAME = "name";
@@ -83,7 +83,7 @@ public class VenueScheduleView {
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_SHIFTS)
-    private List<@Valid VenueShiftView> shifts = new ArrayList<>();
+    private List<@Valid LocationShiftView> shifts = new ArrayList<>();
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_STATE_PROVINCE)
@@ -111,10 +111,10 @@ public class VenueScheduleView {
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String timezone;
 
-    public VenueScheduleView() {
+    public LocationScheduleView() {
     }
 
-    public VenueScheduleView(UUID id, String name, String addressLine, String city, String countryCode, List<@Valid VenueShiftView> shifts) {
+    public LocationScheduleView(UUID id, String name, String addressLine, String city, String countryCode, List<@Valid LocationShiftView> shifts) {
         this.id = id;
         this.name = name;
         this.addressLine = addressLine;
@@ -142,9 +142,9 @@ public class VenueScheduleView {
     /**
      * Set id in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView id(UUID id) {
+    public LocationScheduleView id(UUID id) {
         this.id = id;
         return this;
     }
@@ -168,9 +168,9 @@ public class VenueScheduleView {
     /**
      * Set name in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView name(String name) {
+    public LocationScheduleView name(String name) {
         this.name = name;
         return this;
     }
@@ -194,9 +194,9 @@ public class VenueScheduleView {
     /**
      * Set addressLine in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView addressLine(String addressLine) {
+    public LocationScheduleView addressLine(String addressLine) {
         this.addressLine = addressLine;
         return this;
     }
@@ -220,9 +220,9 @@ public class VenueScheduleView {
     /**
      * Set city in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView city(String city) {
+    public LocationScheduleView city(String city) {
         this.city = city;
         return this;
     }
@@ -246,9 +246,9 @@ public class VenueScheduleView {
     /**
      * Set countryCode in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView countryCode(String countryCode) {
+    public LocationScheduleView countryCode(String countryCode) {
         this.countryCode = countryCode;
         return this;
     }
@@ -256,7 +256,7 @@ public class VenueScheduleView {
     /**
      * @return the shifts property value
      */
-    public List<@Valid VenueShiftView> getShifts() {
+    public List<@Valid LocationShiftView> getShifts() {
         return shifts;
     }
 
@@ -265,16 +265,16 @@ public class VenueScheduleView {
      *
      * @param shifts property value to set
      */
-    public void setShifts(List<@Valid VenueShiftView> shifts) {
+    public void setShifts(List<@Valid LocationShiftView> shifts) {
         this.shifts = shifts;
     }
 
     /**
      * Set shifts in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView shifts(List<@Valid VenueShiftView> shifts) {
+    public LocationScheduleView shifts(List<@Valid LocationShiftView> shifts) {
         this.shifts = shifts;
         return this;
     }
@@ -282,9 +282,9 @@ public class VenueScheduleView {
     /**
      * Add an item to the shifts property in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView addShiftsItem(VenueShiftView shiftsItem) {
+    public LocationScheduleView addShiftsItem(LocationShiftView shiftsItem) {
         shifts.add(shiftsItem);
         return this;
     }
@@ -308,9 +308,9 @@ public class VenueScheduleView {
     /**
      * Set stateProvince in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView stateProvince(String stateProvince) {
+    public LocationScheduleView stateProvince(String stateProvince) {
         this.stateProvince = stateProvince;
         return this;
     }
@@ -334,9 +334,9 @@ public class VenueScheduleView {
     /**
      * Set postalCode in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView postalCode(String postalCode) {
+    public LocationScheduleView postalCode(String postalCode) {
         this.postalCode = postalCode;
         return this;
     }
@@ -360,9 +360,9 @@ public class VenueScheduleView {
     /**
      * Set coordinates in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView coordinates(Coordinates coordinates) {
+    public LocationScheduleView coordinates(Coordinates coordinates) {
         this.coordinates = coordinates;
         return this;
     }
@@ -386,9 +386,9 @@ public class VenueScheduleView {
     /**
      * Set accessibilityNotes in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView accessibilityNotes(String accessibilityNotes) {
+    public LocationScheduleView accessibilityNotes(String accessibilityNotes) {
         this.accessibilityNotes = accessibilityNotes;
         return this;
     }
@@ -412,9 +412,9 @@ public class VenueScheduleView {
     /**
      * Set timezone in a chainable fashion.
      *
-     * @return The same instance of VenueScheduleView for chaining.
+     * @return The same instance of LocationScheduleView for chaining.
      */
-    public VenueScheduleView timezone(String timezone) {
+    public LocationScheduleView timezone(String timezone) {
         this.timezone = timezone;
         return this;
     }
@@ -427,18 +427,18 @@ public class VenueScheduleView {
         if (o == null || getClass() != o.getClass()) {
             return false;
         }
-        var venueScheduleView = (VenueScheduleView) o;
-        return Objects.equals(this.id, venueScheduleView.id)
-            && Objects.equals(this.name, venueScheduleView.name)
-            && Objects.equals(this.addressLine, venueScheduleView.addressLine)
-            && Objects.equals(this.city, venueScheduleView.city)
-            && Objects.equals(this.countryCode, venueScheduleView.countryCode)
-            && Objects.equals(this.shifts, venueScheduleView.shifts)
-            && Objects.equals(this.stateProvince, venueScheduleView.stateProvince)
-            && Objects.equals(this.postalCode, venueScheduleView.postalCode)
-            && Objects.equals(this.coordinates, venueScheduleView.coordinates)
-            && Objects.equals(this.accessibilityNotes, venueScheduleView.accessibilityNotes)
-            && Objects.equals(this.timezone, venueScheduleView.timezone);
+        var locationScheduleView = (LocationScheduleView) o;
+        return Objects.equals(this.id, locationScheduleView.id)
+            && Objects.equals(this.name, locationScheduleView.name)
+            && Objects.equals(this.addressLine, locationScheduleView.addressLine)
+            && Objects.equals(this.city, locationScheduleView.city)
+            && Objects.equals(this.countryCode, locationScheduleView.countryCode)
+            && Objects.equals(this.shifts, locationScheduleView.shifts)
+            && Objects.equals(this.stateProvince, locationScheduleView.stateProvince)
+            && Objects.equals(this.postalCode, locationScheduleView.postalCode)
+            && Objects.equals(this.coordinates, locationScheduleView.coordinates)
+            && Objects.equals(this.accessibilityNotes, locationScheduleView.accessibilityNotes)
+            && Objects.equals(this.timezone, locationScheduleView.timezone);
     }
 
     @Override
@@ -448,7 +448,7 @@ public class VenueScheduleView {
 
     @Override
     public String toString() {
-        return "VenueScheduleView("
+        return "LocationScheduleView("
             + "id: " + getId() + ", "
             + "name: " + getName() + ", "
             + "addressLine: " + getAddressLine() + ", "

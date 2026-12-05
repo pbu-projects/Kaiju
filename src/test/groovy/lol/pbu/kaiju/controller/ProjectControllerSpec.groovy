@@ -19,9 +19,9 @@ import lol.pbu.kaiju.dto.ProjectLocationRequest
 import lol.pbu.kaiju.dto.UpdateProjectRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.AuditAction
+import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.ProjectVenuesView
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
@@ -3060,18 +3060,18 @@ class ProjectControllerSpec extends BaseControllerSpec {
         }
     }
 
-    /********** Public Venues & Schedules Tests **********/
+    /********** Public Locations & Schedules Tests **********/
 
-    def "VENUES | anonymous GET /projects/{id}/venues returns venue details grouped with ordered schedules and remaining spots"() {
-        given: "an active project at two venues including one unscheduled venue with null timezone"
-        def eastVenue = dataBuilder.location()
+    def "LOCATIONS | anonymous GET /projects/{id}/locations returns location details grouped with ordered schedules and remaining spots"() {
+        given: "an active project at two locations including one unscheduled location with null timezone"
+        def eastLocation = dataBuilder.location()
                 .withName("East Community Kitchen")
                 .withAddress("100 East Colfax Ave", "Denver", "CO", "80203", "US")
                 .atPoint(-104.9847d, 39.7401d)
                 .withTimezone("America/Denver")
                 .withAccessibilityNotes("Step-free rear entrance and ADA restrooms.")
                 .persist()
-        def westVenue = dataBuilder.location()
+        def westLocation = dataBuilder.location()
                 .withName("West Pantry Hub")
                 .withAddress("2400 W Alameda Ave", "Denver", "CO", "80223", "US")
                 .atPoint(-105.0156d, 39.7114d)
@@ -3079,26 +3079,26 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 .persist()
         def project = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                .withTitle("Multi-Venue Food Support ${UUID.randomUUID()}")
-                .withDescription("Active project serving two venues with grouped shift schedules.")
+                .withTitle("Multi-Location Food Support ${UUID.randomUUID()}")
+                .withDescription("Active project serving two locations with grouped shift schedules.")
                 .withStatus(ACTIVE)
-                .atLocation(westVenue)
-                .atLocation(eastVenue)
+                .atLocation(westLocation)
+                .atLocation(eastLocation)
                 .persist()
 
-        def tag = dataBuilder.tag().withName("venue-tag-${UUID.randomUUID().toString().take(8)}").persist()
+        def tag = dataBuilder.tag().withName("location-tag-${UUID.randomUUID().toString().take(8)}").persist()
         OffsetDateTime earlierStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
         OffsetDateTime laterStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(4)
 
         def laterShift = dataBuilder.shift()
                 .forProject(project)
-                .atLocation(eastVenue)
+                .atLocation(eastLocation)
                 .withTimes(laterStart, laterStart.plusHours(3))
                 .withCapacity(null)
                 .persist()
         def earlierShift = dataBuilder.shift()
                 .forProject(project)
-                .atLocation(eastVenue)
+                .atLocation(eastLocation)
                 .withTimes(earlierStart, earlierStart.plusHours(2))
                 .withCapacity(4)
                 .withTag(tag)
@@ -3108,19 +3108,19 @@ class ProjectControllerSpec extends BaseControllerSpec {
             dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), signupStatus)
         }
 
-        when: "an anonymous visitor requests GET /projects/{id}/venues"
-        def response = client.exchange(HttpRequest.GET("/projects/${project.id()}/venues"), ProjectVenuesView)
-        ProjectVenuesView body = response.body()
+        when: "an anonymous visitor requests GET /projects/{id}/locations"
+        def response = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations"), ProjectLocationsView)
+        ProjectLocationsView body = response.body()
 
-        then: "both venues are returned sorted by name with full venue info and ordered shift capacities"
+        then: "both locations are returned sorted by name with full location info and ordered shift capacities"
         verifyAll(body) {
             response.status == HttpStatus.OK
             projectId() == project.id()
             virtualShifts().isEmpty()
-            venues().size() == 2
+            locations().size() == 2
         }
-        verifyAll(body.venues()[0]) {
-            id() == eastVenue.id()
+        verifyAll(body.locations()[0]) {
+            id() == eastLocation.id()
             name() == "East Community Kitchen"
             addressLine() == "100 East Colfax Ave"
             city() == "Denver"
@@ -3141,8 +3141,8 @@ class ProjectControllerSpec extends BaseControllerSpec {
             shifts()[1].capacity() == null
             shifts()[1].remainingSpots() == null
         }
-        verifyAll(body.venues()[1]) {
-            id() == westVenue.id()
+        verifyAll(body.locations()[1]) {
+            id() == westLocation.id()
             name() == "West Pantry Hub"
             timezone() == null
             accessibilityNotes() == null
@@ -3150,57 +3150,57 @@ class ProjectControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "VENUES | anonymous GET /projects/{id}/venues with upcomingOnly=true retains ongoing and future shifts on physical venues"() {
-        given: "an active project with two physical venues having ended, ongoing, and future shifts"
-        def alphaVenue = dataBuilder.location()
+    def "LOCATIONS | anonymous GET /projects/{id}/locations with upcomingOnly=true retains ongoing and future shifts on physical locations"() {
+        given: "an active project with two physical locations having ended, ongoing, and future shifts"
+        def alphaLocation = dataBuilder.location()
                 .withName("Alpha Hall")
                 .withAddress("100 Alpha St", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9903d, 39.7392d)
                 .persist()
-        def betaVenue = dataBuilder.location()
+        def betaLocation = dataBuilder.location()
                 .withName("Beta Annex")
                 .withAddress("200 Beta St", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9850d, 39.7410d)
                 .persist()
         def project = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                .withTitle("Physical Upcoming Venues ${UUID.randomUUID()}")
-                .withDescription("Active project testing upcomingOnly across physical venues.")
+                .withTitle("Physical Upcoming Locations ${UUID.randomUUID()}")
+                .withDescription("Active project testing upcomingOnly across physical locations.")
                 .withStatus(ACTIVE)
-                .atLocation(alphaVenue)
-                .atLocation(betaVenue)
+                .atLocation(alphaLocation)
+                .atLocation(betaLocation)
                 .persist()
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        def alphaEnded = dataBuilder.shift().forProject(project).atLocation(alphaVenue)
+        def alphaEnded = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
                 .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2)).withCapacity(5).persist()
-        def alphaOngoing = dataBuilder.shift().forProject(project).atLocation(alphaVenue)
+        def alphaOngoing = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
                 .withTimes(now.minusHours(1), now.plusHours(1)).withCapacity(6).persist()
-        def alphaFuture = dataBuilder.shift().forProject(project).atLocation(alphaVenue)
+        def alphaFuture = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
                 .withTimes(now.plusDays(2), now.plusDays(2).plusHours(2)).withCapacity(7).persist()
-        def betaEnded = dataBuilder.shift().forProject(project).atLocation(betaVenue)
+        def betaEnded = dataBuilder.shift().forProject(project).atLocation(betaLocation)
                 .withTimes(now.minusDays(1), now.minusDays(1).plusHours(2)).withCapacity(4).persist()
 
-        when: "requesting venues with default params and with upcomingOnly=true"
-        ProjectVenuesView allBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/venues"), ProjectVenuesView).body()
-        ProjectVenuesView upcomingBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/venues?upcomingOnly=true"), ProjectVenuesView).body()
+        when: "requesting locations with default params and with upcomingOnly=true"
+        ProjectLocationsView allBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations"), ProjectLocationsView).body()
+        ProjectLocationsView upcomingBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations?upcomingOnly=true"), ProjectLocationsView).body()
 
         then: "upcomingOnly=true keeps ongoing/future shifts on Alpha and shows shifts: [] on Beta"
         verifyAll {
-            allBody.venues()[0].shifts()*.id() == [alphaEnded.id(), alphaOngoing.id(), alphaFuture.id()]
-            allBody.venues()[1].shifts()*.id() == [betaEnded.id()]
-            upcomingBody.venues()[0].id() == alphaVenue.id()
-            upcomingBody.venues()[0].shifts()*.id() == [alphaOngoing.id(), alphaFuture.id()]
-            upcomingBody.venues()[1].id() == betaVenue.id()
-            upcomingBody.venues()[1].shifts().isEmpty()
+            allBody.locations()[0].shifts()*.id() == [alphaEnded.id(), alphaOngoing.id(), alphaFuture.id()]
+            allBody.locations()[1].shifts()*.id() == [betaEnded.id()]
+            upcomingBody.locations()[0].id() == alphaLocation.id()
+            upcomingBody.locations()[0].shifts()*.id() == [alphaOngoing.id(), alphaFuture.id()]
+            upcomingBody.locations()[1].id() == betaLocation.id()
+            upcomingBody.locations()[1].shifts().isEmpty()
         }
     }
 
-    def "VENUES | anonymous GET /projects/{id}/venues handles projects without locations and filters upcomingOnly"() {
+    def "LOCATIONS | anonymous GET /projects/{id}/locations handles projects without locations and filters upcomingOnly"() {
         given: "an active virtual project with one past virtual shift and one upcoming virtual shift"
         def virtualProject = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                .withTitle("Virtual Venues Proj ${UUID.randomUUID()}")
+                .withTitle("Virtual Locations Proj ${UUID.randomUUID()}")
                 .withDescription("Active virtual project with no physical locations and two virtual shifts.")
                 .withStatus(ACTIVE)
                 .persist()
@@ -3219,47 +3219,47 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 .withCapacity(5)
                 .persist()
 
-        when: "requesting venues with default params and with upcomingOnly=true"
-        def allResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/venues"), ProjectVenuesView)
-        def upcomingResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/venues?upcomingOnly=true"), ProjectVenuesView)
+        when: "requesting locations with default params and with upcomingOnly=true"
+        def allResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/locations"), ProjectLocationsView)
+        def upcomingResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/locations?upcomingOnly=true"), ProjectLocationsView)
 
-        then: "venues is empty and upcomingOnly excludes ended shifts"
+        then: "locations is empty and upcomingOnly excludes ended shifts"
         verifyAll {
             allResp.status == HttpStatus.OK
-            allResp.body().venues().isEmpty()
+            allResp.body().locations().isEmpty()
             allResp.body().virtualShifts()*.id() == [pastShift.id(), futureShift.id()]
             upcomingResp.status == HttpStatus.OK
-            upcomingResp.body().venues().isEmpty()
+            upcomingResp.body().locations().isEmpty()
             upcomingResp.body().virtualShifts()*.id() == [futureShift.id()]
         }
     }
 
     @Unroll
-    def "VENUES | anonymous GET /projects/{id}/venues returns 404 for #scenario"(String scenario) {
+    def "LOCATIONS | anonymous GET /projects/{id}/locations returns 404 for #scenario"(String scenario) {
         given: "a project matching #scenario"
         UUID targetId = switch (scenario) {
             case "missing project" -> UUID.randomUUID()
             case "soft-deleted project" -> dataBuilder.project()
                     .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                    .withTitle("Deleted Venues Proj ${UUID.randomUUID()}")
-                    .withDescription("Soft-deleted project whose venues must not be exposed.")
+                    .withTitle("Deleted Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Soft-deleted project whose locations must not be exposed.")
                     .withStatus(ACTIVE)
                     .deleted()
                     .persist().id()
             case "draft project" -> dataBuilder.project()
                     .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                    .withTitle("Draft Venues Proj ${UUID.randomUUID()}")
-                    .withDescription("Draft project whose venues are hidden from anonymous visitors.")
+                    .withTitle("Draft Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Draft project whose locations are hidden from anonymous visitors.")
                     .withStatus(DRAFT)
                     .persist().id()
             case "pending project" -> dataBuilder.project()
                     .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                    .withTitle("Pending Venues Proj ${UUID.randomUUID()}")
-                    .withDescription("Pending project whose venues are hidden from anonymous visitors.")
+                    .withTitle("Pending Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Pending project whose locations are hidden from anonymous visitors.")
                     .withStatus(PENDING)
                     .persist().id()
             default -> {
-                def orgBuilder = dataBuilder.organization().withName("Restricted Venues ${scenario} ${UUID.randomUUID().toString().take(6)}")
+                def orgBuilder = dataBuilder.organization().withName("Restricted Locations ${scenario} ${UUID.randomUUID().toString().take(6)}")
                 def org = switch (scenario) {
                     case "private org" -> orgBuilder.asPrivate().verified().persist()
                     case "suspended org" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
@@ -3268,15 +3268,15 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 }
                 yield dataBuilder.project()
                         .forOrg(org)
-                        .withTitle("Restricted Venues Proj ${UUID.randomUUID()}")
+                        .withTitle("Restricted Locations Proj ${UUID.randomUUID()}")
                         .withDescription("Project belonging to a restricted organization.")
                         .withStatus(ACTIVE)
                         .persist().id()
             }
         }
 
-        when: "an anonymous visitor requests GET /projects/{id}/venues"
-        client.exchange(HttpRequest.GET("/projects/${targetId}/venues"), ProjectVenuesView)
+        when: "an anonymous visitor requests GET /projects/{id}/locations"
+        client.exchange(HttpRequest.GET("/projects/${targetId}/locations"), ProjectLocationsView)
 
         then: "404 NOT_FOUND is returned"
         def e = thrown(HttpClientResponseException)
@@ -3286,39 +3286,39 @@ class ProjectControllerSpec extends BaseControllerSpec {
         scenario << ["missing project", "soft-deleted project", "draft project", "pending project", "private org", "suspended org", "revoked org"]
     }
 
-    def "VENUES | non-active project venues allow authorized members and deny outsiders with 403"() {
+    def "LOCATIONS | non-active project locations allow authorized members and deny outsiders with 403"() {
         given: "a draft project with one location"
-        def venue = dataBuilder.location()
-                .withName("Draft Venue")
+        def location = dataBuilder.location()
+                .withName("Draft Location")
                 .withAddress("500 Draft Way", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9903d, 39.7392d)
                 .persist()
         def draftProject = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                .withTitle("Draft Auth Venues ${UUID.randomUUID()}")
+                .withTitle("Draft Auth Locations ${UUID.randomUUID()}")
                 .withDescription("Draft project visible only to authorized members and admins.")
                 .withStatus(DRAFT)
-                .atLocation(venue)
+                .atLocation(location)
                 .persist()
 
-        when: "the owning org manager requests GET /projects/{id}/venues"
+        when: "the owning org manager requests GET /projects/{id}/locations"
         def managerResp = client.exchange(
-                asOrgManager(HttpRequest.GET("/projects/${draftProject.id()}/venues"), TestPersonas.LAURA_LOCAL_MANAGER),
-                ProjectVenuesView
+                asOrgManager(HttpRequest.GET("/projects/${draftProject.id()}/locations"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ProjectLocationsView
         )
 
-        then: "200 OK is returned with the venue"
+        then: "200 OK is returned with the location"
         verifyAll(managerResp.body()) {
             managerResp.status == HttpStatus.OK
             projectId() == draftProject.id()
-            venues().size() == 1
-            venues()[0].id() == venue.id()
+            locations().size() == 1
+            locations()[0].id() == location.id()
         }
 
-        when: "an unrelated standard user requests GET /projects/{id}/venues"
+        when: "an unrelated standard user requests GET /projects/{id}/locations"
         client.exchange(
-                asVolunteer(HttpRequest.GET("/projects/${draftProject.id()}/venues"), TestPersonas.VICTOR_VOLUNTEER),
-                ProjectVenuesView
+                asVolunteer(HttpRequest.GET("/projects/${draftProject.id()}/locations"), TestPersonas.VICTOR_VOLUNTEER),
+                ProjectLocationsView
         )
 
         then: "403 FORBIDDEN is returned"
@@ -3327,7 +3327,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "VENUES | authenticated GET /projects/{id}/venues returns 403 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
+    def "LOCATIONS | authenticated GET /projects/{id}/locations returns 403 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
         given: "an active project under a #orgMode organization with an org member"
         def orgBuilder = dataBuilder.organization().withName("Restricted Auth ${orgMode} ${UUID.randomUUID().toString().take(6)}")
         def org = switch (orgMode) {
@@ -3338,40 +3338,40 @@ class ProjectControllerSpec extends BaseControllerSpec {
         }
         def member = dataBuilder.user().asStandardUser().persist()
         dataBuilder.organizationUser().asOrgMember(member, org).persist()
-        def venue = dataBuilder.location()
-                .withName("Restricted Org Venue")
+        def location = dataBuilder.location()
+                .withName("Restricted Org Location")
                 .withAddress("700 Restricted Ave", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9903d, 39.7392d)
                 .persist()
         def project = dataBuilder.project()
                 .forOrg(org)
-                .withTitle("Restricted Auth Venues ${UUID.randomUUID()}")
+                .withTitle("Restricted Auth Locations ${UUID.randomUUID()}")
                 .withDescription("Active project under restricted org for authenticated visibility tests.")
                 .withStatus(ACTIVE)
-                .atLocation(venue)
+                .atLocation(location)
                 .persist()
 
-        when: "an unrelated authenticated volunteer requests GET /projects/{id}/venues"
+        when: "an unrelated authenticated volunteer requests GET /projects/{id}/locations"
         client.exchange(
-                asVolunteer(HttpRequest.GET("/projects/${project.id()}/venues"), TestPersonas.VICTOR_VOLUNTEER),
-                ProjectVenuesView
+                asVolunteer(HttpRequest.GET("/projects/${project.id()}/locations"), TestPersonas.VICTOR_VOLUNTEER),
+                ProjectLocationsView
         )
 
         then: "403 FORBIDDEN is returned"
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.FORBIDDEN
 
-        when: "an organization member requests GET /projects/{id}/venues"
+        when: "an organization member requests GET /projects/{id}/locations"
         def memberResp = client.exchange(
-                authenticated(HttpRequest.GET("/projects/${project.id()}/venues"), member.id().toString(), [member.role().name()]),
-                ProjectVenuesView
+                authenticated(HttpRequest.GET("/projects/${project.id()}/locations"), member.id().toString(), [member.role().name()]),
+                ProjectLocationsView
         )
 
-        then: "200 OK is returned with the venue"
+        then: "200 OK is returned with the location"
         verifyAll(memberResp.body()) {
             memberResp.status == HttpStatus.OK
             projectId() == project.id()
-            venues()*.id() == [venue.id()]
+            locations()*.id() == [location.id()]
         }
 
         where:

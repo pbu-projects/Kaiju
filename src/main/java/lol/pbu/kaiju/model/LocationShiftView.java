@@ -12,7 +12,7 @@ import java.util.UUID;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS;
 
 @Serdeable
-public record VenueShiftView(
+public record LocationShiftView(
         UUID id,
         boolean isVirtual,
         OffsetDateTime startTime,
@@ -22,12 +22,12 @@ public record VenueShiftView(
         @JsonInclude(ALWAYS)
         List<Tag> tags
 ) {
-    public VenueShiftView {
+    public LocationShiftView {
         tags = tags != null ? tags : List.of();
     }
 
-    public static VenueShiftView from(ShiftView shiftView) {
-        return new VenueShiftView(
+    public static LocationShiftView from(ShiftView shiftView) {
+        return new LocationShiftView(
                 shiftView.id(),
                 shiftView.isVirtual(),
                 shiftView.startTime(),

@@ -13,7 +13,7 @@ import java.util.UUID;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS;
 
 @Serdeable
-public record VenueScheduleView(
+public record LocationScheduleView(
         UUID id,
         String name,
         String addressLine,
@@ -25,14 +25,14 @@ public record VenueScheduleView(
         @Nullable String accessibilityNotes,
         @Nullable String timezone,
         @JsonInclude(ALWAYS)
-        List<VenueShiftView> shifts
+        List<LocationShiftView> shifts
 ) {
-    public VenueScheduleView {
+    public LocationScheduleView {
         shifts = shifts != null ? shifts : List.of();
     }
 
-    public static VenueScheduleView from(Location location, @Nullable List<VenueShiftView> shifts) {
-        return new VenueScheduleView(
+    public static LocationScheduleView from(Location location, @Nullable List<LocationShiftView> shifts) {
+        return new LocationScheduleView(
                 location.id(),
                 location.name(),
                 location.addressLine(),

@@ -13,9 +13,9 @@ import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.ProjectVenuesView
 import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
@@ -548,7 +548,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         }
     }
 
-    def "ProjectService | getProjectVenues includes shift location even when absent from project.locations()"() {
+    def "ProjectService | getProjectLocations includes shift location even when absent from project.locations()"() {
         given: "an active public project with one assigned location and a shift pointing to an unlisted location"
         def h = createMockProjectHarness()
         UUID projId = UUID.randomUUID()
@@ -568,16 +568,16 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         h.mockShiftRepo.findByProjectIdAndProjectDeletedAtIsNull(projId, _ as Sort) >> [spilloverShift]
         h.mockShiftService.toShiftViews([spilloverShift]) >> [spilloverView]
 
-        when: "fetching venues anonymously"
-        Optional<ProjectVenuesView> result = h.unitService.getProjectVenues(projId, false, null)
+        when: "fetching locations anonymously"
+        Optional<ProjectLocationsView> result = h.unitService.getProjectLocations(projId, false, null)
 
         then: "both the project location and the unlisted shift location are returned"
         verifyAll(result.orElseThrow()) {
             projectId() == projId
-            venues()*.id() == [listedLoc.id(), unlistedLoc.id()]
-            venues()[0].shifts().isEmpty()
-            venues()[1].shifts()*.id() == [spilloverShift.id()]
-            venues()[1].shifts()[0].remainingSpots() == 6
+            locations()*.id() == [listedLoc.id(), unlistedLoc.id()]
+            locations()[0].shifts().isEmpty()
+            locations()[1].shifts()*.id() == [spilloverShift.id()]
+            locations()[1].shifts()[0].remainingSpots() == 6
         }
     }
 }

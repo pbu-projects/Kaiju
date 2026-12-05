@@ -7,15 +7,15 @@ import org.locationtech.jts.geom.PrecisionModel
 import spock.lang.Specification
 import spock.lang.Unroll
 
-class VenueScheduleViewSpec extends Specification {
+class LocationScheduleViewSpec extends Specification {
 
     @Unroll
-    def "VenueScheduleView.from handles #caseLabel cleanly"(String caseLabel, def geom) {
+    def "LocationScheduleView.from handles #caseLabel cleanly"(String caseLabel, def geom) {
         given: "a location with #caseLabel and null timezone"
         UUID locId = UUID.randomUUID()
         Location location = new Location(
                 locId,
-                "Fallback Venue",
+                "Fallback Location",
                 "10 Downing St",
                 "London",
                 null,
@@ -26,13 +26,13 @@ class VenueScheduleViewSpec extends Specification {
                 null
         )
 
-        when: "building a VenueScheduleView with null shifts"
-        VenueScheduleView view = VenueScheduleView.from(location, null)
+        when: "building a LocationScheduleView with null shifts"
+        LocationScheduleView view = LocationScheduleView.from(location, null)
 
         then: "coordinates and timezone are null and shifts defaults to empty list"
         verifyAll(view) {
             id() == locId
-            name() == "Fallback Venue"
+            name() == "Fallback Location"
             coordinates() == null
             timezone() == null
             accessibilityNotes() == null

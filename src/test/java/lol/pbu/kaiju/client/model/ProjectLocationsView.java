@@ -20,8 +20,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import lol.pbu.kaiju.client.model.VenueScheduleView;
-import lol.pbu.kaiju.client.model.VenueShiftView;
+import lol.pbu.kaiju.client.model.LocationScheduleView;
+import lol.pbu.kaiju.client.model.LocationShiftView;
 import com.fasterxml.jackson.annotation.*;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.constraints.*;
@@ -30,19 +30,19 @@ import io.micronaut.core.annotation.Nullable;
 import jakarta.annotation.Generated;
 
 /**
- * ProjectVenuesView
+ * ProjectLocationsView
  */
 @JsonPropertyOrder({
-    ProjectVenuesView.JSON_PROPERTY_PROJECT_ID,
-    ProjectVenuesView.JSON_PROPERTY_VENUES,
-    ProjectVenuesView.JSON_PROPERTY_VIRTUAL_SHIFTS,
+    ProjectLocationsView.JSON_PROPERTY_PROJECT_ID,
+    ProjectLocationsView.JSON_PROPERTY_LOCATIONS,
+    ProjectLocationsView.JSON_PROPERTY_VIRTUAL_SHIFTS,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
-public class ProjectVenuesView {
+public class ProjectLocationsView {
 
     public static final String JSON_PROPERTY_PROJECT_ID = "projectId";
-    public static final String JSON_PROPERTY_VENUES = "venues";
+    public static final String JSON_PROPERTY_LOCATIONS = "locations";
     public static final String JSON_PROPERTY_VIRTUAL_SHIFTS = "virtualShifts";
 
     @NotNull
@@ -50,19 +50,19 @@ public class ProjectVenuesView {
     private UUID projectId;
 
     @NotNull
-    @JsonProperty(JSON_PROPERTY_VENUES)
-    private List<@Valid VenueScheduleView> venues = new ArrayList<>();
+    @JsonProperty(JSON_PROPERTY_LOCATIONS)
+    private List<@Valid LocationScheduleView> locations = new ArrayList<>();
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_VIRTUAL_SHIFTS)
-    private List<@Valid VenueShiftView> virtualShifts = new ArrayList<>();
+    private List<@Valid LocationShiftView> virtualShifts = new ArrayList<>();
 
-    public ProjectVenuesView() {
+    public ProjectLocationsView() {
     }
 
-    public ProjectVenuesView(UUID projectId, List<@Valid VenueScheduleView> venues, List<@Valid VenueShiftView> virtualShifts) {
+    public ProjectLocationsView(UUID projectId, List<@Valid LocationScheduleView> locations, List<@Valid LocationShiftView> virtualShifts) {
         this.projectId = projectId;
-        this.venues = venues;
+        this.locations = locations;
         this.virtualShifts = virtualShifts;
     }
 
@@ -85,53 +85,53 @@ public class ProjectVenuesView {
     /**
      * Set projectId in a chainable fashion.
      *
-     * @return The same instance of ProjectVenuesView for chaining.
+     * @return The same instance of ProjectLocationsView for chaining.
      */
-    public ProjectVenuesView projectId(UUID projectId) {
+    public ProjectLocationsView projectId(UUID projectId) {
         this.projectId = projectId;
         return this;
     }
 
     /**
-     * @return the venues property value
+     * @return the locations property value
      */
-    public List<@Valid VenueScheduleView> getVenues() {
-        return venues;
+    public List<@Valid LocationScheduleView> getLocations() {
+        return locations;
     }
 
     /**
-     * Set the venues property value
+     * Set the locations property value
      *
-     * @param venues property value to set
+     * @param locations property value to set
      */
-    public void setVenues(List<@Valid VenueScheduleView> venues) {
-        this.venues = venues;
+    public void setLocations(List<@Valid LocationScheduleView> locations) {
+        this.locations = locations;
     }
 
     /**
-     * Set venues in a chainable fashion.
+     * Set locations in a chainable fashion.
      *
-     * @return The same instance of ProjectVenuesView for chaining.
+     * @return The same instance of ProjectLocationsView for chaining.
      */
-    public ProjectVenuesView venues(List<@Valid VenueScheduleView> venues) {
-        this.venues = venues;
+    public ProjectLocationsView locations(List<@Valid LocationScheduleView> locations) {
+        this.locations = locations;
         return this;
     }
 
     /**
-     * Add an item to the venues property in a chainable fashion.
+     * Add an item to the locations property in a chainable fashion.
      *
-     * @return The same instance of ProjectVenuesView for chaining.
+     * @return The same instance of ProjectLocationsView for chaining.
      */
-    public ProjectVenuesView addVenuesItem(VenueScheduleView venuesItem) {
-        venues.add(venuesItem);
+    public ProjectLocationsView addLocationsItem(LocationScheduleView locationsItem) {
+        locations.add(locationsItem);
         return this;
     }
 
     /**
      * @return the virtualShifts property value
      */
-    public List<@Valid VenueShiftView> getVirtualShifts() {
+    public List<@Valid LocationShiftView> getVirtualShifts() {
         return virtualShifts;
     }
 
@@ -140,16 +140,16 @@ public class ProjectVenuesView {
      *
      * @param virtualShifts property value to set
      */
-    public void setVirtualShifts(List<@Valid VenueShiftView> virtualShifts) {
+    public void setVirtualShifts(List<@Valid LocationShiftView> virtualShifts) {
         this.virtualShifts = virtualShifts;
     }
 
     /**
      * Set virtualShifts in a chainable fashion.
      *
-     * @return The same instance of ProjectVenuesView for chaining.
+     * @return The same instance of ProjectLocationsView for chaining.
      */
-    public ProjectVenuesView virtualShifts(List<@Valid VenueShiftView> virtualShifts) {
+    public ProjectLocationsView virtualShifts(List<@Valid LocationShiftView> virtualShifts) {
         this.virtualShifts = virtualShifts;
         return this;
     }
@@ -157,9 +157,9 @@ public class ProjectVenuesView {
     /**
      * Add an item to the virtualShifts property in a chainable fashion.
      *
-     * @return The same instance of ProjectVenuesView for chaining.
+     * @return The same instance of ProjectLocationsView for chaining.
      */
-    public ProjectVenuesView addVirtualShiftsItem(VenueShiftView virtualShiftsItem) {
+    public ProjectLocationsView addVirtualShiftsItem(LocationShiftView virtualShiftsItem) {
         virtualShifts.add(virtualShiftsItem);
         return this;
     }
@@ -172,22 +172,22 @@ public class ProjectVenuesView {
         if (o == null || getClass() != o.getClass()) {
             return false;
         }
-        var projectVenuesView = (ProjectVenuesView) o;
-        return Objects.equals(this.projectId, projectVenuesView.projectId)
-            && Objects.equals(this.venues, projectVenuesView.venues)
-            && Objects.equals(this.virtualShifts, projectVenuesView.virtualShifts);
+        var projectLocationsView = (ProjectLocationsView) o;
+        return Objects.equals(this.projectId, projectLocationsView.projectId)
+            && Objects.equals(this.locations, projectLocationsView.locations)
+            && Objects.equals(this.virtualShifts, projectLocationsView.virtualShifts);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(projectId, venues, virtualShifts);
+        return Objects.hash(projectId, locations, virtualShifts);
     }
 
     @Override
     public String toString() {
-        return "ProjectVenuesView("
+        return "ProjectLocationsView("
             + "projectId: " + getProjectId() + ", "
-            + "venues: " + getVenues() + ", "
+            + "locations: " + getLocations() + ", "
             + "virtualShifts: " + getVirtualShifts()
             + ")";
     }

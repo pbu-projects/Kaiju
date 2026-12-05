@@ -32,9 +32,9 @@ import lol.pbu.kaiju.dto.CreateProjectRequest;
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest;
 import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectStatus;
-import lol.pbu.kaiju.model.ProjectVenuesView;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ProjectService;
@@ -117,22 +117,22 @@ public class ProjectController {
     }
 
     /**
-     * Returns venue details grouped with their schedules for a project.
+     * Returns location details grouped with their schedules for a project.
      *
      * @param id           the project ID
      * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime >= now)
      * @param principal    optional caller identity
-     * @return venue details and schedules for the project, or empty if not found or hidden
+     * @return location details and schedules for the project, or empty if not found or hidden
      */
     @Secured(IS_ANONYMOUS)
-    @Get("/{id}/venues")
-    public Optional<ProjectVenuesView> getProjectVenues(
+    @Get("/{id}/locations")
+    public Optional<ProjectLocationsView> getProjectLocations(
             @PathVariable UUID id,
             @QueryValue(defaultValue = "false") boolean upcomingOnly,
             @Nullable Principal principal
     ) {
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
-        return projectService.getProjectVenues(id, upcomingOnly, userId);
+        return projectService.getProjectLocations(id, upcomingOnly, userId);
     }
 
     @Post
