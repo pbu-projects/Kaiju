@@ -238,7 +238,7 @@ class ApiClientSpec extends BaseControllerSpec {
         shifts != null
 
         when: "fetching shifts anonymously"
-        ClientAuthFilter.token = null
+        clientAuthFilter.clear()
         CursoredPageShiftView publicShifts = defaultApi.getShifts(null, null)
 
         then: "public shifts response is valid"
@@ -250,7 +250,7 @@ class ApiClientSpec extends BaseControllerSpec {
 
     def "can fetch public project locations and schedules anonymously"() {
         given: "an active project with one location, accessibility notes, and one shift"
-        ClientAuthFilter.token = null
+        clientAuthFilter.clear()
         def loc = dataBuilder.location()
                 .withName("Client Location")
                 .withAddress("123 Client St", "Denver", "CO", "80202", "US")
