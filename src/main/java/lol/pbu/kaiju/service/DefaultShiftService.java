@@ -113,7 +113,32 @@ public class DefaultShiftService implements ShiftService {
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<ShiftView> toShiftViews(@NonNull CursoredPage<Shift> page) {
-        List<Shift> shifts = page.getContent();
+        ShiftViewBatchData batch = loadShiftViewBatchData(page.getContent());
+        return page.map(shift -> toShiftView(shift, batch));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<ShiftView> toShiftViews(@NonNull List<Shift> shifts) {
+        if (shifts.isEmpty()) {
+            return List.of();
+        }
+        ShiftViewBatchData batch = loadShiftViewBatchData(shifts);
+        return shifts.stream()
+                .map(shift -> toShiftView(shift, batch))
+                .toList();
+    }
+
+    private ShiftView toShiftView(Shift shift, ShiftViewBatchData batch) {
+        return toShiftView(
+                shift,
+                batch.bookedCounts(),
+                resolveShiftTags(shift, batch.tagsByShiftId())
+        );
+    }
+
+    private ShiftViewBatchData loadShiftViewBatchData(List<Shift> shifts) {
         List<UUID> allShiftIds = shifts.stream()
                 .map(Shift::id)
                 .filter(Objects::nonNull)
@@ -124,9 +149,13 @@ public class DefaultShiftService implements ShiftService {
                 .map(Shift::id)
                 .distinct()
                 .toList();
-        Map<UUID, Long> bookedCounts = fetchBookedCounts(capacityShiftIds);
-        Map<UUID, List<Tag>> tagsByShiftId = fetchTagsByShiftId(allShiftIds);
-        return page.map(shift -> toShiftView(shift, bookedCounts, resolveShiftTags(shift, tagsByShiftId)));
+        return new ShiftViewBatchData(fetchBookedCounts(capacityShiftIds), fetchTagsByShiftId(allShiftIds));
+    }
+
+    private record ShiftViewBatchData(
+            Map<UUID, Long> bookedCounts,
+            Map<UUID, List<Tag>> tagsByShiftId
+    ) {
     }
 
     @Override

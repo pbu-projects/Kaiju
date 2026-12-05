@@ -32,6 +32,7 @@ import lol.pbu.kaiju.dto.CreateProjectRequest;
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest;
 import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.repository.ProjectRepository;
@@ -113,6 +114,25 @@ public class ProjectController {
             throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
         }
         return projectOpt;
+    }
+
+    /**
+     * Returns location details grouped with their schedules for a project.
+     *
+     * @param id           the project ID
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime >= now)
+     * @param principal    optional caller identity
+     * @return location details and schedules for the project, or empty if not found or hidden
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/{id}/locations")
+    public Optional<ProjectLocationsView> getProjectLocations(
+            @PathVariable UUID id,
+            @QueryValue(defaultValue = "false") boolean upcomingOnly,
+            @Nullable Principal principal
+    ) {
+        UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
+        return projectService.getProjectLocations(id, upcomingOnly, userId);
     }
 
     @Post
@@ -232,7 +252,8 @@ public class ProjectController {
                         loc.postalCode(),
                         loc.countryCode(),
                         spatialMappingService.toPoint(loc.longitude(), loc.latitude()),
-                        loc.timezone()
+                        loc.timezone(),
+                        loc.accessibilityNotes()
                 ))
                 .toList();
     }

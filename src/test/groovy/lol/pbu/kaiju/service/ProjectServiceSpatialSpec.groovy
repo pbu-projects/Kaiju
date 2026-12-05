@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.service
 
+import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
@@ -10,9 +11,12 @@ import lol.pbu.kaiju.domain.Boundary
 import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
@@ -21,6 +25,7 @@ import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.OrganizationRepository
 import lol.pbu.kaiju.repository.PermissionQueryRepository
 import lol.pbu.kaiju.repository.ProjectRepository
+import lol.pbu.kaiju.repository.ShiftRepository
 import lol.pbu.kaiju.repository.UserRepository
 import lol.pbu.kaiju.security.AuthorizationService
 import org.locationtech.jts.geom.Coordinate
@@ -246,12 +251,16 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 new GeometryFactory()
         )
         AuditService mockAudit = Mock(AuditService)
+        ShiftRepository mockShiftRepo = Mock(ShiftRepository)
+        ShiftService mockShiftService = Mock(ShiftService)
         DefaultProjectService unitService = new DefaultProjectService(
                 mockProjectRepo,
                 mockRegionRepo,
                 mockOrgRepo,
                 Mock(LocationRepository),
                 Mock(BoundaryRepository),
+                mockShiftRepo,
+                mockShiftService,
                 unitAuth,
                 mockAudit
         )
@@ -284,12 +293,14 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         mockProjectRepo.update(_ as Project) >> { Project p -> p }
 
         [
-                unitService    : unitService,
-                mockProjectRepo: mockProjectRepo,
-                actorId        : actorId,
-                projectId      : projectId,
-                region         : region,
-                existingBnd    : existingBnd
+                unitService     : unitService,
+                mockProjectRepo : mockProjectRepo,
+                mockShiftRepo   : mockShiftRepo,
+                mockShiftService: mockShiftService,
+                actorId         : actorId,
+                projectId       : projectId,
+                region          : region,
+                existingBnd     : existingBnd
         ]
     }
 
@@ -534,6 +545,39 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
             status() == ProjectStatus.ACTIVE
             locations().isEmpty()
             boundaries().isEmpty()
+        }
+    }
+
+    def "ProjectService | getProjectLocations includes shift location even when absent from project.locations()"() {
+        given: "an active public project with one assigned location and a shift pointing to an unlisted location"
+        def h = createMockProjectHarness()
+        UUID projId = UUID.randomUUID()
+        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Location listedLoc = new Location(UUID.randomUUID(), "Alpha Site", "100 Main St", "Denver", "CO", "80202", "US", null, "America/Denver")
+        Location unlistedLoc = new Location(UUID.randomUUID(), "Beta Spillover Site", "200 Oak St", "Denver", "CO", "80203", "US", null, "America/Denver")
+        Project project = new Project(
+                projId, publicOrg, null, "Spillover Proj", "Description long enough",
+                ProjectType.STANDARD, ProjectStatus.ACTIVE, OffsetDateTime.now(ZoneOffset.UTC),
+                null, null, [listedLoc], []
+        )
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        Shift spilloverShift = new Shift(UUID.randomUUID(), project, false, unlistedLoc, start, start.plusHours(2), 8, [])
+        ShiftView spilloverView = ShiftView.from(spilloverShift, 6)
+
+        h.mockProjectRepo.findByIdAndDeletedAtIsNull(projId) >> Optional.of(project)
+        h.mockShiftRepo.findByProjectIdAndProjectDeletedAtIsNull(projId, _ as Sort) >> [spilloverShift]
+        h.mockShiftService.toShiftViews([spilloverShift]) >> [spilloverView]
+
+        when: "fetching locations anonymously"
+        Optional<ProjectLocationsView> result = h.unitService.getProjectLocations(projId, false, null)
+
+        then: "both the project location and the unlisted shift location are returned"
+        verifyAll(result.orElseThrow()) {
+            projectId() == projId
+            locations()*.id() == [listedLoc.id(), unlistedLoc.id()]
+            locations()[0].shifts().isEmpty()
+            locations()[1].shifts()*.id() == [spilloverShift.id()]
+            locations()[1].shifts()[0].remainingSpots() == 6
         }
     }
 }

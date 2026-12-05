@@ -52,7 +52,11 @@ public record Location(
 
         @Nullable
         @Size(min = 1, max = 100, message = "Location timezone must be between 1 and 100 characters.")
-        String timezone
+        String timezone,
+
+        @Nullable
+        @Size(max = 2000, message = "Location accessibility notes must be at most 2000 characters.")
+        String accessibilityNotes
 ) {
     public Location(
             UUID id,
@@ -64,11 +68,33 @@ public record Location(
             String countryCode,
             Point geom
     ) {
-        this(id, name, addressLine, city, stateProvince, postalCode, countryCode, geom, null);
+        this(id, name, addressLine, city, stateProvince, postalCode, countryCode, geom, null, null);
+    }
+
+    public Location(
+            UUID id,
+            String name,
+            String addressLine,
+            String city,
+            String stateProvince,
+            String postalCode,
+            String countryCode,
+            Point geom,
+            @Nullable String timezone
+    ) {
+        this(id, name, addressLine, city, stateProvince, postalCode, countryCode, geom, timezone, null);
+    }
+
+    @Nullable
+    public static String normalizeText(@Nullable String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     public static Location forId(@NotNull UUID id) {
-        return new Location(id, null, null, null, null, null, null, null, null);
+        return new Location(id, null, null, null, null, null, null, null, null, null);
     }
 
     public static Location forCreation(
@@ -80,7 +106,7 @@ public record Location(
             @NotNull String countryCode,
             @Nullable Point geom
     ) {
-        return forCreation(name, addressLine, city, stateProvince, postalCode, countryCode, geom, null);
+        return forCreation(name, addressLine, city, stateProvince, postalCode, countryCode, geom, null, null);
     }
 
     public static Location forCreation(
@@ -93,7 +119,32 @@ public record Location(
             @Nullable Point geom,
             @Nullable String timezone
     ) {
-        return new Location(null, name, addressLine, city, stateProvince, postalCode, countryCode, geom, timezone);
+        return forCreation(name, addressLine, city, stateProvince, postalCode, countryCode, geom, timezone, null);
+    }
+
+    public static Location forCreation(
+            @NotNull String name,
+            @NotNull String addressLine,
+            @NotNull String city,
+            @Nullable String stateProvince,
+            @Nullable String postalCode,
+            @NotNull String countryCode,
+            @Nullable Point geom,
+            @Nullable String timezone,
+            @Nullable String accessibilityNotes
+    ) {
+        return new Location(
+                null,
+                name,
+                addressLine,
+                city,
+                stateProvince,
+                postalCode,
+                countryCode,
+                geom,
+                timezone,
+                normalizeText(accessibilityNotes)
+        );
     }
 
     /**
@@ -113,7 +164,8 @@ public record Location(
                 this.postalCode(),
                 this.countryCode(),
                 this.geom(),
-                this.timezone()
+                this.timezone(),
+                this.accessibilityNotes()
         );
     }
 
@@ -127,6 +179,30 @@ public record Location(
             @Nullable Point newGeom,
             @Nullable String newTimezone
     ) {
+        return withUpdatedDetails(
+                newName,
+                newAddressLine,
+                newCity,
+                newStateProvince,
+                newPostalCode,
+                newCountryCode,
+                newGeom,
+                newTimezone,
+                this.accessibilityNotes()
+        );
+    }
+
+    public Location withUpdatedDetails(
+            @NotNull String newName,
+            @NotNull String newAddressLine,
+            @NotNull String newCity,
+            @Nullable String newStateProvince,
+            @Nullable String newPostalCode,
+            @NotNull String newCountryCode,
+            @Nullable Point newGeom,
+            @Nullable String newTimezone,
+            @Nullable String newAccessibilityNotes
+    ) {
         return new Location(
                 this.id(),
                 newName,
@@ -136,7 +212,8 @@ public record Location(
                 newPostalCode,
                 newCountryCode,
                 newGeom,
-                newTimezone
+                newTimezone,
+                normalizeText(newAccessibilityNotes)
         );
     }
 
@@ -150,7 +227,8 @@ public record Location(
                 this.postalCode(),
                 this.countryCode(),
                 this.geom(),
-                newTimezone
+                newTimezone,
+                this.accessibilityNotes()
         );
     }
 }
