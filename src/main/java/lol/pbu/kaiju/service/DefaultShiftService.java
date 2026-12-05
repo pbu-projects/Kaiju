@@ -12,6 +12,10 @@ import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.Tag;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.ShiftSignupCount;
+import lol.pbu.kaiju.model.ShiftTagRow;
+import lol.pbu.kaiju.model.ShiftView;
+import lol.pbu.kaiju.model.VerificationStatus;
 import lol.pbu.kaiju.repository.LocationRepository;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.repository.ShiftRepository;
@@ -22,14 +26,18 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Singleton
 public class DefaultShiftService implements ShiftService {
 
     private static final String SHIFT_NOT_FOUND = "Shift not found";
+    private static final List<VerificationStatus> HIDDEN_ORG_STATUSES =
+            List.of(VerificationStatus.SUSPENDED, VerificationStatus.REVOKED);
 
     private final ShiftRepository shiftRepository;
     private final ProjectRepository projectRepository;
@@ -62,7 +70,117 @@ public class DefaultShiftService implements ShiftService {
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<Shift> getActiveShifts(@NonNull CursoredPageable pageable) {
-        return shiftRepository.findByProjectStatusAndProjectDeletedAtIsNull(ProjectStatus.ACTIVE, pageable);
+        return shiftRepository
+                .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+                        ProjectStatus.ACTIVE,
+                        HIDDEN_ORG_STATUSES,
+                        pageable
+                );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<ShiftView> getShiftViews(@Nullable UUID projectId, @NonNull CursoredPageable pageable) {
+        CursoredPage<Shift> page = projectId != null
+                ? shiftRepository.findByProjectIdAndProjectDeletedAtIsNull(projectId, pageable)
+                : shiftRepository.findByProjectDeletedAtIsNull(pageable);
+        return toShiftViews(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<ShiftView> getActiveShiftViews(@Nullable UUID projectId, @NonNull CursoredPageable pageable) {
+        CursoredPage<Shift> page = projectId != null
+                ? shiftRepository
+                        .findByProjectIdAndProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+                                projectId,
+                                ProjectStatus.ACTIVE,
+                                HIDDEN_ORG_STATUSES,
+                                pageable
+                        )
+                : shiftRepository
+                        .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+                                ProjectStatus.ACTIVE,
+                                HIDDEN_ORG_STATUSES,
+                                pageable
+                        );
+        return toShiftViews(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<ShiftView> toShiftViews(@NonNull CursoredPage<Shift> page) {
+        List<Shift> shifts = page.getContent();
+        List<UUID> allShiftIds = shifts.stream()
+                .map(Shift::id)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        List<UUID> capacityShiftIds = shifts.stream()
+                .filter(shift -> shift.id() != null && shift.capacity() != null)
+                .map(Shift::id)
+                .distinct()
+                .toList();
+        Map<UUID, Long> bookedCounts = fetchBookedCounts(capacityShiftIds);
+        Map<UUID, List<Tag>> tagsByShiftId = fetchTagsByShiftId(allShiftIds);
+        return page.map(shift -> toShiftView(shift, bookedCounts, resolveShiftTags(shift, tagsByShiftId)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public ShiftView toShiftView(@NonNull Shift shift) {
+        if (shift.capacity() == null || shift.id() == null) {
+            return ShiftView.from(shift, null);
+        }
+        Map<UUID, Long> bookedCounts = fetchBookedCounts(List.of(shift.id()));
+        return toShiftView(shift, bookedCounts, shift.tags());
+    }
+
+    private Map<UUID, Long> fetchBookedCounts(List<UUID> shiftIds) {
+        if (shiftIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ShiftSignupCount> counts = shiftRepository.countActiveSignupsByShiftIds(shiftIds);
+        if (counts == null || counts.isEmpty()) {
+            return Map.of();
+        }
+        return counts.stream()
+                .collect(Collectors.toMap(ShiftSignupCount::shiftId, ShiftSignupCount::count, Long::sum));
+    }
+
+    private Map<UUID, List<Tag>> fetchTagsByShiftId(List<UUID> shiftIds) {
+        if (shiftIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ShiftTagRow> rows = shiftRepository.findTagsByShiftIds(shiftIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        return rows.stream()
+                .collect(Collectors.groupingBy(
+                        ShiftTagRow::shiftId,
+                        Collectors.mapping(row -> new Tag(row.tagId(), row.tagName()), Collectors.toList())
+                ));
+    }
+
+    private List<Tag> resolveShiftTags(Shift shift, Map<UUID, List<Tag>> tagsByShiftId) {
+        if (shift.id() != null && tagsByShiftId.containsKey(shift.id())) {
+            return tagsByShiftId.get(shift.id());
+        }
+        return shift.tags() != null ? shift.tags() : List.of();
+    }
+
+    private ShiftView toShiftView(Shift shift, Map<UUID, Long> bookedCounts, @Nullable List<Tag> tags) {
+        if (shift.capacity() == null) {
+            return ShiftView.from(shift, null, tags);
+        }
+        long booked = shift.id() != null ? bookedCounts.getOrDefault(shift.id(), 0L) : 0L;
+        int remaining = (int) Math.max(0L, shift.capacity() - booked);
+        return ShiftView.from(shift, remaining, tags);
     }
 
     @Override
@@ -163,6 +281,9 @@ public class DefaultShiftService implements ShiftService {
     private void validateShiftInvariants(Shift shift) {
         if (shift.startTime() != null && shift.endTime() != null && !shift.startTime().isBefore(shift.endTime())) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shift start time must be before end time");
+        }
+        if (shift.capacity() != null && shift.capacity() < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shift capacity must be at least 1");
         }
     }
 

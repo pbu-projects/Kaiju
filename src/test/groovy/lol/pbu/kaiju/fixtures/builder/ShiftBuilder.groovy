@@ -144,6 +144,7 @@ class ShiftBuilder {
                 loc,
                 start,
                 end,
+                capacity,
                 new ArrayList<>(tags)
         )
     }
@@ -162,14 +163,11 @@ class ShiftBuilder {
                 loc,
                 start,
                 end,
+                capacity,
                 []
         )
         Shift saved = shiftRepository.save(toSave)
         dataBuilder?.trackShift(saved.id())
-
-        if (capacity != null && dataBuilder != null) {
-            dataBuilder.updateShiftCapacity(saved.id(), capacity)
-        }
 
         if (!tags.isEmpty() && dataBuilder != null) {
             tags.forEach { tag ->
@@ -184,6 +182,7 @@ class ShiftBuilder {
                 saved.location(),
                 saved.startTime(),
                 saved.endTime(),
+                saved.capacity(),
                 new ArrayList<>(tags)
         )
     }
@@ -216,6 +215,7 @@ class ShiftBuilder {
                 locId,
                 start,
                 end,
+                capacity,
                 tagIds
         )
     }
@@ -240,6 +240,7 @@ class ShiftBuilder {
                 locId,
                 start,
                 end,
+                capacity,
                 tagIds
         )
     }

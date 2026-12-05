@@ -9,12 +9,15 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.domain.Location
+import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.dto.CreateShiftRequest
 import lol.pbu.kaiju.dto.UpdateShiftRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.ShiftView
+import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.ProjectRepository
 import lol.pbu.kaiju.repository.ShiftRepository
@@ -40,8 +43,52 @@ class ShiftControllerSpec extends BaseControllerSpec {
     @Inject
     ShiftController shiftController
 
+    private static final List<VerificationStatus> HIDDEN_ORG_STATUSES = [
+            VerificationStatus.SUSPENDED,
+            VerificationStatus.REVOKED
+    ]
+
     def setup() {
         ensureFixtures()
+    }
+
+    private long countPublicActiveShifts() {
+        return shiftRepository
+                .countByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+                        ProjectStatus.ACTIVE,
+                        HIDDEN_ORG_STATUSES
+                )
+    }
+
+    private CursoredPage<Shift> findPublicActiveShifts(CursoredPageable pageable) {
+        return shiftRepository
+                .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
+                        ProjectStatus.ACTIVE,
+                        HIDDEN_ORG_STATUSES,
+                        pageable
+                )
+    }
+
+    private Map persistRestrictedOrgShift(String orgMode) {
+        def orgBuilder = dataBuilder.organization()
+                .withName("Restricted Org ${orgMode} ${UUID.randomUUID().toString().take(8)}")
+        Organization org = switch (orgMode) {
+            case "private" -> orgBuilder.asPrivate().verified().persist()
+            case "SUSPENDED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
+            case "REVOKED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
+            default -> throw new IllegalArgumentException("Unknown orgMode: ${orgMode}")
+        }
+        Project proj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Restricted Shift Proj ${UUID.randomUUID()}")
+                .withDescription("Active project under restricted organization for shift visibility tests.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        Shift shift = dataBuilder.shift()
+                .forProject(proj)
+                .asVirtual()
+                .persist()
+        return [org: org, project: proj, shift: shift]
     }
 
     private void ensureFixtures() {
@@ -57,7 +104,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
                     .persist()
         }
         UUID projectId = getRandomProject().id()
-        if (shiftRepository.countByProjectStatusAndProjectDeletedAtIsNull(ProjectStatus.ACTIVE) == 0) {
+        if (countPublicActiveShifts() == 0) {
             dataBuilder.shift()
                     .forProject(projectId)
                     .asVirtual()
@@ -97,10 +144,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
     }
 
     private UUID getAnyShiftId() {
-        def shifts = shiftRepository.findByProjectStatusAndProjectDeletedAtIsNull(
-                ProjectStatus.ACTIVE,
-                CursoredPageable.from(1, Sort.UNSORTED)
-        ).content
+        def shifts = findPublicActiveShifts(CursoredPageable.from(1, Sort.UNSORTED)).content
         if (shifts.isEmpty()) {
             def shift = dataBuilder.shift()
                     .forProject(getRandomProject())
@@ -239,7 +283,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         then: "both tags are attached and persisted in PostgreSQL"
         def fetched = client.exchange(
                 asOrgManager(HttpRequest.GET("/shifts/${saved.id()}"), TestPersonas.LAURA_LOCAL_MANAGER),
-                Shift
+                ShiftView
         ).body()
         def dbShift = shiftRepository.findById(saved.id()).orElse(null)
         verifyAll {
@@ -282,7 +326,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         then: "GET /shifts/{id} and PostgreSQL reflect the replaced tags"
         def fetched = client.exchange(
                 asOrgManager(HttpRequest.GET("/shifts/${created.id()}"), TestPersonas.LAURA_LOCAL_MANAGER),
-                Shift
+                ShiftView
         ).body()
         def dbShift = shiftRepository.findById(created.id()).orElse(null)
         verifyAll {
@@ -400,6 +444,85 @@ class ShiftControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.FORBIDDEN
     }
 
+    def "CREATE | should persist shift capacity"() {
+        given: "an active virtual project and a create shift request with capacity 15"
+        def project = getRandomProject()
+        def start = OffsetDateTime.now().plusDays(1)
+        def end = start.plusHours(2)
+        def createRequest = new CreateShiftRequest(project.id(), true, null, start, end, 15, null)
+
+        when: "creating the shift via HTTP POST"
+        def createResponse = client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", createRequest)), Shift)
+        Shift created = track(createResponse.body())
+
+        then: "capacity is persisted and returned"
+        verifyAll(created) {
+            createResponse.status == HttpStatus.OK
+            id() != null
+            capacity() == 15
+            shiftRepository.findById(id()).orElseThrow().capacity() == 15
+        }
+    }
+
+    def "UPDATE | should update shift capacity"() {
+        given: "an existing virtual shift with capacity 15"
+        def start = OffsetDateTime.now().plusDays(1)
+        def end = start.plusHours(2)
+        Shift created = track(dataBuilder.shift()
+                .forProject(getRandomProject())
+                .asVirtual()
+                .withTimes(start, end)
+                .withCapacity(15)
+                .persist())
+
+        when: "updating the shift capacity to 30"
+        def updateRequest = new UpdateShiftRequest(true, null, start.plusHours(1), end.plusHours(1), 30, null)
+        def updateResponse = client.exchange(asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", updateRequest)), Shift)
+
+        then: "updated capacity is returned and saved in PostgreSQL"
+        verifyAll {
+            updateResponse.status == HttpStatus.OK
+            updateResponse.body().capacity() == 30
+            shiftRepository.findById(created.id()).orElseThrow().capacity() == 30
+        }
+    }
+
+    @Unroll
+    def "CREATE | should reject invalid capacity #invalidCapacity with 400 BAD_REQUEST"(Integer invalidCapacity) {
+        given: "an active virtual project and a create shift request with invalid capacity"
+        def project = getRandomProject()
+        def start = OffsetDateTime.now().plusDays(1)
+        def request = new CreateShiftRequest(project.id(), true, null, start, start.plusHours(2), invalidCapacity, null)
+
+        when: "attempting to create a shift with invalid capacity"
+        client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", request)), Shift)
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        invalidCapacity << [0, -1]
+    }
+
+    @Unroll
+    def "UPDATE | should reject invalid capacity #invalidCapacity with 400 BAD_REQUEST"(Integer invalidCapacity) {
+        given: "an existing shift ID and an update request with invalid capacity"
+        UUID id = getAnyShiftId()
+        def start = OffsetDateTime.now().plusDays(1)
+        def updateRequest = new UpdateShiftRequest(true, null, start, start.plusHours(2), invalidCapacity, null)
+
+        when: "attempting to update the shift with invalid capacity"
+        client.exchange(asGlobalAdmin(HttpRequest.PUT("/shifts/${id}", updateRequest)), Shift)
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        invalidCapacity << [0, -1]
+    }
+
     /********** READ Tests **********/
 
     def "READ | should retrieve an existing shift by ID"() {
@@ -407,7 +530,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         UUID id = getAnyShiftId()
 
         when: "the shift is requested by its ID via HTTP GET"
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${id}")), Shift)
+        def response = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${id}")), ShiftView)
 
         then: "the correct shift is returned with 200 OK"
         verifyAll(response) {
@@ -432,7 +555,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         when: "an unrelated volunteer requests GET /shifts/{id}"
         client.exchange(
                 asVolunteer(HttpRequest.GET("/shifts/${pendingShift.id()}"), TestPersonas.VICTOR_VOLUNTEER),
-                Shift
+                ShiftView
         )
 
         then: "403 Forbidden is returned"
@@ -442,7 +565,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
 
     def "READ | should return 404 Not Found for a non-existent shift ID"() {
         when: "a non-existent shift is requested via HTTP GET"
-        client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${UUID.randomUUID()}")), Shift)
+        client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${UUID.randomUUID()}")), ShiftView)
 
         then: "a 404 NOT FOUND is thrown"
         def e = thrown(HttpClientResponseException)
@@ -454,7 +577,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         UUID id = getAnyShiftId()
 
         when: "getShift is called directly with a null principal"
-        Optional<Shift> found = shiftController.getShift(id, null)
+        Optional<ShiftView> found = shiftController.getShift(id, null)
 
         then: "the active shift is returned"
         verifyAll {
@@ -481,16 +604,88 @@ class ShiftControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "READ | should reject unauthenticated GET /shifts/{id} with 401 UNAUTHORIZED"() {
-        given: "an existing shift ID"
-        UUID id = getAnyShiftId()
+    def "READ | anonymous GET /shifts/{id} returns active shift with remainingSpots excluding cancelled signups"() {
+        given: "an active shift with capacity 4 and REGISTERED, ATTENDED, and CANCELLED signups"
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Public Shift Detail ${UUID.randomUUID()}")
+                .withDescription("Active project with shift capacity for anonymous detail view.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def limitedShift = dataBuilder.shift().forProject(activeProj).asVirtual().withCapacity(4).persist()
+        def volunteer1 = dataBuilder.user().asStandardUser().persist()
+        def volunteer2 = dataBuilder.user().asStandardUser().persist()
+        def volunteer3 = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.addShiftSignup(limitedShift, volunteer1, "REGISTERED")
+        dataBuilder.addShiftSignup(limitedShift, volunteer2, "ATTENDED")
+        dataBuilder.addShiftSignup(limitedShift, volunteer3, "CANCELLED")
 
-        when: "an unauthenticated caller requests a shift"
-        client.exchange(HttpRequest.GET("/shifts/${id}"), Shift)
+        when: "an anonymous caller requests the limited active shift"
+        def limitedResp = client.exchange(HttpRequest.GET("/shifts/${limitedShift.id()}"), ShiftView)
 
-        then: "a 401 UNAUTHORIZED is thrown"
+        then: "200 OK is returned with remainingSpots excluding CANCELLED signups"
+        verifyAll(limitedResp.body()) {
+            limitedResp.status == HttpStatus.OK
+            id() == limitedShift.id()
+            capacity() == 4
+            remainingSpots() == 2
+        }
+    }
+
+    def "READ | anonymous GET /shifts/{id} returns null capacity and remainingSpots for unlimited active shift"() {
+        given: "an active shift with unlimited (null) capacity"
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Public Unlimited Shift ${UUID.randomUUID()}")
+                .withDescription("Active project with unlimited shift for anonymous detail view.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def unlimitedShift = dataBuilder.shift().forProject(activeProj).asVirtual().withCapacity(null).persist()
+
+        when: "an anonymous caller requests the unlimited active shift"
+        def unlimitedResp = client.exchange(HttpRequest.GET("/shifts/${unlimitedShift.id()}"), ShiftView)
+
+        then: "200 OK is returned with null capacity and null remainingSpots"
+        verifyAll(unlimitedResp.body()) {
+            unlimitedResp.status == HttpStatus.OK
+            id() == unlimitedShift.id()
+            capacity() == null
+            remainingSpots() == null
+        }
+    }
+
+    def "READ | anonymous GET /shifts/{id} returns 404 NOT_FOUND for non-active project shift"() {
+        given: "a shift on a pending project"
+        def pendingProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Private Shift Detail ${UUID.randomUUID()}")
+                .withDescription("Pending project hidden from anonymous shift detail requests.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        def pendingShift = dataBuilder.shift().forProject(pendingProj).asVirtual().persist()
+
+        when: "an anonymous caller requests the pending project shift"
+        client.exchange(HttpRequest.GET("/shifts/${pendingShift.id()}"), ShiftView)
+
+        then: "404 NOT_FOUND is returned"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.UNAUTHORIZED
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "READ | anonymous GET /shifts/{id} returns 404 NOT_FOUND for #orgMode organization"(String orgMode) {
+        given: "an active project shift belonging to a #orgMode organization"
+        def restricted = persistRestrictedOrgShift(orgMode)
+
+        when: "an anonymous caller requests the shift by ID"
+        client.exchange(HttpRequest.GET("/shifts/${restricted.shift.id()}"), ShiftView)
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+
+        where:
+        orgMode << ["private", "SUSPENDED", "REVOKED"]
     }
 
     /********** UPDATE Tests **********/
@@ -761,22 +956,22 @@ class ShiftControllerSpec extends BaseControllerSpec {
     def "LIST | should fully drain all shifts sequentially using cursors"() {
         setup:
         UUID projectId = getRandomProject().id()
-        while (shiftRepository.countByProjectStatusAndProjectDeletedAtIsNull(ProjectStatus.ACTIVE) < 2) {
+        while (countPublicActiveShifts() < 2) {
             dataBuilder.shift().forProject(projectId).asVirtual().persist()
         }
-        Set<Shift> allShifts = new LinkedHashSet<>()
+        Set<ShiftView> allShifts = new LinkedHashSet<>()
         int pageSize = 5
         def pageable = CursoredPageable.from(pageSize, Sort.of(Sort.Order.asc("id")))
 
         when: "iterating through pages until no more data remains"
         while (pageable != null) {
-            CursoredPage<Shift> page = shiftController.getShifts(pageable, null)
+            CursoredPage<ShiftView> page = shiftController.getShifts(null, pageable, null)
             allShifts.addAll(page.content)
             pageable = page.hasNext() ? page.nextPageable() : null
         }
 
-        then: "the collected set contains all active non-deleted project shifts from the database"
-        def totalCount = shiftRepository.countByProjectStatusAndProjectDeletedAtIsNull(ProjectStatus.ACTIVE)
+        then: "the collected set contains all active non-deleted public project shifts from the database"
+        def totalCount = countPublicActiveShifts()
         verifyAll {
             allShifts.size() == totalCount
             allShifts.size() >= 2
@@ -798,7 +993,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         Set<UUID> adminShiftIds = [] as LinkedHashSet
         def adminPageable = CursoredPageable.from(20, Sort.of(Sort.Order.asc("id")))
         while (adminPageable != null) {
-            CursoredPage<Shift> page = shiftController.getShifts(adminPageable, adminPrincipal)
+            CursoredPage<ShiftView> page = shiftController.getShifts(null, adminPageable, adminPrincipal)
             adminShiftIds.addAll(page.content*.id())
             adminPageable = page.hasNext() ? page.nextPageable() : null
         }
@@ -806,7 +1001,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         Set<UUID> volunteerShiftIds = [] as LinkedHashSet
         def volPageable = CursoredPageable.from(20, Sort.of(Sort.Order.asc("id")))
         while (volPageable != null) {
-            CursoredPage<Shift> page = shiftController.getShifts(volPageable, volunteerPrincipal)
+            CursoredPage<ShiftView> page = shiftController.getShifts(null, volPageable, volunteerPrincipal)
             volunteerShiftIds.addAll(page.content*.id())
             volPageable = page.hasNext() ? page.nextPageable() : null
         }
@@ -815,7 +1010,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
         verifyAll {
             adminShiftIds.size() == shiftRepository.countByProjectDeletedAtIsNull()
             adminShiftIds.contains(draftShift.id())
-            volunteerShiftIds.size() == shiftRepository.countByProjectStatusAndProjectDeletedAtIsNull(ProjectStatus.ACTIVE)
+            volunteerShiftIds.size() == countPublicActiveShifts()
             !volunteerShiftIds.contains(draftShift.id())
         }
     }
@@ -839,12 +1034,200 @@ class ShiftControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "LIST | should reject unauthenticated GET /shifts with 401 UNAUTHORIZED"() {
-        when: "an unauthenticated caller attempts to list shifts"
-        client.exchange(HttpRequest.GET("/shifts"))
+    def "LIST | anonymous GET /shifts returns active shifts with remainingSpots and excludes draft, pending, and soft-deleted"() {
+        given: "an active project with capacity and signups, plus draft, pending, and soft-deleted projects"
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Public List Proj ${UUID.randomUUID()}")
+                .withDescription("Active project included in anonymous shift listings.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def draftProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Draft List Proj ${UUID.randomUUID()}")
+                .withDescription("Draft project excluded from anonymous shift listings.")
+                .withStatus(ProjectStatus.DRAFT)
+                .persist()
+        def pendingProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Pending List Proj ${UUID.randomUUID()}")
+                .withDescription("Pending project excluded from anonymous shift listings.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        def deletedProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Deleted List Proj ${UUID.randomUUID()}")
+                .withDescription("Soft-deleted project excluded from shift listings.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .deleted()
+                .persist()
 
-        then: "a 401 UNAUTHORIZED is thrown"
-        def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.UNAUTHORIZED
+        def activeShift = dataBuilder.shift().forProject(activeProj).asVirtual().withCapacity(5).persist()
+        def draftShift = dataBuilder.shift().forProject(draftProj).asVirtual().persist()
+        def pendingShift = dataBuilder.shift().forProject(pendingProj).asVirtual().persist()
+        def deletedShift = dataBuilder.shift().forProject(deletedProj).asVirtual().persist()
+
+        def volunteer = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.addShiftSignup(activeShift, volunteer, "REGISTERED")
+
+        when: "an anonymous caller requests GET /shifts without projectId"
+        def httpResp = client.exchange(HttpRequest.GET("/shifts"), Map)
+        List<Map> httpItems = httpResp.body().content as List<Map>
+        Map<UUID, ShiftView> drainedById = [:]
+        def pageable = CursoredPageable.from(50, Sort.of(Sort.Order.asc("id")))
+        while (pageable != null) {
+            def page = shiftController.getShifts(null, pageable, null)
+            page.content.each { drainedById[it.id()] = it }
+            pageable = page.hasNext() ? page.nextPageable() : null
+        }
+
+        then: "active shifts are returned with capacity and remainingSpots while draft, pending, and deleted are excluded"
+        verifyAll {
+            httpResp.status == HttpStatus.OK
+            !httpItems.isEmpty()
+            httpItems.any { it.containsKey("capacity") && it.containsKey("remainingSpots") }
+            drainedById.containsKey(activeShift.id())
+            drainedById[activeShift.id()].capacity() == 5
+            drainedById[activeShift.id()].remainingSpots() == 4
+            !drainedById.containsKey(draftShift.id())
+            !drainedById.containsKey(pendingShift.id())
+            !drainedById.containsKey(deletedShift.id())
+        }
+    }
+
+    def "LIST | anonymous GET /shifts filters by active projectId"() {
+        given: "two active projects with shifts"
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Filtered Active Proj ${UUID.randomUUID()}")
+                .withDescription("First active project for projectId filter verification.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def otherActiveProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Other Active Proj ${UUID.randomUUID()}")
+                .withDescription("Second active project excluded by projectId filter.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def activeShift = dataBuilder.shift().forProject(activeProj).asVirtual().withCapacity(5).persist()
+        dataBuilder.shift().forProject(otherActiveProj).asVirtual().withCapacity(3).persist()
+        def volunteer = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.addShiftSignup(activeShift, volunteer, "REGISTERED")
+
+        when: "an anonymous caller filters GET /shifts?projectId=..."
+        def filteredResp = client.exchange(HttpRequest.GET("/shifts?projectId=${activeProj.id()}"), Map)
+        List<Map> filteredItems = filteredResp.body().content as List<Map>
+
+        then: "only shifts for that active project are returned with remainingSpots"
+        verifyAll {
+            filteredResp.status == HttpStatus.OK
+            filteredItems.size() == 1
+            filteredItems[0].id.toString() == activeShift.id().toString()
+            filteredItems[0].remainingSpots == 4
+        }
+    }
+
+    @Unroll
+    def "LIST | anonymous GET /shifts?projectId= returns empty for #projState project"(String projState) {
+        given: "a shift on a #projState project"
+        def builder = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Hidden Filter Proj ${projState} ${UUID.randomUUID()}")
+                .withDescription("Project hidden from anonymous shift filter queries.")
+        Project hiddenProj = switch (projState) {
+            case "draft" -> builder.withStatus(ProjectStatus.DRAFT).persist()
+            case "pending" -> builder.withStatus(ProjectStatus.PENDING).persist()
+            case "soft-deleted" -> builder.withStatus(ProjectStatus.ACTIVE).deleted().persist()
+            default -> throw new IllegalArgumentException("Unknown projState: ${projState}")
+        }
+        dataBuilder.shift().forProject(hiddenProj).asVirtual().persist()
+
+        when: "an anonymous caller filters GET /shifts by that projectId"
+        def response = client.exchange(HttpRequest.GET("/shifts?projectId=${hiddenProj.id()}"), Map)
+
+        then: "200 OK with empty content is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            (response.body().content as List).isEmpty()
+        }
+
+        where:
+        projState << ["draft", "pending", "soft-deleted"]
+    }
+
+    def "LIST | global admin GET /shifts?projectId= returns non-deleted draft project shift"() {
+        given: "a shift on a draft project"
+        def draftProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Admin Draft Filter Proj ${UUID.randomUUID()}")
+                .withDescription("Draft project visible to global admin when filtering shifts.")
+                .withStatus(ProjectStatus.DRAFT)
+                .persist()
+        def draftShift = dataBuilder.shift().forProject(draftProj).asVirtual().persist()
+
+        when: "a global admin filters GET /shifts by the draft projectId"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts?projectId=${draftProj.id()}")), Map)
+
+        then: "the draft project shift is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            (response.body().content as List).collect { it.id.toString() } == [draftShift.id().toString()]
+        }
+    }
+
+    def "LIST | GET /shifts populates batch-loaded tags on returned ShiftView items"() {
+        given: "an active project shift with two persisted tags"
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Tagged List Proj ${UUID.randomUUID()}")
+                .withDescription("Active project used to verify batch-loaded tags on GET /shifts.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def tag1 = dataBuilder.tag().withName("list-tag-a-${UUID.randomUUID().toString().take(8)}").persist()
+        def tag2 = dataBuilder.tag().withName("list-tag-b-${UUID.randomUUID().toString().take(8)}").persist()
+        def taggedShift = dataBuilder.shift()
+                .forProject(activeProj)
+                .asVirtual()
+                .withTag(tag1)
+                .withTag(tag2)
+                .persist()
+
+        when: "an anonymous caller requests GET /shifts filtered by projectId"
+        def response = client.exchange(HttpRequest.GET("/shifts?projectId=${activeProj.id()}"), Map)
+        List<Map> items = response.body().content as List<Map>
+
+        then: "the returned shift includes its batch-loaded tags"
+        verifyAll {
+            response.status == HttpStatus.OK
+            items.size() == 1
+            items[0].id.toString() == taggedShift.id().toString()
+            (items[0].tags as List).collect { it.id.toString() }.toSet() == [tag1.id().toString(), tag2.id().toString()].toSet()
+        }
+    }
+
+    @Unroll
+    def "LIST | anonymous GET /shifts excludes shifts from #orgMode organizations"(String orgMode) {
+        given: "an active project shift belonging to a #orgMode organization"
+        def restricted = persistRestrictedOrgShift(orgMode)
+
+        when: "an anonymous caller requests GET /shifts filtered by projectId and drains GET /shifts"
+        def filteredResp = client.exchange(HttpRequest.GET("/shifts?projectId=${restricted.project.id()}"), Map)
+        Set<UUID> drainedIds = [] as LinkedHashSet
+        def pageable = CursoredPageable.from(50, Sort.of(Sort.Order.asc("id")))
+        while (pageable != null) {
+            def page = shiftController.getShifts(null, pageable, null)
+            drainedIds.addAll(page.content*.id())
+            pageable = page.hasNext() ? page.nextPageable() : null
+        }
+
+        then: "the restricted organization's shift is excluded from both"
+        verifyAll {
+            filteredResp.status == HttpStatus.OK
+            (filteredResp.body().content as List).isEmpty()
+            !drainedIds.contains(restricted.shift.id())
+        }
+
+        where:
+        orgMode << ["private", "SUSPENDED", "REVOKED"]
     }
 }

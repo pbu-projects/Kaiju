@@ -2,6 +2,7 @@ package lol.pbu.kaiju.dto;
 
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.validation.ShiftLocation;
@@ -32,7 +33,21 @@ public record CreateShiftRequest(
         OffsetDateTime endTime,
 
         @Nullable
+        @Min(value = 1, message = "Shift capacity must be at least 1.")
+        Integer capacity,
+
+        @Nullable
         @Size(max = 50, message = "A shift cannot have more than 50 tags.")
         List<UUID> tagIds
 ) implements ShiftTimeRange, ShiftLocation {
+    public CreateShiftRequest(
+            UUID projectId,
+            boolean isVirtual,
+            @Nullable UUID locationId,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            @Nullable List<UUID> tagIds
+    ) {
+        this(projectId, isVirtual, locationId, startTime, endTime, null, tagIds);
+    }
 }

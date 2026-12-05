@@ -364,7 +364,7 @@ public class AuthorizationService {
         if (project.deletedAt() != null) {
             return false;
         }
-        if (project.status() == ACTIVE) {
+        if (project.status() == ACTIVE && isOrganizationPubliclyDiscoverable(project.organization())) {
             return true;
         }
         if (userId == null) {
@@ -658,6 +658,13 @@ public class AuthorizationService {
         }
         User actor = requireActor(userId);
         return Arrays.stream(permissions).anyMatch(actor.role()::hasPermission);
+    }
+
+    private boolean isOrganizationPubliclyDiscoverable(@Nullable Organization org) {
+        return org != null
+                && Boolean.TRUE.equals(org.isPublic())
+                && org.verificationStatus() != VerificationStatus.SUSPENDED
+                && org.verificationStatus() != VerificationStatus.REVOKED;
     }
 
     private boolean isPubliclyVisible(Organization org) {

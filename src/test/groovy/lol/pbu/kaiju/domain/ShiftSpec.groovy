@@ -77,4 +77,47 @@ class ShiftSpec extends Specification {
         "virtual shift with a location"     | true      | createDummyLocation()
         "physical shift without a location" | false     | null
     }
+
+    def "positive testing | preserves capacity across factory and copy helpers"() {
+        given:
+        def project = createDummyProject()
+        def location = createDummyLocation()
+        def start = OffsetDateTime.now()
+        def end = start.plusHours(2)
+        def newId = UUID.randomUUID()
+
+        when:
+        def submitted = Shift.forSubmission(null, project, true, null, start, end, 15, [])
+        def withId = submitted.withId(newId)
+        def forCreation = submitted.withCreationDetails(project, null, [])
+        def updatedSource = Shift.forSubmission(newId, project, false, location, start.plusHours(1), end.plusHours(1), 30, [])
+        def updated = withId.withUpdatedDetails(updatedSource, location, [])
+
+        then:
+        verifyAll {
+            submitted.capacity() == 15
+            withId.id() == newId
+            withId.capacity() == 15
+            forCreation.id() == null
+            forCreation.capacity() == 15
+            updated.id() == newId
+            updated.capacity() == 30
+        }
+    }
+
+    @Unroll
+    def "negative testing | constructor throws ValidationException for invalid capacity #invalidCapacity"(Integer invalidCapacity) {
+        given:
+        def project = createDummyProject()
+
+        when:
+        Shift.forSubmission(UUID.randomUUID(), project, true, null, OffsetDateTime.now(), OffsetDateTime.now().plusHours(2), invalidCapacity, [])
+
+        then:
+        def ex = thrown(ValidationException)
+        ex.message == "Shift capacity must be at least 1."
+
+        where:
+        invalidCapacity << [0, -1, -5]
+    }
 }

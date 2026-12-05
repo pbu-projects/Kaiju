@@ -911,155 +911,142 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     /********** SEARCH BY LOCATION Tests **********/
 
-    def "SEARCH BY LOCATION | should successfully query projects by location point, returning closest locations first"() {
-        given: "seed the database with test organization, projects, locations (closest to furthest), and active shifts"
-        def org = dataBuilder.organization().withName("Distance Test Org").asPublic().persist()
-
-        def projA = dataBuilder.project().forOrg(org).withTitle("Project A").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projB = dataBuilder.project().forOrg(org).withTitle("Project B").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projC = dataBuilder.project().forOrg(org).withTitle("Project C").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projD = dataBuilder.project().forOrg(org).withTitle("Project D").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projE = dataBuilder.project().forOrg(org).withTitle("Project E").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-
-        def locA1 = dataBuilder.location().withName('Location A1').withAddressLine('123 Closest St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.7572).persist()
-        def locB1 = dataBuilder.location().withName('Location B1').withAddressLine('456 Second St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.7842).persist()
-        def locA2 = dataBuilder.location().withName('Location A2').withAddressLine('789 Third St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8292).persist()
-        def locE1 = dataBuilder.location().withName('Location E1').withAddressLine('101 Fourth St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8472).persist()
-        def locC1 = dataBuilder.location().withName('Location C1').withAddressLine('202 Fifth St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8742).persist()
-        def locA3 = dataBuilder.location().withName('Location A3').withAddressLine('303 Far St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 40.1892).persist()
-        def locD1 = dataBuilder.location().withName('Location D1').withAddressLine('404 Far St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 40.1892).persist()
-
-        dataBuilder.addProjectLocation(projA, locA1)
-        dataBuilder.addProjectLocation(projA, locA2)
-        dataBuilder.addProjectLocation(projA, locA3)
-        dataBuilder.addProjectLocation(projB, locB1)
-        dataBuilder.addProjectLocation(projE, locE1)
-        dataBuilder.addProjectLocation(projC, locC1)
-        dataBuilder.addProjectLocation(projD, locD1)
-
+    private List<Map> createSearchProjects(Map shared = [:], List<Map> specs) {
+        Organization org = (shared.org ?: dataBuilder.organization()
+                .withName("Search Org ${faker.number().digits(5)}")
+                .asPublic()
+                .persist()) as Organization
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        dataBuilder.shift().forProject(projA).atLocation(locA1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projA).atLocation(locA2).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projA).atLocation(locA3).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projB).atLocation(locB1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projE).atLocation(locE1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projC).atLocation(locC1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projD).atLocation(locD1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-
-        when: "searching projects by location via HTTP GET with 20km radius"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", -104.9903)
-                .queryParam("latitude", 39.7392)
-                .queryParam("radiusMeters", 20000.0)
-                .queryParam("size", 100)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
-
-        then: "only active projects in range are returned sorted by closest location, with no duplicates per project"
-        List items = response.body().content as List
-        List testResults = items.findAll { (it.projectId as String) in [projA.id(), projB.id(), projC.id(), projD.id(), projE.id()].collect { it.toString() } }
-        verifyAll {
-            response.status == HttpStatus.OK
-            testResults.size() == 4
-            testResults[0].projectId == projA.id().toString()
-            testResults[1].projectId == projB.id().toString()
-            testResults[2].projectId == projE.id().toString()
-            testResults[3].projectId == projC.id().toString()
+        specs.collect { Map spec ->
+            Project project = dataBuilder.project()
+                    .forOrg(org)
+                    .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
+                    .withDescription("Description with at least twenty characters here.")
+                    .withType(STANDARD)
+                    .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
+                    .persist()
+            List sites = spec.sites ?: []
+            List locations = sites.collect { Map site ->
+                def loc = dataBuilder.location()
+                        .withName((site.name ?: "Site") as String)
+                        .atPoint(site.lon as double, site.lat as double)
+                        .persist()
+                dataBuilder.addProjectLocation(project, loc)
+                boolean activeShift = site.active != null ? site.active : true
+                OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
+                OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
+                dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, end).persist()
+                loc
+            }
+            [project: project, locations: locations, sites: sites]
         }
     }
 
-    @Unroll
-    def "SEARCH BY LOCATION | should handle project status #status and shift active state #shiftActive"() {
-        given: "seed the database with test organization, project statuses, and shift time configurations"
-        def org = dataBuilder.organization().withName("Status Test Org").asPublic().persist()
-
-        def projA = dataBuilder.project()
-                .forOrg(org)
-                .withTitle("Project A")
-                .withDescription("Description with at least twenty characters here.")
-                .withType(STANDARD)
-                .withStatus(ProjectStatus.valueOf(status))
-                .persist()
-
-        def projB = dataBuilder.project()
-                .forOrg(org)
-                .withTitle("Project B")
-                .withDescription("Description with at least twenty characters here.")
-                .withType(STANDARD)
-                .withStatus(ACTIVE)
-                .persist()
-
-        def locA1 = dataBuilder.location()
-                .withName('Location A1')
-                .withAddressLine('123 Closest St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.7572)
-                .persist()
-
-        def locB1 = dataBuilder.location()
-                .withName('Location B1')
-                .withAddressLine('456 Second St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.7842)
-                .persist()
-
-        def locA2 = dataBuilder.location()
-                .withName('Location A2')
-                .withAddressLine('789 Third St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.8292)
-                .persist()
-
-        dataBuilder.addProjectLocation(projA, locA1)
-        dataBuilder.addProjectLocation(projA, locA2)
-        dataBuilder.addProjectLocation(projB, locB1)
-
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        OffsetDateTime shiftA1Start = shiftActive ? now.plusDays(1) : now.minusDays(1)
-        OffsetDateTime shiftA1End = shiftActive ? now.plusDays(1).plusHours(2) : now.minusHours(22)
-
-        dataBuilder.shift()
-                .forProject(projA)
-                .atLocation(locA1)
-                .withTimes(shiftA1Start, shiftA1End)
-                .persist()
-
-        dataBuilder.shift()
-                .forProject(projA)
-                .atLocation(locA2)
-                .withTimes(now.plusDays(1), now.plusDays(1).plusHours(2))
-                .persist()
-
-        dataBuilder.shift()
-                .forProject(projB)
-                .atLocation(locB1)
-                .withTimes(now.plusDays(1), now.plusDays(1).plusHours(2))
-                .persist()
-
-        when: "searching projects by location via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", -104.9903)
-                .queryParam("latitude", 39.7392)
-                .queryParam("radiusMeters", 20000.0)
-                .queryParam("size", 100)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
-
-        then: "the result matches expected order and presence based on project status and shift validity"
-        List items = response.body().content as List
-        List testResults = items.findAll { (it.projectId as String) in [projA.id(), projB.id()].collect { it.toString() } }
-
-        List<String> expectedUUIDs = expectedOrderNames.collect { name ->
-            (name == 'A' ? projA.id() : projB.id()).toString()
+    private def searchProjectsByLocation(Map params = [:]) {
+        def builder = UriBuilder.of("/projects/search-by-location")
+                .queryParam("longitude", params.lon != null ? params.lon : -104.9903d)
+                .queryParam("latitude", params.lat != null ? params.lat : 39.7392d)
+                .queryParam("radiusMeters", params.radiusMeters != null ? params.radiusMeters : 20000.0d)
+                .queryParam("size", params.size != null ? params.size : 100)
+        if (params.includeCoordinates != null) {
+            builder.queryParam("includeCoordinates", params.includeCoordinates)
         }
+        def request = HttpRequest.GET(builder.build().toString())
+        client.exchange(params.asAdmin ? asGlobalAdmin(request) : request, Map)
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | returns closest projects sorted by distance when includeCoordinates is #label"() {
+        given: "an org with active projects at known distances and one out-of-range project"
+        def (projA, projMid, projB, projE, projC, projD) = createSearchProjects([
+                [title: "Project A", sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7392d],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d],
+                        [name: "Location A3", lon: -104.9903d, lat: 40.1892d]
+                ]],
+                [title: "Project Mid", sites: [
+                        [name: "Location Mid", lon: -104.9803d, lat: 39.7492d]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7572d]
+                ]],
+                [title: "Project E", sites: [
+                        [name: "Location E1", lon: -104.9903d, lat: 39.8472d]
+                ]],
+                [title: "Project C", sites: [
+                        [name: "Location C1", lon: -104.9903d, lat: 39.8742d]
+                ]],
+                [title: "Project D", sites: [
+                        [name: "Location D1", lon: -104.9903d, lat: 40.1892d]
+                ]]
+        ])
+
+        List expectedEntries = [projA, projMid, projB, projE, projC]
+        Set seededProjectIds = (expectedEntries + [projD]).collect { it.project.id().toString() } as Set
+
+        when: "searching projects within 20km of Project A's closest location"
+        def response = searchProjectsByLocation(includeCoordinates: includeCoordinates)
+        List testResults = (response.body().content as List).findAll { (it.projectId as String) in seededProjectIds }
+        boolean expectCoords = Boolean.TRUE.equals(includeCoordinates)
+
+        then: "in-range projects return once sorted by distance with expected coordinate fields"
         verifyAll {
             response.status == HttpStatus.OK
-            testResults.collect { it.projectId as String } == expectedUUIDs
+            testResults.size() == expectedEntries.size()
+            testResults.collect { it.projectId as String } == expectedEntries.collect { it.project.id().toString() }
+            testResults.every { (it.distanceMeters as double) >= 0.0d }
+            Math.abs((testResults[0].distanceMeters as double) - 0.0d) < 0.01d
+            (testResults[1].distanceMeters as double) > 1300.0d && (testResults[1].distanceMeters as double) < 1500.0d
+            (testResults[2].distanceMeters as double) > 1900.0d && (testResults[2].distanceMeters as double) < 2100.0d
+            (0..<testResults.size() - 1).every { i ->
+                (testResults[i].distanceMeters as double) < (testResults[i + 1].distanceMeters as double)
+            }
+            [testResults, expectedEntries].transpose().every { card, expected ->
+                card.locationId == expected.locations[0].id().toString()
+            }
+            testResults.every { card ->
+                card.containsKey("latitude") == expectCoords &&
+                        card.containsKey("longitude") == expectCoords
+            }
+            !expectCoords || [testResults, expectedEntries].transpose().every { card, expected ->
+                Math.abs((card.latitude as double) - (expected.sites[0].lat as double)) < 1e-6d &&
+                        Math.abs((card.longitude as double) - (expected.sites[0].lon as double)) < 1e-6d
+            }
         }
 
+        where:
+        label     | includeCoordinates
+        "omitted" | null
+        "false"   | false
+        "true"    | true
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | filters by project status #status and active shift state #shiftActive"() {
+        given: "an org with Project A in the tested status and Project B active"
+        def (projA, projB) = createSearchProjects([
+                [title: "Project A", status: ProjectStatus.valueOf(status), sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7572d, active: shiftActive],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d, active: true]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7842d]
+                ]]
+        ])
+        Set seededProjectIds = [projA.project.id().toString(), projB.project.id().toString()] as Set
+
+        when: "searching projects by location via HTTP GET"
+        def response = searchProjectsByLocation(asAdmin: true)
+        List testResults = (response.body().content as List).findAll { (it.projectId as String) in seededProjectIds }
+        List<String> expectedIds = expectedOrderNames.collect { name ->
+            (name == 'A' ? projA : projB).project.id().toString()
+        }
+
+        then: "the result matches expected order and presence based on project status and shift validity"
+        verifyAll {
+            response.status == HttpStatus.OK
+            testResults.collect { it.projectId as String } == expectedIds
+        }
 
         where:
         status     | shiftActive | expectedOrderNames
@@ -1074,12 +1061,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
     @Unroll
     def "SEARCH | should reject invalid coordinates: lon=#lon, lat=#lat, rad=#rad"(double lon, double lat, double rad) {
         when: "searching projects by location with invalid coordinates or radius via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", lon)
-                .queryParam("latitude", lat)
-                .queryParam("radiusMeters", rad)
-                .build().toString()
-        client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
+        searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: rad, asAdmin: true)
 
         then: "a 400 Bad Request exception is thrown"
         def e = thrown(HttpClientResponseException)
@@ -1097,12 +1079,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     def "SEARCH BY LOCATION | should return empty page when no projects exist within search radius"() {
         when: "searching in the middle of the Atlantic Ocean where zero projects exist via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", 0.0)
-                .queryParam("latitude", 0.0)
-                .queryParam("radiusMeters", 1000.0)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
+        def response = searchProjectsByLocation(lon: 0.0d, lat: 0.0d, radiusMeters: 1000.0d, asAdmin: true)
 
         then: "an empty Page is returned"
         def content = response.body().content as List
