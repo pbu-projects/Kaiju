@@ -25,6 +25,7 @@ import lol.pbu.kaiju.client.model.Project
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
+import lol.pbu.kaiju.client.model.ProjectVenuesView
 import lol.pbu.kaiju.client.model.RegionUser
 import lol.pbu.kaiju.client.model.UpdateProjectRequest
 import lol.pbu.kaiju.client.model.UpdateUserRoleRequest
@@ -34,6 +35,7 @@ import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.ProjectStatus as DomainProjectStatus
 
 @MicronautTest(transactional = false)
 class ApiClientSpec extends BaseControllerSpec {
@@ -238,6 +240,40 @@ class ApiClientSpec extends BaseControllerSpec {
         verifyAll(publicShifts) {
             it != null
             content != null
+        }
+    }
+
+    def "can fetch public project venues and schedules anonymously"() {
+        given: "an active project with one location, accessibility notes, and one shift"
+        ClientAuthFilter.token = null
+        def loc = dataBuilder.location()
+                .withName("Client Venue")
+                .withAddress("123 Client St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withAccessibilityNotes("Ramp access")
+                .persist()
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Client Venues Proj ${UUID.randomUUID()}")
+                .withDescription("Active project used to test generated getProjectVenues client.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .atLocation(loc)
+                .persist()
+        dataBuilder.shift().forProject(activeProj).atLocation(loc).withCapacity(6).persist()
+
+        when: "fetching project venues anonymously via generated client"
+        ProjectVenuesView venuesView = defaultApi.getProjectVenues(activeProj.id(), false)
+
+        then: "venue details and shift remainingSpots are populated"
+        verifyAll(venuesView) {
+            it != null
+            projectId == activeProj.id()
+            venues.size() == 1
+            venues[0].id == loc.id()
+            venues[0].accessibilityNotes == "Ramp access"
+            venues[0].shifts.size() == 1
+            venues[0].shifts[0].capacity == 6
+            venues[0].shifts[0].remainingSpots == 6
         }
     }
 

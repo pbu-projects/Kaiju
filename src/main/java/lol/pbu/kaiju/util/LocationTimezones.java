@@ -17,10 +17,7 @@ public final class LocationTimezones {
 
     @Nullable
     public static String normalizeTimezone(@Nullable String timezone) {
-        if (timezone == null || timezone.isBlank()) {
-            return null;
-        }
-        return timezone.trim();
+        return Location.normalizeText(timezone);
     }
 
     @Nullable

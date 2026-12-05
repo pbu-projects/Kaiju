@@ -90,7 +90,8 @@ public class LocationController {
                 request.postalCode(),
                 request.countryCode(),
                 point,
-                resolveTimezone(point, request.timezone())
+                resolveTimezone(point, request.timezone()),
+                request.accessibilityNotes()
         );
         return locationRepository.save(location);
     }
@@ -123,7 +124,8 @@ public class LocationController {
                 request.postalCode(),
                 request.countryCode(),
                 point,
-                timezone
+                timezone,
+                request.accessibilityNotes()
         );
         return locationRepository.update(location);
     }

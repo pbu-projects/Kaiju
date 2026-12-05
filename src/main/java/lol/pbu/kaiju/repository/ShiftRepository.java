@@ -5,6 +5,7 @@ import io.micronaut.data.annotation.Query;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Sort;
 import io.micronaut.data.repository.PageableRepository;
 import jakarta.validation.Valid;
 import lol.pbu.kaiju.domain.Shift;
@@ -44,6 +45,12 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
             @NonNull UUID projectId,
             @NonNull @Valid CursoredPageable pageable
     );
+
+    @NonNull
+    @Join("project")
+    @Join("project.organization")
+    @Join(value = "location", type = LEFT_FETCH)
+    List<Shift> findByProjectIdAndProjectDeletedAtIsNull(@NonNull UUID projectId, @NonNull Sort sort);
 
     @NonNull
     @Join("project")

@@ -53,6 +53,7 @@ import lol.pbu.kaiju.client.model.PageProjectSearchCard;
 import lol.pbu.kaiju.client.model.Pageable;
 import lol.pbu.kaiju.client.model.Project;
 import lol.pbu.kaiju.client.model.ProjectAuditLog;
+import lol.pbu.kaiju.client.model.ProjectVenuesView;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.Shift;
 import lol.pbu.kaiju.client.model.ShiftView;
@@ -552,6 +553,21 @@ public interface DefaultApi {
     @Get("/project-audit-logs")
     CursoredPageProjectAuditLog getProjectAuditLogs(
         @QueryValue("pageable") @Nullable @Valid CursoredPageable pageable
+    );
+
+    /**
+     * {@summary Returns venue details grouped with their schedules for a project.}
+     * Returns venue details grouped with their schedules for a project.
+     *
+     * @param id the project ID (required)
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime \\>= now) (optional, default to false)
+     *
+     * @return venue details and schedules for the project, or empty if not found or hidden (status code 200)
+     */
+    @Get("/projects/{id}/venues")
+    ProjectVenuesView getProjectVenues(
+        @PathVariable("id") @NotNull UUID id,
+        @QueryValue(value = "upcomingOnly", defaultValue = "false") @Nullable Boolean upcomingOnly
     );
 
     /**
