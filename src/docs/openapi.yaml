@@ -1033,6 +1033,35 @@ paths:
       responses:
         "200":
           description: deleteProject 200 response
+  /projects/{id}/locations:
+    get:
+      summary: Returns location details grouped with their schedules for a project.
+      description: Returns location details grouped with their schedules for a project.
+      operationId: getProjectLocations
+      parameters:
+      - name: id
+        in: path
+        description: the project ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: upcomingOnly
+        in: query
+        description: "when true, includes only shifts that have not yet ended (endTime\
+          \ \\>= now)"
+        explode: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          description: "location details and schedules for the project, or empty if\
+            \ not found or hidden"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectLocationsView"
   /projects/{id}/status:
     put:
       summary: Endpoint for Regional Admins to approve a pending project.
@@ -1748,6 +1777,11 @@ components:
           type: string
           nullable: true
           x-size-message: Location timezone must be between 1 and 100 characters.
+        accessibilityNotes:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Location accessibility notes must be at most 2000 characters.
     CreateOrganizationRequest:
       required:
       - isPublic
@@ -2409,6 +2443,84 @@ components:
           type: string
           nullable: true
           x-size-message: Location timezone must be between 1 and 100 characters.
+        accessibilityNotes:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Location accessibility notes must be at most 2000 characters.
+    LocationScheduleView:
+      required:
+      - addressLine
+      - city
+      - countryCode
+      - id
+      - name
+      - shifts
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        addressLine:
+          type: string
+        city:
+          type: string
+        stateProvince:
+          type: string
+          nullable: true
+        postalCode:
+          type: string
+          nullable: true
+        countryCode:
+          type: string
+        coordinates:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Coordinates"
+        accessibilityNotes:
+          type: string
+          nullable: true
+        timezone:
+          type: string
+          nullable: true
+        shifts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocationShiftView"
+    LocationShiftView:
+      required:
+      - endTime
+      - id
+      - isVirtual
+      - startTime
+      - tags
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        isVirtual:
+          type: boolean
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        capacity:
+          type: integer
+          format: int32
+          nullable: true
+        remainingSpots:
+          type: integer
+          format: int32
+          nullable: true
+        tags:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tag"
     Organization:
       required:
       - id
@@ -2970,8 +3082,31 @@ components:
           type: string
           nullable: true
           x-size-message: Location timezone must be between 1 and 100 characters.
+        accessibilityNotes:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Location accessibility notes must be at most 2000 characters.
       description: Location details sent inside a project create or update request.
         Excludes `id` so callers cannot overwrite existing location records directly.
+    ProjectLocationsView:
+      required:
+      - locations
+      - projectId
+      - virtualShifts
+      type: object
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        locations:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocationScheduleView"
+        virtualShifts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocationShiftView"
     ProjectSearchCard:
       required:
       - distanceMeters
@@ -3717,6 +3852,11 @@ components:
           type: string
           nullable: true
           x-size-message: Location timezone must be between 1 and 100 characters.
+        accessibilityNotes:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Location accessibility notes must be at most 2000 characters.
     UpdateOrganizationRequest:
       required:
       - isPublic

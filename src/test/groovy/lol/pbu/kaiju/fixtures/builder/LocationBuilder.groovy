@@ -25,6 +25,7 @@ class LocationBuilder {
     private String countryCode = "US"
     private Point geom
     private String timezone = "America/Denver"
+    private String accessibilityNotes
 
     LocationBuilder(
             LocationRepository locationRepository,
@@ -58,6 +59,11 @@ class LocationBuilder {
 
     LocationBuilder withTimezone(String timezone) {
         this.timezone = timezone
+        return this
+    }
+
+    LocationBuilder withAccessibilityNotes(String accessibilityNotes) {
+        this.accessibilityNotes = accessibilityNotes
         return this
     }
 
@@ -118,7 +124,8 @@ class LocationBuilder {
                 postalCode,
                 countryCode,
                 point,
-                timezone
+                timezone,
+                accessibilityNotes
         )
     }
 

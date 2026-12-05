@@ -558,5 +558,19 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         0 * h.mockShiftRepo.countActiveSignupsByShiftIds(_)
         0 * h.mockShiftRepo.findTagsByShiftIds(_)
         emptyViews.content.isEmpty()
+
+        when: "enriching a list of shifts directly and an empty list"
+        def listViews = h.unitService.toShiftViews([s1, s3])
+        def emptyListViews = h.unitService.toShiftViews([])
+
+        then: "batch queries run once for the non-empty list and are skipped for empty list"
+        1 * h.mockShiftRepo.countActiveSignupsByShiftIds([s1.id()]) >> [new ShiftSignupCount(s1.id(), 1L)]
+        1 * h.mockShiftRepo.findTagsByShiftIds([s1.id(), s3.id()]) >> []
+        verifyAll {
+            listViews.size() == 2
+            listViews[0].remainingSpots() == 4
+            listViews[1].remainingSpots() == null
+            emptyListViews.isEmpty()
+        }
     }
 }

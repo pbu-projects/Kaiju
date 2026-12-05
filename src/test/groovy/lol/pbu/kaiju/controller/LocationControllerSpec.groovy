@@ -899,4 +899,75 @@ class LocationControllerSpec extends BaseControllerSpec {
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.UNAUTHORIZED
     }
+
+    def "CREATE and UPDATE | persists, trims, and clears accessibilityNotes"() {
+        given: "a create request with padded accessibilityNotes"
+        def createRequest = new CreateLocationRequest(
+                "Accessible Center ${UUID.randomUUID().toString().take(8)}",
+                "1600 Glenarm Pl",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "  Wheelchair ramp on north side; elevator to 2nd floor  "
+        )
+
+        when: "creating the location"
+        def createResponse = client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, createRequest)), Location)
+        Location created = track(createResponse.body())
+
+        then: "trimmed accessibilityNotes are returned and saved"
+        verifyAll(created) {
+            createResponse.status == HttpStatus.OK
+            accessibilityNotes() == "Wheelchair ramp on north side; elevator to 2nd floor"
+            locationRepository.findById(id()).orElseThrow().accessibilityNotes() == "Wheelchair ramp on north side; elevator to 2nd floor"
+        }
+
+        when: "updating the location with blank accessibilityNotes"
+        def updateRequest = new UpdateLocationRequest(
+                created.name(),
+                created.addressLine(),
+                created.city(),
+                created.stateProvince(),
+                created.postalCode(),
+                created.countryCode(),
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "   "
+        )
+        Location updated = client.exchange(asGlobalAdmin(HttpRequest.PUT("${BASE_PATH}/${created.id()}", updateRequest)), Location).body()
+
+        then: "accessibilityNotes are cleared to null"
+        verifyAll(updated) {
+            accessibilityNotes() == null
+            locationRepository.findById(created.id()).orElseThrow().accessibilityNotes() == null
+        }
+    }
+
+    def "CREATE | rejects accessibilityNotes longer than 2000 characters with 400 BAD_REQUEST"() {
+        given: "a create request with oversized accessibilityNotes"
+        def request = new CreateLocationRequest(
+                "Too Long Notes",
+                "1600 Glenarm Pl",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "a" * 2001
+        )
+
+        when: "creating the location"
+        client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, request)), Location)
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+    }
 }

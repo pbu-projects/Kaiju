@@ -2,6 +2,7 @@ package lol.pbu.kaiju.service;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Sort;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
@@ -11,14 +12,20 @@ import lol.pbu.kaiju.domain.Boundary;
 import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.domain.Organization;
 import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.AuditAction;
+import lol.pbu.kaiju.model.LocationScheduleView;
+import lol.pbu.kaiju.model.LocationShiftView;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
 import lol.pbu.kaiju.repository.BoundaryRepository;
 import lol.pbu.kaiju.repository.LocationRepository;
 import lol.pbu.kaiju.repository.OrganizationRepository;
 import lol.pbu.kaiju.repository.ProjectRepository;
+import lol.pbu.kaiju.repository.ShiftRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.security.Permission;
@@ -29,8 +36,11 @@ import org.locationtech.jts.geom.Geometry;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -41,7 +51,9 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 @Singleton
 public class DefaultProjectService implements ProjectService {
@@ -58,6 +70,8 @@ public class DefaultProjectService implements ProjectService {
     private final OrganizationRepository organizationRepository;
     private final LocationRepository locationRepository;
     private final BoundaryRepository boundaryRepository;
+    private final ShiftRepository shiftRepository;
+    private final ShiftService shiftService;
     private final AuthorizationService authorizationService;
     private final AuditService auditService;
 
@@ -67,6 +81,8 @@ public class DefaultProjectService implements ProjectService {
             OrganizationRepository organizationRepository,
             LocationRepository locationRepository,
             BoundaryRepository boundaryRepository,
+            ShiftRepository shiftRepository,
+            ShiftService shiftService,
             AuthorizationService authorizationService,
             AuditService auditService
     ) {
@@ -75,6 +91,8 @@ public class DefaultProjectService implements ProjectService {
         this.organizationRepository = organizationRepository;
         this.locationRepository = locationRepository;
         this.boundaryRepository = boundaryRepository;
+        this.shiftRepository = shiftRepository;
+        this.shiftService = shiftService;
         this.authorizationService = authorizationService;
         this.auditService = auditService;
     }
@@ -91,6 +109,74 @@ public class DefaultProjectService implements ProjectService {
     @NonNull
     public Optional<Project> getProjectById(@NonNull UUID id) {
         return projectRepository.findByIdAndDeletedAtIsNull(id);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Optional<ProjectLocationsView> getProjectLocations(
+            @NonNull UUID id,
+            boolean upcomingOnly,
+            @Nullable UUID actorUserId
+    ) {
+        Optional<Project> projectOpt = projectRepository.findByIdAndDeletedAtIsNull(id);
+        if (projectOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        Project project = projectOpt.get();
+        if (!authorizationService.canViewProject(actorUserId, project)) {
+            if (actorUserId == null) {
+                return Optional.empty();
+            }
+            throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Sort shiftSort = Sort.of(Sort.Order.asc("startTime"), Sort.Order.asc("id"));
+        List<Shift> projectShifts = shiftRepository.findByProjectIdAndProjectDeletedAtIsNull(id, shiftSort)
+                .stream()
+                .filter(shift -> !upcomingOnly || (shift.endTime() != null && !shift.endTime().isBefore(now)))
+                .toList();
+        List<ShiftView> shiftViews = shiftService.toShiftViews(projectShifts);
+
+        Map<UUID, List<LocationShiftView>> shiftsByLocationId = shiftViews.stream()
+                .filter(shift -> !shift.isVirtual() && shift.location() != null && shift.location().id() != null)
+                .collect(Collectors.groupingBy(
+                        shift -> shift.location().id(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(LocationShiftView::from, Collectors.toList())
+                ));
+
+        List<LocationShiftView> virtualShifts = shiftViews.stream()
+                .filter(ShiftView::isVirtual)
+                .map(LocationShiftView::from)
+                .toList();
+
+        Map<UUID, Location> allLocationsById = Stream.concat(
+                        (project.locations() != null ? project.locations() : List.<Location>of()).stream(),
+                        shiftViews.stream()
+                                .filter(shift -> !shift.isVirtual())
+                                .map(ShiftView::location)
+                )
+                .filter(loc -> loc != null && loc.id() != null)
+                .collect(Collectors.toMap(
+                        Location::id,
+                        Function.identity(),
+                        (existing, ignored) -> existing,
+                        LinkedHashMap::new
+                ));
+
+        List<LocationScheduleView> locations = allLocationsById.values().stream()
+                .sorted(Comparator
+                        .comparing(Location::name, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+                        .thenComparing(Location::id, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(location -> LocationScheduleView.from(
+                        location,
+                        shiftsByLocationId.getOrDefault(location.id(), List.of())
+                ))
+                .toList();
+
+        return Optional.of(new ProjectLocationsView(project.id(), locations, virtualShifts));
     }
 
     @Override
@@ -417,6 +503,10 @@ public class DefaultProjectService implements ProjectService {
                 && Objects.equals(
                         LocationTimezones.normalizeTimezone(a.timezone()),
                         LocationTimezones.normalizeTimezone(b.timezone())
+                )
+                && Objects.equals(
+                        Location.normalizeText(a.accessibilityNotes()),
+                        Location.normalizeText(b.accessibilityNotes())
                 );
     }
 
