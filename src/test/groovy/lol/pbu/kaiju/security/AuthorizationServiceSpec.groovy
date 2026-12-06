@@ -930,12 +930,14 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "canViewShift returns #expected when #viewerLabel views an active shift under a #orgLabel organization"() {
-        given: "an active project shift under the target organization state"
+    def "canViewShift and canViewProject return #expected when #viewerLabel views an active #orgLabel organization"() {
+        given: "an active project and shift under the target organization state"
+        OffsetDateTime expiresAt = expired ? OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(5) : null
         def org = dataBuilder.organization()
                 .withName("Shift Visibility Org ${UUID.randomUUID().toString().take(8)}")
                 .withPublic(isPublic)
                 .withVerificationStatus(verificationStatus)
+                .withVerificationExpiresAt(expiresAt)
                 .persist()
         def proj = dataBuilder.project()
                 .forOrg(org)
@@ -959,21 +961,32 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         }
 
         expect:
-        service.canViewShift(viewerId, shift) == expected
+        verifyAll {
+            service.canViewShift(viewerId, shift) == expected
+            service.canViewProject(viewerId, proj) == expected
+        }
 
         where:
-        orgLabel                | isPublic | verificationStatus                | viewerLabel | expected
-        "private"               | false    | VerificationStatus.VERIFIED       | "anonymous" | false
-        "private"               | false    | VerificationStatus.VERIFIED       | "outsider"  | false
-        "private"               | false    | VerificationStatus.VERIFIED       | "orgMember" | true
-        "private"               | false    | VerificationStatus.VERIFIED       | "admin"     | true
-        "suspended"             | true     | VerificationStatus.SUSPENDED      | "anonymous" | false
-        "suspended"             | true     | VerificationStatus.SUSPENDED      | "outsider"  | false
-        "suspended"             | true     | VerificationStatus.SUSPENDED      | "orgMember" | true
-        "revoked"               | true     | VerificationStatus.REVOKED        | "anonymous" | false
-        "revoked"               | true     | VerificationStatus.REVOKED        | "admin"     | true
-        "public UNVERIFIED"     | true     | VerificationStatus.UNVERIFIED     | "anonymous" | true
-        "public PENDING_REVIEW" | true     | VerificationStatus.PENDING_REVIEW | "anonymous" | true
+        orgLabel                | isPublic | verificationStatus                | expired | viewerLabel | expected
+        "private"               | false    | VerificationStatus.VERIFIED       | false   | "anonymous" | false
+        "private"               | false    | VerificationStatus.VERIFIED       | false   | "outsider"  | false
+        "private"               | false    | VerificationStatus.VERIFIED       | false   | "orgMember" | true
+        "private"               | false    | VerificationStatus.VERIFIED       | false   | "admin"     | true
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | false   | "anonymous" | false
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | false   | "outsider"  | false
+        "suspended"             | true     | VerificationStatus.SUSPENDED      | false   | "orgMember" | true
+        "revoked"               | true     | VerificationStatus.REVOKED        | false   | "anonymous" | false
+        "revoked"               | true     | VerificationStatus.REVOKED        | false   | "admin"     | true
+        "public UNVERIFIED"     | true     | VerificationStatus.UNVERIFIED     | false   | "anonymous" | false
+        "public UNVERIFIED"     | true     | VerificationStatus.UNVERIFIED     | false   | "outsider"  | false
+        "public UNVERIFIED"     | true     | VerificationStatus.UNVERIFIED     | false   | "orgMember" | true
+        "public PENDING_REVIEW" | true     | VerificationStatus.PENDING_REVIEW | false   | "anonymous" | false
+        "public PENDING_REVIEW" | true     | VerificationStatus.PENDING_REVIEW | false   | "outsider"  | false
+        "public PENDING_REVIEW" | true     | VerificationStatus.PENDING_REVIEW | false   | "admin"     | true
+        "expired VERIFIED"      | true     | VerificationStatus.VERIFIED       | true    | "anonymous" | false
+        "expired VERIFIED"      | true     | VerificationStatus.VERIFIED       | true    | "outsider"  | false
+        "expired VERIFIED"      | true     | VerificationStatus.VERIFIED       | true    | "orgMember" | true
+        "expired VERIFIED"      | true     | VerificationStatus.VERIFIED       | true    | "admin"     | true
     }
 
     def "authorizeShiftView allows a project sponsor to view a pending shift"() {
@@ -2895,5 +2908,37 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         then: "403 Forbidden is thrown"
         def ex = thrown(HttpStatusException)
         ex.status == HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "isPubliclyVisible returns #expected for #scenario"() {
+        given: "an organization matching #scenario"
+        Organization org = isNull ? null : new Organization(
+                UUID.randomUUID(),
+                "Visibility Check Org",
+                null,
+                null,
+                isPublic,
+                status,
+                expiresOffsetDays != null ? OffsetDateTime.now(ZoneOffset.UTC).plusDays(expiresOffsetDays) : null,
+                []
+        )
+
+        expect:
+        AuthorizationService.isPubliclyVisible(org) == expected
+
+        where:
+        scenario                     | isNull | isPublic | status                            | expiresOffsetDays || expected
+        "null organization"          | true   | false    | null                              | null              || false
+        "null isPublic org"          | false  | null     | VerificationStatus.VERIFIED       | null              || false
+        "null verificationStatus"    | false  | true     | null                              | null              || false
+        "private verified org"       | false  | false    | VerificationStatus.VERIFIED       | null              || false
+        "public unverified org"      | false  | true     | VerificationStatus.UNVERIFIED     | null              || false
+        "public pending review org"  | false  | true     | VerificationStatus.PENDING_REVIEW | null              || false
+        "public suspended org"       | false  | true     | VerificationStatus.SUSPENDED      | null              || false
+        "public revoked org"         | false  | true     | VerificationStatus.REVOKED        | null              || false
+        "public expired verified"    | false  | true     | VerificationStatus.VERIFIED       | -1L               || false
+        "public future verified"     | false  | true     | VerificationStatus.VERIFIED       | 5L                || true
+        "public no-expiry verified"  | false  | true     | VerificationStatus.VERIFIED       | null              || true
     }
 }

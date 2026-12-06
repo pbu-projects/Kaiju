@@ -2,9 +2,12 @@ package lol.pbu.kaiju.util
 
 import io.micronaut.core.convert.ConversionContext
 import io.micronaut.core.type.Argument
+import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.json.tree.JsonNode
 import io.micronaut.serde.Decoder
 import io.micronaut.serde.Deserializer
@@ -45,6 +48,7 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SpatialAndInputValidationSpec extends Specification {
 
@@ -126,6 +130,164 @@ class SpatialAndInputValidationSpec extends Specification {
             size == 25
             number == 1
             sort.orderBy[0].property == "id"
+        }
+    }
+
+    def "resolvePageable with allowlist accepts allowed sort fields and rejects unsupported ones with 400"() {
+        given:
+        Set<String> allowed = ["id", "title", "createdAt"] as Set
+        CursoredPageable validPageable = CursoredPageable.from(
+                10,
+                Sort.of(Sort.Order.asc("title"), Sort.Order.desc("createdAt"))
+        )
+        CursoredPageable invalidPageable = CursoredPageable.from(
+                10,
+                Sort.of(Sort.Order.asc("title"), Sort.Order.asc("organization.name"))
+        )
+
+        when:
+        CursoredPageable resolved = PageRequests.resolvePageable(validPageable, "title", allowed)
+
+        then:
+        verifyAll(resolved) {
+            size == 10
+            sort.orderBy*.property == ["title", "createdAt"]
+        }
+
+        when:
+        PageRequests.resolvePageable(invalidPageable, "title", allowed)
+
+        then:
+        HttpStatusException ex = thrown(HttpStatusException)
+        verifyAll(ex) {
+            status == HttpStatus.BAD_REQUEST
+            message == "Unsupported sort field: organization.name"
+        }
+    }
+
+    def "hydrateCursoredPage short-circuits empty pages and all-null ID rows without calling batchLoader"() {
+        given:
+        CursoredPageable pageable = CursoredPageable.from(10, Sort.of(Sort.Order.asc("id")))
+        CursoredPage<Map> emptyPage = CursoredPage.of([], pageable, [], 0L)
+        CursoredPage<Map> allNullIdsPage = CursoredPage.of(
+                [[id: null], [id: null]],
+                pageable,
+                [Pageable.Cursor.of("c1"), Pageable.Cursor.of("c2")],
+                2L
+        )
+        AtomicBoolean loaderCalled = new AtomicBoolean(false)
+
+        when:
+        CursoredPage<Map> emptyResult = PageRequests.hydrateCursoredPage(
+                emptyPage,
+                { it.id as UUID },
+                { ids -> loaderCalled.set(true); [] },
+                { it.id as UUID }
+        )
+        CursoredPage<Map> nullIdsResult = PageRequests.hydrateCursoredPage(
+                allNullIdsPage,
+                { it.id as UUID },
+                { ids -> loaderCalled.set(true); [] },
+                { it.id as UUID }
+        )
+
+        then:
+        verifyAll {
+            !loaderCalled.get()
+            emptyResult.isEmpty()
+            emptyResult.cursors.isEmpty()
+            emptyResult.hasTotalSize()
+            emptyResult.totalSize == 0L
+            nullIdsResult.isEmpty()
+            nullIdsResult.cursors.isEmpty()
+            nullIdsResult.hasTotalSize()
+            nullIdsResult.totalSize == 2L
+        }
+    }
+
+    def "hydrateCursoredPage handles mixed null/missing IDs, duplicate IDs, and preserves row order"() {
+        given:
+        UUID id1 = UUID.randomUUID()
+        UUID id2 = UUID.randomUUID()
+        UUID id3 = UUID.randomUUID()
+        UUID missingId = UUID.randomUUID()
+        CursoredPageable pageable = CursoredPageable.from(10, Sort.of(Sort.Order.asc("id")))
+        Pageable.Cursor c1 = Pageable.Cursor.of("c1")
+        Pageable.Cursor cNull = Pageable.Cursor.of("c-null")
+        Pageable.Cursor cMissing = Pageable.Cursor.of("c-missing")
+        Pageable.Cursor c2 = Pageable.Cursor.of("c2")
+        Pageable.Cursor c1Dup = Pageable.Cursor.of("c1-dup")
+        Pageable.Cursor c3 = Pageable.Cursor.of("c3")
+        CursoredPage<Map> page = CursoredPage.of(
+                [[id: id1], [id: null], [id: missingId], [id: id2], [id: id1], [id: id3]],
+                pageable,
+                [c1, cNull, cMissing, c2, c1Dup, c3],
+                6L
+        )
+        List<Collection<UUID>> loaderInputs = []
+
+        when:
+        CursoredPage<Map> result = PageRequests.hydrateCursoredPage(
+                page,
+                { it.id as UUID },
+                { Collection<UUID> ids ->
+                    loaderInputs << ids.toList()
+                    [
+                            [id: id3, label: "third"],
+                            [id: id1, label: "first"],
+                            [id: id1, label: "first-duplicate"],
+                            [id: id2, label: "second"]
+                    ]
+                },
+                { it.id as UUID }
+        )
+
+        then:
+        verifyAll(result) {
+            loaderInputs == [[id1, missingId, id2, id3]]
+            content == [
+                    [id: id1, label: "first"],
+                    [id: id2, label: "second"],
+                    [id: id1, label: "first"],
+                    [id: id3, label: "third"]
+            ]
+            cursors == [c1, c2, c1Dup, c3]
+            hasTotalSize()
+            totalSize == 6L
+        }
+    }
+
+    def "hydrateCursoredPage omits rows missing a cursor and preserves withoutTotal"() {
+        given:
+        UUID id1 = UUID.randomUUID()
+        UUID id2 = UUID.randomUUID()
+        UUID id3 = UUID.randomUUID()
+        CursoredPageable pageableWithoutTotal = CursoredPageable.from(10, Sort.of(Sort.Order.asc("id"))).withoutTotal()
+        Pageable.Cursor c1 = Pageable.Cursor.of("c1")
+        Pageable.Cursor c3 = Pageable.Cursor.of("c3")
+        CursoredPage<Map> page = Stub(CursoredPage) {
+            isEmpty() >> false
+            hasTotalSize() >> false
+            getPageable() >> pageableWithoutTotal
+            getContent() >> [[id: id1], [id: id2], [id: id3]]
+            getCursor(0) >> Optional.of(c1)
+            getCursor(1) >> Optional.empty()
+            getCursor(2) >> Optional.of(c3)
+        }
+
+        when:
+        CursoredPage<Map> result = PageRequests.hydrateCursoredPage(
+                page,
+                { it.id as UUID },
+                { Collection<UUID> ids -> [[id: id3, label: "third"], [id: id2, label: "second"], [id: id1, label: "first"]] },
+                { it.id as UUID }
+        )
+
+        then:
+        verifyAll(result) {
+            content*.id == [id1, id3]
+            cursors == [c1, c3]
+            !hasTotalSize()
         }
     }
 

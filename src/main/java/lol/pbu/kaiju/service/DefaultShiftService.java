@@ -12,16 +12,17 @@ import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.Tag;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.ShiftPageRow;
 import lol.pbu.kaiju.model.ShiftSignupCount;
 import lol.pbu.kaiju.model.ShiftTagRow;
 import lol.pbu.kaiju.model.ShiftView;
-import lol.pbu.kaiju.model.VerificationStatus;
 import lol.pbu.kaiju.repository.LocationRepository;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.repository.ShiftRepository;
 import lol.pbu.kaiju.repository.TagRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.Permission;
+import lol.pbu.kaiju.util.PageRequests;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -36,8 +37,6 @@ import java.util.stream.Collectors;
 public class DefaultShiftService implements ShiftService {
 
     private static final String SHIFT_NOT_FOUND = "Shift not found";
-    private static final List<VerificationStatus> HIDDEN_ORG_STATUSES =
-            List.of(VerificationStatus.SUSPENDED, VerificationStatus.REVOKED);
 
     private final ShiftRepository shiftRepository;
     private final ProjectRepository projectRepository;
@@ -70,12 +69,7 @@ public class DefaultShiftService implements ShiftService {
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<Shift> getActiveShifts(@NonNull CursoredPageable pageable) {
-        return shiftRepository
-                .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-                        ProjectStatus.ACTIVE,
-                        HIDDEN_ORG_STATUSES,
-                        pageable
-                );
+        return hydratePublicActiveShifts(shiftRepository.findByIdIsNotNull(pageable));
     }
 
     @Override
@@ -92,21 +86,19 @@ public class DefaultShiftService implements ShiftService {
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<ShiftView> getActiveShiftViews(@Nullable UUID projectId, @NonNull CursoredPageable pageable) {
-        CursoredPage<Shift> page = projectId != null
-                ? shiftRepository
-                        .findByProjectIdAndProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-                                projectId,
-                                ProjectStatus.ACTIVE,
-                                HIDDEN_ORG_STATUSES,
-                                pageable
-                        )
-                : shiftRepository
-                        .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-                                ProjectStatus.ACTIVE,
-                                HIDDEN_ORG_STATUSES,
-                                pageable
-                        );
-        return toShiftViews(page);
+        CursoredPage<ShiftPageRow> page = projectId != null
+                ? shiftRepository.findByProjectId(projectId, pageable)
+                : shiftRepository.findByIdIsNotNull(pageable);
+        return toShiftViews(hydratePublicActiveShifts(page));
+    }
+
+    private CursoredPage<Shift> hydratePublicActiveShifts(CursoredPage<ShiftPageRow> page) {
+        return PageRequests.hydrateCursoredPage(
+                page,
+                ShiftPageRow::id,
+                shiftRepository::findByIdIn,
+                Shift::id
+        );
     }
 
     @Override

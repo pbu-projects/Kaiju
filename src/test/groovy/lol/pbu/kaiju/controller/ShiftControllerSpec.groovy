@@ -17,10 +17,11 @@ import lol.pbu.kaiju.dto.UpdateShiftRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ShiftView
-import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.ProjectRepository
 import lol.pbu.kaiju.repository.ShiftRepository
+import lol.pbu.kaiju.service.ProjectService
+import lol.pbu.kaiju.service.ShiftService
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -43,41 +44,26 @@ class ShiftControllerSpec extends BaseControllerSpec {
     @Inject
     ShiftController shiftController
 
-    private static final List<VerificationStatus> HIDDEN_ORG_STATUSES = [
-            VerificationStatus.SUSPENDED,
-            VerificationStatus.REVOKED
-    ]
+    @Inject
+    ShiftService shiftService
+
+    @Inject
+    ProjectService projectService
 
     def setup() {
         ensureFixtures()
     }
 
     private long countPublicActiveShifts() {
-        return shiftRepository
-                .countByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-                        ProjectStatus.ACTIVE,
-                        HIDDEN_ORG_STATUSES
-                )
+        return shiftRepository.countByIdIsNotNull()
     }
 
     private CursoredPage<Shift> findPublicActiveShifts(CursoredPageable pageable) {
-        return shiftRepository
-                .findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-                        ProjectStatus.ACTIVE,
-                        HIDDEN_ORG_STATUSES,
-                        pageable
-                )
+        return shiftService.getActiveShifts(pageable)
     }
 
     private Map persistRestrictedOrgShift(String orgMode) {
-        def orgBuilder = dataBuilder.organization()
-                .withName("Restricted Org ${orgMode} ${UUID.randomUUID().toString().take(8)}")
-        Organization org = switch (orgMode) {
-            case "private" -> orgBuilder.asPrivate().verified().persist()
-            case "SUSPENDED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
-            case "REVOKED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
-            default -> throw new IllegalArgumentException("Unknown orgMode: ${orgMode}")
-        }
+        Organization org = persistRestrictedOrg(orgMode)
         Project proj = dataBuilder.project()
                 .forOrg(org)
                 .withTitle("Restricted Shift Proj ${UUID.randomUUID()}")
@@ -113,10 +99,7 @@ class ShiftControllerSpec extends BaseControllerSpec {
     }
 
     private Project getRandomProject() {
-        def projects = projectRepository.findByStatusAndDeletedAtIsNull(
-                ProjectStatus.ACTIVE,
-                CursoredPageable.from(1, Sort.UNSORTED)
-        ).content
+        def projects = projectService.getPublicProjects(CursoredPageable.from(1, Sort.UNSORTED)).content
         if (projects.isEmpty()) {
             return dataBuilder.project()
                     .withTitle("Shift Test Proj")
@@ -685,7 +668,62 @@ class ShiftControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.NOT_FOUND
 
         where:
-        orgMode << ["private", "SUSPENDED", "REVOKED"]
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "READ | authenticated GET /shifts/{id} returns 403 for outsiders and 200 for org members on #orgMode organization"(String orgMode) {
+        given: "an active project shift belonging to a #orgMode organization with an org member"
+        def restricted = persistRestrictedOrgShift(orgMode)
+        def member = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgMember(member, restricted.org as Organization).persist()
+
+        when: "an unrelated volunteer requests the shift"
+        client.exchange(
+                asVolunteer(HttpRequest.GET("/shifts/${restricted.shift.id()}"), TestPersonas.VICTOR_VOLUNTEER),
+                ShiftView
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        when: "an organization member requests the shift"
+        def memberResp = client.exchange(
+                authenticated(HttpRequest.GET("/shifts/${restricted.shift.id()}"), member.id().toString(), [member.role().name()]),
+                ShiftView
+        )
+
+        then: "200 OK is returned"
+        verifyAll(memberResp.body()) {
+            memberResp.status == HttpStatus.OK
+            id() == restricted.shift.id()
+        }
+
+        where:
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "READ | #viewerRole can view shift under #orgMode org on GET /shifts/{id}"(String orgMode, String viewerRole) {
+        given: "an active project shift under a #orgMode organization in a region with authorized viewers"
+        def ctx = persistRestrictedProjectWithViewers(orgMode, true)
+        def request = asViewerRole("/shifts/${ctx.shift.id()}", viewerRole, ctx)
+
+        when: "the authorized caller requests GET /shifts/{id}"
+        def response = client.exchange(request, ShiftView)
+
+        then: "200 OK is returned with the shift"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            id() == ctx.shift.id()
+        }
+
+        where:
+        [orgMode, viewerRole] << [
+                ["private", "UNVERIFIED", "expired"],
+                ["orgMember", "sponsor", "regionalAdmin", "globalAdmin"]
+        ].combinations()
     }
 
     /********** UPDATE Tests **********/
@@ -1228,6 +1266,55 @@ class ShiftControllerSpec extends BaseControllerSpec {
         }
 
         where:
-        orgMode << ["private", "SUSPENDED", "REVOKED"]
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "LIST | GET /shifts accepts allowed sort field #sortParam for anonymous users"(String sortParam) {
+        given: "a public verified organization with an active project and shift"
+        def org = dataBuilder.organization()
+                .withName("Sortable Shift Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        def proj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Sortable Shift Proj ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Active project used to verify allowed sort fields on GET /shifts.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        dataBuilder.shift().forProject(proj).asVirtual().persist()
+
+        when: "an anonymous caller requests GET /shifts with an allowed sort parameter"
+        def response = client.exchange(HttpRequest.GET("/shifts?size=10&sort=${sortParam}"), Map)
+
+        then: "200 OK is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().content instanceof List
+        }
+
+        where:
+        sortParam << ["id,asc", "startTime,asc", "endTime,desc", "capacity,desc", "isVirtual,asc"]
+    }
+
+    @Unroll
+    def "LIST | GET /shifts rejects unsupported sort field #sortField with 400 Bad Request for non-admin callers"(String sortField) {
+        when: "an anonymous caller requests GET /shifts with an unsupported sort field"
+        client.exchange(HttpRequest.GET("/shifts?sort=${sortField},asc"), Map)
+
+        then: "400 BAD_REQUEST is returned"
+        def anonEx = thrown(HttpClientResponseException)
+        anonEx.status == HttpStatus.BAD_REQUEST
+
+        when: "a standard user requests GET /shifts with an unsupported sort field"
+        client.exchange(asVolunteer(HttpRequest.GET("/shifts?sort=${sortField},asc"), TestPersonas.VICTOR_VOLUNTEER), Map)
+
+        then: "400 BAD_REQUEST is returned"
+        def userEx = thrown(HttpClientResponseException)
+        userEx.status == HttpStatus.BAD_REQUEST
+
+        where:
+        sortField << ["project.title", "location.name", "unknownField"]
     }
 }

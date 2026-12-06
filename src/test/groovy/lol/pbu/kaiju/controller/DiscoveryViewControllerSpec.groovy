@@ -24,7 +24,7 @@ import lol.pbu.kaiju.model.FeaturedProjectView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.repository.ProjectRepository
+import lol.pbu.kaiju.service.ProjectService
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -34,7 +34,7 @@ import java.time.ZoneOffset
 class DiscoveryViewControllerSpec extends BaseControllerSpec {
 
     @Inject
-    ProjectRepository projectRepository
+    ProjectService projectService
 
     @Inject
     ViewsRenderer<Map<String, Object>, HttpRequest<?>> viewsRenderer
@@ -235,8 +235,8 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .withTag(tag)
                 .persist()
 
-        when: "loading the active project from ProjectRepository and rendering the landing page"
-        Project loaded = findActiveProjectFromRepository(project.id())
+        when: "loading the active project from ProjectService and rendering the landing page"
+        Project loaded = findPublicProject(project.id())
         String html = renderLandingHtmlForProject(loaded)
 
         then: "the hydrated DB row and rendered HTML include all real project, organization, region, and location details"
@@ -257,15 +257,15 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
     }
 
     def "landing page falls back to managing region name when real project has no locations"() {
-        given: "an unverified organization, managing region, and active project without locations"
+        given: "a verified organization, managing region, and active project without locations"
         String suffix = UUID.randomUUID().toString().substring(0, 8)
         AdministrativeRegion region = dataBuilder.region()
                 .withName("Colorado Foothills ${suffix}")
                 .persist()
         Organization org = dataBuilder.organization()
-                .withName("Unverified Helper Org ${suffix}")
+                .withName("Verified Helper Org ${suffix}")
                 .asPublic()
-                .unverified()
+                .verified()
                 .persist()
         Project project = dataBuilder.project()
                 .forOrg(org)
@@ -276,11 +276,11 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .withStatus(ProjectStatus.ACTIVE)
                 .persist()
 
-        when: "loading the active project from ProjectRepository and rendering the landing page"
-        Project loaded = findActiveProjectFromRepository(project.id())
+        when: "loading the active project from ProjectService and rendering the landing page"
+        Project loaded = findPublicProject(project.id())
         String html = renderLandingHtmlForProject(loaded)
 
-        then: "the hydrated DB row and rendered HTML show the managing region fallback and omit the verified badge"
+        then: "the hydrated DB row and rendered HTML show the managing region fallback and verified badge"
         verifyAll {
             loaded != null
             loaded.managingRegion()?.name() == region.name()
@@ -291,7 +291,7 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             html.contains(org.name())
             html.contains("Regional")
             html.contains("Colorado Foothills ${suffix}")
-            !html.contains('class="vm-verified-badge"')
+            html.contains('class="vm-verified-badge"')
         }
     }
 
@@ -317,8 +317,8 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .withStatus(ProjectStatus.ACTIVE)
                 .persist()
 
-        when: "loading the active project from ProjectRepository and rendering the landing page"
-        Project loaded = findActiveProjectFromRepository(project.id())
+        when: "loading the active project from ProjectService and rendering the landing page"
+        Project loaded = findPublicProject(project.id())
         String html = renderLandingHtmlForProject(loaded)
 
         then: "the hydrated DB row and rendered HTML show the location name fallback"
@@ -368,14 +368,14 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .withStatus(ProjectStatus.ACTIVE)
                 .persist()
 
-        when: "draining size=1 cursor pages from ProjectRepository and rendering the multi-location project"
+        when: "draining size=1 cursor pages from ProjectService and rendering the multi-location project"
         CursoredPageable pageable = CursoredPageable.from(1, Sort.of(Sort.Order.asc(ProjectController.DEFAULT_SORT_FIELD)))
         Project loadedFeatured = null
         Project loadedSecond = null
         int pagesVisited = 0
         boolean sawHasNext = false
         for (int i = 0; i < 500; i++) {
-            CursoredPage<Project> page = projectRepository.findByStatusAndDeletedAtIsNull(ProjectStatus.ACTIVE, pageable)
+            CursoredPage<Project> page = projectService.getPublicProjects(pageable)
             pagesVisited++
             assert page.content.size() <= 1
             page.content.each { Project item ->
@@ -648,10 +648,10 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
         return persona == null ? request : asPersona(request, persona)
     }
 
-    private Project findActiveProjectFromRepository(UUID projectId) {
+    private Project findPublicProject(UUID projectId) {
         CursoredPageable pageable = CursoredPageable.from(50, Sort.of(Sort.Order.asc(ProjectController.DEFAULT_SORT_FIELD)))
         for (int i = 0; i < 100; i++) {
-            CursoredPage<Project> page = projectRepository.findByStatusAndDeletedAtIsNull(ProjectStatus.ACTIVE, pageable)
+            CursoredPage<Project> page = projectService.getPublicProjects(pageable)
             Project match = page.content.find { it.id() == projectId }
             if (match != null) {
                 return match
@@ -669,10 +669,10 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             isEmpty() >> false
             getContent() >> [loadedProject]
         }
-        ProjectRepository scopedRepo = Mock(ProjectRepository) {
-            findByStatusAndDeletedAtIsNull(ProjectStatus.ACTIVE, _ as CursoredPageable) >> page
+        ProjectService scopedService = Mock(ProjectService) {
+            getPublicProjects(_ as CursoredPageable) >> page
         }
-        DiscoveryViewController controller = new DiscoveryViewController(viewsRenderer, scopedRepo)
+        DiscoveryViewController controller = new DiscoveryViewController(viewsRenderer, scopedService)
         HttpResponse<Writable> response = controller.index(HttpRequest.GET("/"))
         assert response.status == HttpStatus.OK
         StringWriter writer = new StringWriter()
@@ -691,10 +691,10 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
         CursoredPage<Project> page = project == null
                 ? Mock(CursoredPage) { isEmpty() >> true; getContent() >> [] }
                 : Mock(CursoredPage) { isEmpty() >> false; getContent() >> [project] }
-        ProjectRepository repo = Mock(ProjectRepository) {
-            findByStatusAndDeletedAtIsNull(ProjectStatus.ACTIVE, _ as CursoredPageable) >> page
+        ProjectService service = Mock(ProjectService) {
+            getPublicProjects(_ as CursoredPageable) >> page
         }
-        DiscoveryViewController controller = new DiscoveryViewController(renderer, repo)
+        DiscoveryViewController controller = new DiscoveryViewController(renderer, service)
         HttpResponse<Writable> response = controller.index(HttpRequest.GET("/"))
         assert response.status == HttpStatus.OK
         return capturedModel.get("featuredProject") as FeaturedProjectView
@@ -820,5 +820,64 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
         "empty locations with region"    | []                                         | regionWith("Front Range") | "Front Range"
         "empty locations null region name" | []                                       | regionWith(null)        | ""
         "empty locations and null region"  | []                                       | null                    | ""
+    }
+
+    @Unroll
+    def "featured project lookup skips #orgMode organizations and GET / omits them"(String orgMode) {
+        given: "an active project under a #orgMode organization with an alphabetically first title"
+        String suffix = UUID.randomUUID().toString().substring(0, 8)
+        Organization org = persistRestrictedOrg(orgMode, "Hidden Featured")
+        String hiddenTitle = "000Hidden Featured ${orgMode} ${suffix}"
+        Project hiddenProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(hiddenTitle)
+                .withDescription("Should not appear on landing page or public listings ${suffix}.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+
+        when: "querying public projects by title and requesting GET /"
+        CursoredPage<Project> filtered = projectService.getPublicProjects(
+                hiddenTitle,
+                CursoredPageable.from(10, Sort.of(Sort.Order.asc(ProjectController.DEFAULT_SORT_FIELD)))
+        )
+        HttpResponse<String> homeResponse = client.exchange(
+                HttpRequest.GET("/").accept(MediaType.TEXT_HTML),
+                String
+        )
+        String html = homeResponse.body()
+
+        then: "the restricted org project is excluded from public listings and GET /"
+        verifyAll {
+            findPublicProject(hiddenProject.id()) == null
+            filtered.isEmpty()
+            homeResponse.status == HttpStatus.OK
+            !html.contains(hiddenTitle)
+        }
+
+        where:
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "landing page verified badge is #expectedVerified when org is #scenario"() {
+        given: "a project whose organization has #scenario"
+        OffsetDateTime expiresAt = expiresOffsetDays != null
+                ? OffsetDateTime.now(ZoneOffset.UTC).plusDays(expiresOffsetDays)
+                : null
+        Organization org = new Organization(UUID.randomUUID(), "Badge Org", null, null, isPublic, status, expiresAt, [])
+        Project project = projectWith(org, null, ProjectType.STANDARD, [])
+
+        when: "rendering the featured project view"
+        FeaturedProjectView view = renderFeaturedProject(project)
+
+        then: "verified matches isPubliclyVisible"
+        view.verified() == expectedVerified
+
+        where:
+        scenario                   | isPublic | status                            | expiresOffsetDays || expectedVerified
+        "private verified"         | false    | VerificationStatus.VERIFIED       | null              || false
+        "public unverified"        | true     | VerificationStatus.UNVERIFIED     | null              || false
+        "public expired verified"  | true     | VerificationStatus.VERIFIED       | -1L               || false
+        "public future verified"   | true     | VerificationStatus.VERIFIED       | 5L                || true
     }
 }

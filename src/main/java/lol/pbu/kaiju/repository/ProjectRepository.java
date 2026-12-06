@@ -4,6 +4,7 @@ import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.Join;
 import io.micronaut.data.annotation.Query;
 import io.micronaut.data.annotation.TypeDef;
+import io.micronaut.data.annotation.Where;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
@@ -13,11 +14,14 @@ import io.micronaut.data.model.Pageable;
 import io.micronaut.data.repository.PageableRepository;
 import lol.pbu.kaiju.converter.JtsPointConverter;
 import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.model.ProjectPageRow;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectStatus;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,6 +30,11 @@ import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 
 @JdbcRepository(dialect = POSTGRES)
 public interface ProjectRepository extends PageableRepository<Project, UUID>{
+
+    String PUBLIC_PROJECT_WHERE =
+            "@.deleted_at IS NULL AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = @.organization_id "
+                    + "AND o.is_public = TRUE AND o.verification_status = 'VERIFIED' "
+                    + "AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW()))";
 
     @Override
     @Join("organization")
@@ -53,20 +62,25 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     long countByDeletedAtIsNull();
 
     @NonNull
-    @Join("organization")
-    @Join(value = "managingRegion", type = LEFT_FETCH)
-    @Join(value = "locations", type = LEFT_FETCH)
-    CursoredPage<Project> findByStatusAndDeletedAtIsNull(@NonNull ProjectStatus status, @NonNull CursoredPageable pageable);
+    @Where(PUBLIC_PROJECT_WHERE)
+    CursoredPage<ProjectPageRow> findByStatus(@NonNull ProjectStatus status, @NonNull CursoredPageable pageable);
 
     @Join("organization")
     CursoredPage<Project> findByTitleAndDeletedAtIsNull(@Nullable String title, @NonNull CursoredPageable pageable);
 
-    @Join("organization")
-    CursoredPage<Project> findByTitleAndStatusAndDeletedAtIsNull(
-            @Nullable String title,
+    @NonNull
+    @Where(PUBLIC_PROJECT_WHERE)
+    CursoredPage<ProjectPageRow> findByTitleAndStatus(
+            @NonNull String title,
             @NonNull ProjectStatus status,
             @NonNull CursoredPageable pageable
     );
+
+    @NonNull
+    @Join("organization")
+    @Join(value = "managingRegion", type = LEFT_FETCH)
+    @Join(value = "locations", type = LEFT_FETCH)
+    List<Project> findByIdIn(@NonNull Collection<UUID> ids);
 
     @Query(value = """
                 SELECT project_.id AS project_id,

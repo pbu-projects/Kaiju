@@ -358,14 +358,15 @@ public class AuthorizationService {
 
     /**
      * Checks if a user can view a project.
-     * Active non-deleted projects are visible to everyone; non-active projects are visible to
-     * system admins, organization members, project sponsors, and regional admins with jurisdiction.
+     * Active non-deleted projects from public, verified, non-expired organizations are visible to everyone;
+     * other projects are visible to system admins, organization members, project sponsors,
+     * and regional admins with jurisdiction.
      */
     public boolean canViewProject(@Nullable UUID userId, @NonNull Project project) {
         if (project.deletedAt() != null) {
             return false;
         }
-        if (project.status() == ACTIVE && isOrganizationPubliclyDiscoverable(project.organization())) {
+        if (project.status() == ACTIVE && isPubliclyVisible(project.organization())) {
             return true;
         }
         if (userId == null) {
@@ -668,14 +669,10 @@ public class AuthorizationService {
         return Arrays.stream(permissions).anyMatch(actor.role()::hasPermission);
     }
 
-    private boolean isOrganizationPubliclyDiscoverable(@Nullable Organization org) {
-        return org != null
-                && Boolean.TRUE.equals(org.isPublic())
-                && org.verificationStatus() != VerificationStatus.SUSPENDED
-                && org.verificationStatus() != VerificationStatus.REVOKED;
-    }
-
-    private boolean isPubliclyVisible(Organization org) {
+    public static boolean isPubliclyVisible(@Nullable Organization org) {
+        if (org == null) {
+            return false;
+        }
         boolean notExpired = org.verificationExpiresAt() == null
                 || org.verificationExpiresAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC));
         return Boolean.TRUE.equals(org.isPublic())
