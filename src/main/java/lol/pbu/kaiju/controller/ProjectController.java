@@ -221,10 +221,25 @@ public class ProjectController {
             @QueryValue(defaultValue = "false") boolean includeCoordinates,
             @Valid Pageable pageable
     ) {
+        Pageable effectivePageable = normalizePageable(pageable);
         Point point = spatialMappingService.toPoint(longitude, latitude);
-        Page<ProjectSearchCard> results = projectRepository.searchByLocation(point, radiusMeters, pageable);
+        Page<ProjectSearchCard> results = projectRepository.searchByLocation(point, radiusMeters, effectivePageable);
+
         return includeCoordinates ? results : results.map(ProjectSearchCard::withoutCoordinates);
     }
+
+
+    private @NonNull Pageable normalizePageable(@Nullable Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return Pageable.from(0, PageRequests.DEFAULT_PAGE_SIZE);
+        }
+        int cappedSize = Math.min(pageable.getSize(), PageRequests.MAX_PAGE_SIZE);
+        if (!pageable.getSort().getOrderBy().isEmpty() || cappedSize != pageable.getSize()) {
+            return Pageable.from(pageable.getNumber(), cappedSize);
+        }
+        return pageable;
+    }
+
 
     /**
      * Endpoint for Regional Admins to approve a pending project.
