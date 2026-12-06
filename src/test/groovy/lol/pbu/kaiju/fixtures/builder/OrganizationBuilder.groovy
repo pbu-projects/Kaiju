@@ -7,6 +7,7 @@ import lol.pbu.kaiju.repository.OrganizationRepository
 import net.datafaker.Faker
 
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 class OrganizationBuilder {
@@ -91,6 +92,20 @@ class OrganizationBuilder {
 
     OrganizationBuilder withVerificationExpiresAt(OffsetDateTime verificationExpiresAt) {
         this.verificationExpiresAt = verificationExpiresAt
+        return this
+    }
+
+    OrganizationBuilder withRestrictedMode(String orgMode) {
+        switch (orgMode.toLowerCase()) {
+            case "private" -> asPrivate().verified()
+            case "unverified" -> asPublic().unverified()
+            case "pending_review" -> asPublic().withVerificationStatus(VerificationStatus.PENDING_REVIEW)
+            case "suspended" -> asPublic().withVerificationStatus(VerificationStatus.SUSPENDED)
+            case "revoked" -> asPublic().withVerificationStatus(VerificationStatus.REVOKED)
+            case "expired" -> asPublic().verified()
+                    .withVerificationExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(10))
+            default -> throw new IllegalArgumentException("Unknown orgMode: ${orgMode}")
+        }
         return this
     }
 
