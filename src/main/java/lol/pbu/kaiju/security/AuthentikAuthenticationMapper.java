@@ -16,17 +16,21 @@ import lol.pbu.kaiju.service.UserService;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 @Named("authentik")
 @Singleton
 @ExecuteOn(TaskExecutors.VIRTUAL)
 public class AuthentikAuthenticationMapper implements OpenIdAuthenticationMapper {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AuthentikAuthenticationMapper.class);
 
     private final UserService userService;
     private final IdentityProviderRoleMapper identityProviderRoleMapper;
@@ -48,25 +52,37 @@ public class AuthentikAuthenticationMapper implements OpenIdAuthenticationMapper
             return Publishers.just(AuthenticationResponse.failure("No email present in OpenID claims"));
         }
 
-        Object emailVerifiedObj = openIdClaims.get("email_verified");
-        boolean isVerified = Boolean.TRUE.equals(emailVerifiedObj)
-                || (emailVerifiedObj instanceof String s && "true".equalsIgnoreCase(s.trim()));
-        if (!isVerified) {
+        if (!ClaimExtractor.isEmailVerified(openIdClaims.get("email_verified"))) {
             return Publishers.just(AuthenticationResponse.failure("Email is not verified in OpenID claims"));
         }
 
+        Optional<String> issuerOpt = ClaimExtractor.extractTextClaim(openIdClaims.get("iss"), ClaimExtractor.MAX_ISSUER_LENGTH);
+        if (issuerOpt.isEmpty()) {
+            return Publishers.just(AuthenticationResponse.failure("Missing or invalid issuer in OpenID claims"));
+        }
+
+        Optional<String> subjectOpt = ClaimExtractor.extractTextClaim(openIdClaims.get("sub"), ClaimExtractor.MAX_SUBJECT_LENGTH);
+        if (subjectOpt.isEmpty()) {
+            return Publishers.just(AuthenticationResponse.failure("Missing or invalid subject in OpenID claims"));
+        }
+
+        String issuer = issuerOpt.get();
+        String subject = subjectOpt.get();
         String canonicalEmail = email.toLowerCase(Locale.ROOT).trim();
         Object groupsObj = openIdClaims.get(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY);
         UserRole initialRole = identityProviderRoleMapper.resolveRoleFromGroupObject(groupsObj);
-        User user = userService.provisionOrGetUser(canonicalEmail, initialRole);
 
-        // Map database role to Micronaut Security Context
+        User user;
+        try {
+            user = userService.provisionOrGetUser(issuer, subject, canonicalEmail, initialRole);
+        } catch (Exception e) {
+            LOG.warn("Failed to provision or authenticate user for issuer {}", issuer, e);
+            String message = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : "Authentication failed";
+            return Publishers.just(AuthenticationResponse.failure(message));
+        }
+
         // Using the user's UUID as the principal name is best practice since emails can change
-        List<String> roles = new ArrayList<>();
-        roles.add(user.role().name());
-        user.role().getPermissions().stream()
-                .map(Permission::getClaim)
-                .forEach(roles::add);
+        List<String> roles = ClaimExtractor.buildRoleClaims(user);
 
         Map<String, Object> attributes = new LinkedHashMap<>();
         attributes.put("email", user.email());

@@ -88,6 +88,7 @@ public class DefaultOrganizationService implements OrganizationService {
     @NonNull
     public Organization createOrganization(@NonNull Organization organization, @NonNull UUID creatorUserId) {
         userRepository.findById(creatorUserId)
+                .filter(user -> !user.isDeleted())
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED, "Creator user not found"));
 
         if (organization.parentId() != null && !organizationRepository.existsById(organization.parentId())) {

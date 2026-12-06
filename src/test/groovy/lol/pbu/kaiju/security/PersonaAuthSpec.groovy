@@ -437,13 +437,28 @@ class PersonaAuthSpec extends Specification {
         }
     }
 
+    private static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
+
+    private static OpenIdClaims claimsFor(String email, String subject) {
+        return [
+                getEmail  : { -> email },
+                getIssuer : { -> TEST_ISSUER },
+                getSubject: { -> subject },
+                get       : { String k ->
+                    switch (k) {
+                        case "email_verified": return true
+                        case "iss": return TEST_ISSUER
+                        case "sub": return subject
+                        default: return null
+                    }
+                }
+        ] as OpenIdClaims
+    }
+
     @Unroll
     def "Authentik mapper authenticates persona '#persona.displayName' and assigns correct claims"() {
         given: "an OpenID token containing the persona email"
-        OpenIdClaims claims = [
-                getEmail: { -> persona.email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(persona.email, persona.id.toString())
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "AuthentikAuthenticationMapper processes the login"
@@ -474,10 +489,7 @@ class PersonaAuthSpec extends Specification {
         assert !userRepository.findByEmail(jenny.email).isPresent(): "Jenny should not initially exist in DB"
 
         and: "an incoming token for Jenny"
-        OpenIdClaims claims = [
-                getEmail: { -> jenny.email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(jenny.email, jenny.id.toString())
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the Authentik mapper processes Jenny's initial login"

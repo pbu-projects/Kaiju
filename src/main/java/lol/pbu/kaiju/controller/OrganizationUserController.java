@@ -69,6 +69,7 @@ public class OrganizationUserController {
     @Post
     public OrganizationUser addOrganizationUser(@Valid @Body CreateOrganizationUserRequest request, Principal principal) {
         verifyOrgAdminAuthority(principal, request.organizationId());
+        authorizationService.requireActiveUser(request.userId());
         OrganizationUserId id = new OrganizationUserId(request.userId(), request.organizationId());
         return organizationUserRepository.save(new OrganizationUser(id, request.role()));
     }
@@ -81,6 +82,7 @@ public class OrganizationUserController {
             Principal principal
     ) {
         verifyOrgAdminAuthority(principal, organizationId);
+        authorizationService.requireActiveUser(userId);
         long updatedCount = organizationUserRepository.updateRole(userId, organizationId, request.role());
         if (updatedCount == 0) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, "Organization user not found");

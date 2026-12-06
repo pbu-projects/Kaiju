@@ -38,6 +38,7 @@ import java.net.http.HttpRequest as JavaHttpRequest
 import java.net.http.HttpResponse as JavaHttpResponse
 import java.nio.charset.StandardCharsets
 
+@Property(name = "datasources.default.url", value = "jdbc:tc:postgis:15-3.5:///volunteer_monster_oidc?TC_DAEMON=false")
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.token.jwt.enabled", value = "true")
 @Property(name = "micronaut.security.token.jwt.signatures.secret.generator.secret", value = "pleaseChangeThisSecretForANewOne32Bits")
@@ -194,15 +195,19 @@ class AuthentikOidcIntegrationSpec extends Specification {
         !valid
     }
 
-    private String signHmacJwt(Date issueTime, Date expirationTime) {
+    private static final String SYNTHETIC_ADMIN_EMAIL = "synthetic.hmac.admin@kaiju.local"
+    private static final String SYNTHETIC_ADMIN_SUBJECT = "synthetic-hmac-admin-sub"
+
+    private String signHmacJwt(Date issueTime, Date expirationTime, String issuer = authentikDriver.issuer, String audience = authentikDriver.clientId) {
         byte[] secretBytes = "pleaseChangeThisSecretForANewOne32Bits".getBytes(StandardCharsets.UTF_8)
         MACSigner signer = new MACSigner(secretBytes)
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .issuer(authentikDriver.issuer)
-                .audience(authentikDriver.clientId)
-                .subject("sarah.admin1@kaiju.local")
-                .claim("email", "sarah.admin1@kaiju.local")
+                .issuer(issuer)
+                .audience(audience)
+                .subject(SYNTHETIC_ADMIN_SUBJECT)
+                .claim("email", SYNTHETIC_ADMIN_EMAIL)
                 .claim("email_verified", true)
+                .claim("groups", ["Kaiju Global Admins"])
                 .issueTime(issueTime)
                 .expirationTime(expirationTime)
                 .build()
@@ -235,23 +240,20 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
         then: "access is granted with 200 OK, proving rejection was due to expiration rather than key trust"
         response.status == HttpStatus.OK
+
+        cleanup:
+        userRepository.findByEmail(SYNTHETIC_ADMIN_EMAIL).ifPresent { userRepository.removeById(it.id()) }
     }
 
     def "HTTP requests with untrusted or mismatched issuer token return 401 Unauthorized"() {
         given: "a cryptographically valid HMAC-signed token issued by an untrusted issuer"
-        byte[] secretBytes = "pleaseChangeThisSecretForANewOne32Bits".getBytes(StandardCharsets.UTF_8)
-        def signer = new MACSigner(secretBytes)
-        JWTClaimsSet untrustedClaims = new JWTClaimsSet.Builder()
-                .issuer("http://untrusted-idp.example.com/application/o/evil/")
-                .audience(authentikDriver.clientId)
-                .subject("sarah.admin1@kaiju.local")
-                .claim("email", "sarah.admin1@kaiju.local")
-                .claim("email_verified", true)
-                .expirationTime(new Date(System.currentTimeMillis() + 60000))
-                .build()
-        SignedJWT untrustedJWT = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), untrustedClaims)
-        untrustedJWT.sign(signer)
-        String untrustedToken = untrustedJWT.serialize()
+        long nowMillis = System.currentTimeMillis()
+        String untrustedToken = signHmacJwt(
+                new Date(nowMillis),
+                new Date(nowMillis + 60000),
+                "http://untrusted-idp.example.com/application/o/evil/",
+                authentikDriver.clientId
+        )
 
         when: "calling a secured endpoint with the untrusted issuer token"
         client.exchange(
@@ -264,17 +266,7 @@ class AuthentikOidcIntegrationSpec extends Specification {
         ex.status == HttpStatus.UNAUTHORIZED
 
         when: "calling the same secured endpoint with a token signed with the identical HMAC key but a trusted issuer"
-        JWTClaimsSet validClaims = new JWTClaimsSet.Builder()
-                .issuer(authentikDriver.issuer)
-                .audience(authentikDriver.clientId)
-                .subject("sarah.admin1@kaiju.local")
-                .claim("email", "sarah.admin1@kaiju.local")
-                .claim("email_verified", true)
-                .expirationTime(new Date(System.currentTimeMillis() + 60000))
-                .build()
-        SignedJWT validJWT = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), validClaims)
-        validJWT.sign(signer)
-        String validToken = validJWT.serialize()
+        String validToken = signHmacJwt(new Date(nowMillis), new Date(nowMillis + 60000))
 
         def response = client.exchange(
                 HttpRequest.GET("/organizations")
@@ -283,23 +275,20 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
         then: "access is granted with 200 OK, confirming signature verification passed and rejection was due to issuer claim validation"
         response.status == HttpStatus.OK
+
+        cleanup:
+        userRepository.findByEmail(SYNTHETIC_ADMIN_EMAIL).ifPresent { userRepository.removeById(it.id()) }
     }
 
     def "HTTP requests with untrusted or mismatched audience token return 401 Unauthorized"() {
         given: "a cryptographically valid HMAC-signed token intended for a different audience"
-        byte[] secretBytes = "pleaseChangeThisSecretForANewOne32Bits".getBytes(StandardCharsets.UTF_8)
-        def signer = new MACSigner(secretBytes)
-        JWTClaimsSet untrustedAudienceClaims = new JWTClaimsSet.Builder()
-                .issuer(authentikDriver.issuer)
-                .audience("untrusted-audience-client")
-                .subject("sarah.admin1@kaiju.local")
-                .claim("email", "sarah.admin1@kaiju.local")
-                .claim("email_verified", true)
-                .expirationTime(new Date(System.currentTimeMillis() + 60000))
-                .build()
-        SignedJWT untrustedAudienceJWT = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), untrustedAudienceClaims)
-        untrustedAudienceJWT.sign(signer)
-        String untrustedAudienceToken = untrustedAudienceJWT.serialize()
+        long nowMillis = System.currentTimeMillis()
+        String untrustedAudienceToken = signHmacJwt(
+                new Date(nowMillis),
+                new Date(nowMillis + 60000),
+                authentikDriver.issuer,
+                "untrusted-audience-client"
+        )
 
         when: "calling a secured endpoint with the mismatched audience token"
         client.exchange(
@@ -422,6 +411,9 @@ class AuthentikOidcIntegrationSpec extends Specification {
 
         then: "access is granted and returns 200 OK"
         response.status == HttpStatus.OK
+
+        cleanup:
+        userRepository.findByEmail(aliceEmail).ifPresent { userRepository.removeById(it.id()) }
     }
 
     def "unauthenticated requests to protected endpoints return 401 Unauthorized"() {

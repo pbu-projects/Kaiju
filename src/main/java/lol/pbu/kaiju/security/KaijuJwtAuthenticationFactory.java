@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.text.ParseException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -55,15 +54,24 @@ public class KaijuJwtAuthenticationFactory extends DefaultJwtAuthenticationFacto
                 return Optional.empty();
             }
 
-            Object emailVerifiedObj = claims.get("email_verified");
-            boolean isVerified = Boolean.TRUE.equals(emailVerifiedObj)
-                    || (emailVerifiedObj instanceof String s && "true".equalsIgnoreCase(s.trim()));
-            if (!isVerified) {
+            if (!ClaimExtractor.isEmailVerified(claims.get("email_verified"))) {
                 LOG.warn("Rejecting JWT: email is not verified or verification claim is missing for {}", email);
                 return Optional.empty();
             }
 
-            return authenticateUser(email, claims);
+            Optional<String> issuerOpt = ClaimExtractor.extractTextClaim(claims.get("iss"), ClaimExtractor.MAX_ISSUER_LENGTH);
+            if (issuerOpt.isEmpty()) {
+                LOG.warn("Rejecting JWT: missing or invalid iss claim");
+                return Optional.empty();
+            }
+
+            Optional<String> subjectOpt = ClaimExtractor.extractTextClaim(claims.get("sub"), ClaimExtractor.MAX_SUBJECT_LENGTH);
+            if (subjectOpt.isEmpty()) {
+                LOG.warn("Rejecting JWT: missing or invalid sub claim");
+                return Optional.empty();
+            }
+
+            return authenticateUser(issuerOpt.get(), subjectOpt.get(), email, claims);
         } catch (ParseException e) {
             LOG.error("Failed to parse JWT claims when creating authentication", e);
             return Optional.empty();
@@ -71,16 +79,17 @@ public class KaijuJwtAuthenticationFactory extends DefaultJwtAuthenticationFacto
     }
 
     @NonNull
-    private Optional<Authentication> authenticateUser(@NonNull String email, @NonNull Map<String, Object> claims) {
+    private Optional<Authentication> authenticateUser(
+            @NonNull String issuer,
+            @NonNull String subject,
+            @NonNull String email,
+            @NonNull Map<String, Object> claims
+    ) {
         try {
             String canonicalEmail = email.toLowerCase(Locale.ROOT).trim();
             UserRole initialRole = identityProviderRoleMapper.resolveRoleFromClaims(claims);
-            User user = userService.provisionOrGetUser(canonicalEmail, initialRole);
-            List<String> roles = new ArrayList<>();
-            roles.add(user.role().name());
-            user.role().getPermissions().stream()
-                    .map(Permission::getClaim)
-                    .forEach(roles::add);
+            User user = userService.provisionOrGetUser(issuer, subject, canonicalEmail, initialRole);
+            List<String> roles = ClaimExtractor.buildRoleClaims(user);
             return Optional.of(Authentication.build(
                     user.id().toString(),
                     roles,

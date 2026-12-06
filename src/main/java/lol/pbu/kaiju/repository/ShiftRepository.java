@@ -74,11 +74,13 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     );
 
     @Query("""
-            SELECT shift_id, COUNT(*) AS count
-            FROM shift_signups
-            WHERE shift_id IN (:shiftIds)
-              AND status IN ('REGISTERED', 'ATTENDED')
-            GROUP BY shift_id
+            SELECT ss.shift_id, COUNT(*) AS count
+            FROM shift_signups ss
+            INNER JOIN users u ON u.id = ss.user_id
+            WHERE ss.shift_id IN (:shiftIds)
+              AND ss.status IN ('REGISTERED', 'ATTENDED')
+              AND u.deleted_at IS NULL
+            GROUP BY ss.shift_id
             """)
     List<ShiftSignupCount> countActiveSignupsByShiftIds(@NonNull List<UUID> shiftIds);
 

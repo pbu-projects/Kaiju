@@ -1200,17 +1200,23 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         createEx.status == HttpStatus.FORBIDDEN
     }
 
-    def "UserService updateUser throws FORBIDDEN for standard user"() {
-        given: "two standard users"
-        def alice = saveUser(UserRole.STANDARD_USER)
-        def bob = saveUser(UserRole.STANDARD_USER)
+    @Unroll
+    def "UserService updateUser throws FORBIDDEN when standard user updates #scenario"() {
+        given: "standard users"
+        def actor = saveUser(UserRole.STANDARD_USER)
+        def target = selfUpdate ? actor : saveUser(UserRole.STANDARD_USER)
 
-        when: "bob tries to update alice"
-        userService.updateUser(alice.id(), new User(alice.id(), "hacked@example.com", null, null), bob.id())
+        when: "the standard user tries to update email"
+        userService.updateUser(target.id(), new User(target.id(), "hacked@example.com", null, null), actor.id())
 
         then: "FORBIDDEN is thrown"
         HttpStatusException updateEx = thrown()
         updateEx.status == HttpStatus.FORBIDDEN
+
+        where:
+        scenario       | selfUpdate
+        "another user" | false
+        "own account"  | true
     }
 
     def "UserService deleteUser throws FORBIDDEN for standard user"() {

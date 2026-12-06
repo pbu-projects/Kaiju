@@ -111,6 +111,29 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             html.contains("Related: Open Door &amp; Regional Nearby")
             html.contains("nominatim.openstreetmap.org/search")
             html.contains("/projects/search-by-location")
+            html.contains('<script src="/js/projects.js" defer></script>')
+            !html.contains("onclick=")
+            !html.contains("onsubmit=")
+            !html.contains("onkeydown=")
+        }
+    }
+
+    def "anonymous visitor loads external projects script with safe popup DOM builders"() {
+        when: "an anonymous visitor requests GET /js/projects.js"
+        HttpResponse<String> response = client.exchange(
+                HttpRequest.GET("/js/projects.js"),
+                String
+        )
+        String script = response.body()
+
+        then: "it returns 200 OK with safe DOM popup builders and no window.activeResets"
+        verifyAll {
+            response.status == HttpStatus.OK
+            script != null
+            script.contains("updateMapMarkers")
+            script.contains("createElement")
+            script.contains("textContent")
+            !script.contains("window.activeResets")
         }
     }
 
