@@ -3376,5 +3376,13 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
         where:
         orgMode << ["private", "SUSPENDED", "REVOKED"]
-    }
+
+
+        def "SEARCH | should cap oversized page size"() {
+        when:
+        def result = projectController.searchByLocation(0, 0, 1000, false, Pageable.from(0, 500))
+
+        then:
+        result.pageable.size == PageRequests.MAX_PAGE_SIZE
+        }
 }
