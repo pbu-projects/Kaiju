@@ -10,6 +10,14 @@ import io.micronaut.http.filter.ServerFilterChain;
 import io.micronaut.http.filter.ServerFilterPhase;
 import org.reactivestreams.Publisher;
 
+/**
+ * Adds browser security headers to every HTTP response.
+ *
+ * <p>Sets {@code X-Content-Type-Options}, {@code X-Frame-Options}, {@code Referrer-Policy}, and a
+ * <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">Content-Security-Policy</a>
+ * that only allows scripts, styles, fonts, images, and API calls from our own
+ * site and the trusted map and font hosts we use.
+ */
 @Filter(Filter.MATCH_ALL_PATTERN)
 public class SecurityHeadersFilter implements HttpServerFilter {
 

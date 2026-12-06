@@ -49,17 +49,21 @@ class UserServiceConcurrencySpec extends BaseControllerSpec {
         CyclicBarrier startGate = new CyclicBarrier(actions.size())
         try (def executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<Map>> futures = actions.collect { Closure<User> action ->
-                executor.submit({ ->
-                    startGate.await()
-                    try {
-                        return [user: action.call(), error: null]
-                    } catch (Throwable t) {
-                        return [user: null, error: t]
-                    }
-                } as Callable<Map>)
+                executor.submit(toConcurrentTask(startGate, action))
             }
             return futures.collect { it.get() }
         }
+    }
+
+    private Callable<Map> toConcurrentTask(CyclicBarrier startGate, Closure<User> action) {
+        return { ->
+            startGate.await()
+            try {
+                return [user: action.call(), error: null]
+            } catch (Throwable t) {
+                return [user: null, error: t]
+            }
+        } as Callable<Map>
     }
 
     private List<User> runConcurrently(int concurrency, Closure<User> action) {

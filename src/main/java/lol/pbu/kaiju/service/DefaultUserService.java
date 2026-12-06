@@ -162,12 +162,7 @@ public class DefaultUserService implements UserService {
     ) {
         String canonicalIssuer = requireValidClaim(issuer, MAX_ISSUER_LENGTH, "Issuer");
         String canonicalSubject = requireValidClaim(subject, MAX_SUBJECT_LENGTH, "Subject");
-        String canonicalEmail = requireValidClaim(
-                email != null ? canonicalizeEmail(email) : null,
-                MAX_EMAIL_LENGTH,
-                "Email"
-        );
-        UserRole safeRole = initialRole != null ? initialRole : UserRole.STANDARD_USER;
+        String canonicalEmail = requireValidEmail(email);
 
         Optional<User> byIdentity = userRepository.findByIssuerAndSubject(canonicalIssuer, canonicalSubject);
         if (byIdentity.isPresent()) {
@@ -183,7 +178,7 @@ public class DefaultUserService implements UserService {
                 canonicalIssuer,
                 canonicalSubject,
                 canonicalEmail,
-                safeRole,
+                defaultRoleIfNull(initialRole),
                 OffsetDateTime.now(ZoneOffset.UTC)
         );
         try {
@@ -269,6 +264,17 @@ public class DefaultUserService implements UserService {
             return bindOrRejectExistingEmailUser(byEmail.get(), canonicalIssuer, canonicalSubject);
         }
         throw new IllegalStateException("User record could not be found after unique violation on email: " + canonicalEmail, cause);
+    }
+
+    private String requireValidEmail(@Nullable String email) {
+        if (email == null) {
+            return requireValidClaim(null, MAX_EMAIL_LENGTH, "Email");
+        }
+        return requireValidClaim(canonicalizeEmail(email), MAX_EMAIL_LENGTH, "Email");
+    }
+
+    private UserRole defaultRoleIfNull(@Nullable UserRole initialRole) {
+        return initialRole != null ? initialRole : UserRole.STANDARD_USER;
     }
 
     private String requireValidClaim(@Nullable String value, int maxLength, String fieldName) {
