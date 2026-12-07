@@ -32,7 +32,7 @@ jobs:
         uses: gradle/actions/setup-gradle@6cfc8b8e8bb586cc164bef1c478c1eea3a4d6a19 # v4.4.2
 
       - name: Validate Markdown Structure & Links
-        run: ./gradlew validateMarkdown --no-daemon
+        run: bash scripts/check.sh markdown
 
       - name: Run Lychee Link Checker
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0

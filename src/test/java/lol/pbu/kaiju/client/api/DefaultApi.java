@@ -38,7 +38,7 @@ import lol.pbu.kaiju.client.model.CursoredPageOrganizationUser;
 import lol.pbu.kaiju.client.model.CursoredPageProject;
 import lol.pbu.kaiju.client.model.CursoredPageProjectAuditLog;
 import lol.pbu.kaiju.client.model.CursoredPageRegionUser;
-import lol.pbu.kaiju.client.model.CursoredPageShift;
+import lol.pbu.kaiju.client.model.CursoredPageShiftView;
 import lol.pbu.kaiju.client.model.CursoredPageTag;
 import lol.pbu.kaiju.client.model.CursoredPageUser;
 import lol.pbu.kaiju.client.model.CursoredPageable;
@@ -53,8 +53,10 @@ import lol.pbu.kaiju.client.model.PageProjectSearchCard;
 import lol.pbu.kaiju.client.model.Pageable;
 import lol.pbu.kaiju.client.model.Project;
 import lol.pbu.kaiju.client.model.ProjectAuditLog;
+import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.Shift;
+import lol.pbu.kaiju.client.model.ShiftView;
 import lol.pbu.kaiju.client.model.Tag;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.UpdateAdministrativeRegionRequest;
@@ -554,6 +556,21 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Returns location details grouped with their schedules for a project.}
+     * Returns location details grouped with their schedules for a project.
+     *
+     * @param id the project ID (required)
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime \\>= now) (optional, default to false)
+     *
+     * @return location details and schedules for the project, or empty if not found or hidden (status code 200)
+     */
+    @Get("/projects/{id}/locations")
+    ProjectLocationsView getProjectLocations(
+        @PathVariable("id") @NotNull UUID id,
+        @QueryValue(value = "upcomingOnly", defaultValue = "false") @Nullable Boolean upcomingOnly
+    );
+
+    /**
      * getProjects
      *
      * @param title (optional)
@@ -603,19 +620,21 @@ public interface DefaultApi {
      * @return getShift 200 response (status code 200)
      */
     @Get("/shifts/{id}")
-    Shift getShift(
+    ShiftView getShift(
         @PathVariable("id") @NotNull UUID id
     );
 
     /**
      * getShifts
      *
+     * @param projectId (optional)
      * @param pageable (optional)
      *
      * @return getShifts 200 response (status code 200)
      */
     @Get("/shifts")
-    CursoredPageShift getShifts(
+    CursoredPageShiftView getShifts(
+        @QueryValue("projectId") @Nullable UUID projectId,
         @QueryValue("pageable") @Nullable @Valid CursoredPageable pageable
     );
 
@@ -704,13 +723,14 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Searches active projects by their closest location coordinates within a given radius.}
-     * Searches active projects by their closest location coordinates within a given radius. Each project is returned only once, representing its closest location within range.
+     * {@summary Searches active projects by their closest location within a given radius.}
+     * Searches active projects by their closest location within a given radius. Each project is returned once, using its closest location in range.
      *
-     * @param longitude the longitude of the center point (required)
-     * @param latitude the latitude of the center point (required)
+     * @param longitude the longitude of the search center (required)
+     * @param latitude the latitude of the search center (required)
      * @param radiusMeters the search radius in meters (required)
      * @param pageable pagination information (required)
+     * @param includeCoordinates whether to include location coordinates on each result (optional, default to false)
      *
      * @return a page of project search cards sorted by distance (status code 200)
      */
@@ -719,7 +739,8 @@ public interface DefaultApi {
         @QueryValue("longitude") @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
         @QueryValue("latitude") @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
         @QueryValue("radiusMeters") @NotNull @DecimalMin(value = "0", inclusive = false) @DecimalMax("500000") Double radiusMeters,
-        @QueryValue("pageable") @NotNull @Valid Pageable pageable
+        @QueryValue("pageable") @NotNull @Valid Pageable pageable,
+        @QueryValue(value = "includeCoordinates", defaultValue = "false") @Nullable Boolean includeCoordinates
     );
 
     /**
@@ -915,8 +936,8 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Updates an existing tag by its ID after validating that it exists.}
-     * Updates an existing tag by its ID after validating that it exists. Restricted to platform administrators and regional managers. Throws 404 NOT_FOUND if the tag does not exist.
+     * {@summary Updates an existing tag by its ID.}
+     * Updates an existing tag by its ID. Restricted to platform administrators and regional managers. Throws 404 NOT_FOUND if the tag does not exist.
      *
      * @param id the ID of the tag to update (required)
      * @param updateTagRequest the updated tag details (required)

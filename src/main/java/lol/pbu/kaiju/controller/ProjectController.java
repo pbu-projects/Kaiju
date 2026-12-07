@@ -32,6 +32,7 @@ import lol.pbu.kaiju.dto.CreateProjectRequest;
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest;
 import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
+import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.repository.ProjectRepository;
@@ -115,6 +116,25 @@ public class ProjectController {
         return projectOpt;
     }
 
+    /**
+     * Returns location details grouped with their schedules for a project.
+     *
+     * @param id           the project ID
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime >= now)
+     * @param principal    optional caller identity
+     * @return location details and schedules for the project, or empty if not found or hidden
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/{id}/locations")
+    public Optional<ProjectLocationsView> getProjectLocations(
+            @PathVariable UUID id,
+            @QueryValue(defaultValue = "false") boolean upcomingOnly,
+            @Nullable Principal principal
+    ) {
+        UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
+        return projectService.getProjectLocations(id, upcomingOnly, userId);
+    }
+
     @Post
     public Project addProject(@Valid @Body CreateProjectRequest request, Principal principal) {
         Organization org = request.organizationId() != null
@@ -182,13 +202,14 @@ public class ProjectController {
     }
 
     /**
-     * Searches active projects by their closest location coordinates within a given radius.
-     * Each project is returned only once, representing its closest location within range.
+     * Searches active projects by their closest location within a given radius.
+     * Each project is returned once, using its closest location in range.
      *
-     * @param longitude    the longitude of the center point
-     * @param latitude     the latitude of the center point
-     * @param radiusMeters the search radius in meters
-     * @param pageable     pagination information
+     * @param longitude          the longitude of the search center
+     * @param latitude           the latitude of the search center
+     * @param radiusMeters       the search radius in meters
+     * @param includeCoordinates whether to include location coordinates on each result
+     * @param pageable           pagination information
      * @return a page of project search cards sorted by distance
      */
     @Secured(IS_ANONYMOUS)
@@ -197,10 +218,12 @@ public class ProjectController {
             @QueryValue @Min(-180) @Max(180) double longitude,
             @QueryValue @Min(-90) @Max(90) double latitude,
             @QueryValue @Positive @Max(500000) double radiusMeters,
+            @QueryValue(defaultValue = "false") boolean includeCoordinates,
             @Valid Pageable pageable
     ) {
         Point point = spatialMappingService.toPoint(longitude, latitude);
-        return projectRepository.searchByLocation(point, radiusMeters, pageable);
+        Page<ProjectSearchCard> results = projectRepository.searchByLocation(point, radiusMeters, pageable);
+        return includeCoordinates ? results : results.map(ProjectSearchCard::withoutCoordinates);
     }
 
     /**
@@ -229,7 +252,8 @@ public class ProjectController {
                         loc.postalCode(),
                         loc.countryCode(),
                         spatialMappingService.toPoint(loc.longitude(), loc.latitude()),
-                        loc.timezone()
+                        loc.timezone(),
+                        loc.accessibilityNotes()
                 ))
                 .toList();
     }

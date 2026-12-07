@@ -91,6 +91,67 @@ class LocationSpec extends Specification {
             countryCode() == "US"
             geom() == point
             timezone() == "America/Denver"
+            accessibilityNotes() == null
+        }
+    }
+
+    def "positive testing | forCreation and withUpdatedDetails normalize and preserve accessibilityNotes"() {
+        given: "a location created with padded accessibility notes"
+        def point = createPoint()
+        def created = Location.forCreation(
+                "Accessible Hub",
+                "789 Broadway",
+                "Denver",
+                "CO",
+                "80203",
+                "US",
+                point,
+                "America/Denver",
+                "  Step-free ramp at east entrance  "
+        ).withId(UUID.randomUUID())
+
+        when: "creating with the eight-parameter forCreation overload and updating with eight-parameter withUpdatedDetails"
+        def eightArgCreated = Location.forCreation(
+                "Basic Hub",
+                "100 Main St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                point,
+                "America/Denver"
+        )
+        def preserved = created.withUpdatedDetails(
+                "Accessible Hub Updated",
+                "789 Broadway",
+                "Denver",
+                "CO",
+                "80203",
+                "US",
+                point,
+                "America/Denver"
+        )
+
+        and: "updating details with blank accessibility notes"
+        def cleared = created.withUpdatedDetails(
+                "Accessible Hub",
+                "789 Broadway",
+                "Denver",
+                "CO",
+                "80203",
+                "US",
+                point,
+                "America/Denver",
+                "   "
+        )
+
+        then: "created notes are trimmed, eight-arg overloads default to null or preserve existing notes, and blank update clears notes"
+        verifyAll {
+            created.accessibilityNotes() == "Step-free ramp at east entrance"
+            eightArgCreated.accessibilityNotes() == null
+            preserved.name() == "Accessible Hub Updated"
+            preserved.accessibilityNotes() == "Step-free ramp at east entrance"
+            cleared.accessibilityNotes() == null
         }
     }
 }

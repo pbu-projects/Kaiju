@@ -96,6 +96,7 @@ public class RegionUserController {
     @Post
     public RegionUser addRegionUser(@Valid @Body CreateRegionUserRequest request, Principal principal) {
         verifyRegionDirectorAuthority(principal, request.regionId());
+        authorizationService.requireActiveUser(request.userId());
         RegionUserId id = new RegionUserId(request.userId(), request.regionId());
         return regionUserRepository.save(new RegionUser(id, request.role()));
     }
@@ -119,6 +120,7 @@ public class RegionUserController {
             Principal principal
     ) {
         verifyRegionDirectorAuthority(principal, regionId);
+        authorizationService.requireActiveUser(userId);
         long updatedCount = regionUserRepository.updateRole(userId, regionId, request.role());
         if (updatedCount == 0) {
             throw new HttpStatusException(NOT_FOUND, "Region user not found");

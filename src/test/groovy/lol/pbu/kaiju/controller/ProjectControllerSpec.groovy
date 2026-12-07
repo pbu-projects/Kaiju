@@ -19,8 +19,10 @@ import lol.pbu.kaiju.dto.ProjectLocationRequest
 import lol.pbu.kaiju.dto.UpdateProjectRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.AuditAction
+import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
@@ -911,155 +913,142 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     /********** SEARCH BY LOCATION Tests **********/
 
-    def "SEARCH BY LOCATION | should successfully query projects by location point, returning closest locations first"() {
-        given: "seed the database with test organization, projects, locations (closest to furthest), and active shifts"
-        def org = dataBuilder.organization().withName("Distance Test Org").asPublic().persist()
-
-        def projA = dataBuilder.project().forOrg(org).withTitle("Project A").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projB = dataBuilder.project().forOrg(org).withTitle("Project B").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projC = dataBuilder.project().forOrg(org).withTitle("Project C").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projD = dataBuilder.project().forOrg(org).withTitle("Project D").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-        def projE = dataBuilder.project().forOrg(org).withTitle("Project E").withDescription("Description with at least twenty characters here.").withType(STANDARD).withStatus(ACTIVE).persist()
-
-        def locA1 = dataBuilder.location().withName('Location A1').withAddressLine('123 Closest St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.7572).persist()
-        def locB1 = dataBuilder.location().withName('Location B1').withAddressLine('456 Second St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.7842).persist()
-        def locA2 = dataBuilder.location().withName('Location A2').withAddressLine('789 Third St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8292).persist()
-        def locE1 = dataBuilder.location().withName('Location E1').withAddressLine('101 Fourth St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8472).persist()
-        def locC1 = dataBuilder.location().withName('Location C1').withAddressLine('202 Fifth St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 39.8742).persist()
-        def locA3 = dataBuilder.location().withName('Location A3').withAddressLine('303 Far St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 40.1892).persist()
-        def locD1 = dataBuilder.location().withName('Location D1').withAddressLine('404 Far St').withCity('Denver').withCountryCode('US').atPoint(-104.9903, 40.1892).persist()
-
-        dataBuilder.addProjectLocation(projA, locA1)
-        dataBuilder.addProjectLocation(projA, locA2)
-        dataBuilder.addProjectLocation(projA, locA3)
-        dataBuilder.addProjectLocation(projB, locB1)
-        dataBuilder.addProjectLocation(projE, locE1)
-        dataBuilder.addProjectLocation(projC, locC1)
-        dataBuilder.addProjectLocation(projD, locD1)
-
+    private List<Map> createSearchProjects(Map shared = [:], List<Map> specs) {
+        Organization org = (shared.org ?: dataBuilder.organization()
+                .withName("Search Org ${faker.number().digits(5)}")
+                .asPublic()
+                .persist()) as Organization
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        dataBuilder.shift().forProject(projA).atLocation(locA1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projA).atLocation(locA2).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projA).atLocation(locA3).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projB).atLocation(locB1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projE).atLocation(locE1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projC).atLocation(locC1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-        dataBuilder.shift().forProject(projD).atLocation(locD1).withTimes(now.plusDays(1), now.plusDays(1).plusHours(2)).persist()
-
-        when: "searching projects by location via HTTP GET with 20km radius"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", -104.9903)
-                .queryParam("latitude", 39.7392)
-                .queryParam("radiusMeters", 20000.0)
-                .queryParam("size", 100)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
-
-        then: "only active projects in range are returned sorted by closest location, with no duplicates per project"
-        List items = response.body().content as List
-        List testResults = items.findAll { (it.projectId as String) in [projA.id(), projB.id(), projC.id(), projD.id(), projE.id()].collect { it.toString() } }
-        verifyAll {
-            response.status == HttpStatus.OK
-            testResults.size() == 4
-            testResults[0].projectId == projA.id().toString()
-            testResults[1].projectId == projB.id().toString()
-            testResults[2].projectId == projE.id().toString()
-            testResults[3].projectId == projC.id().toString()
+        specs.collect { Map spec ->
+            Project project = dataBuilder.project()
+                    .forOrg(org)
+                    .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
+                    .withDescription("Description with at least twenty characters here.")
+                    .withType(STANDARD)
+                    .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
+                    .persist()
+            List sites = spec.sites ?: []
+            List locations = sites.collect { Map site ->
+                def loc = dataBuilder.location()
+                        .withName((site.name ?: "Site") as String)
+                        .atPoint(site.lon as double, site.lat as double)
+                        .persist()
+                dataBuilder.addProjectLocation(project, loc)
+                boolean activeShift = site.active != null ? site.active : true
+                OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
+                OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
+                dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, end).persist()
+                loc
+            }
+            [project: project, locations: locations, sites: sites]
         }
     }
 
-    @Unroll
-    def "SEARCH BY LOCATION | should handle project status #status and shift active state #shiftActive"() {
-        given: "seed the database with test organization, project statuses, and shift time configurations"
-        def org = dataBuilder.organization().withName("Status Test Org").asPublic().persist()
-
-        def projA = dataBuilder.project()
-                .forOrg(org)
-                .withTitle("Project A")
-                .withDescription("Description with at least twenty characters here.")
-                .withType(STANDARD)
-                .withStatus(ProjectStatus.valueOf(status))
-                .persist()
-
-        def projB = dataBuilder.project()
-                .forOrg(org)
-                .withTitle("Project B")
-                .withDescription("Description with at least twenty characters here.")
-                .withType(STANDARD)
-                .withStatus(ACTIVE)
-                .persist()
-
-        def locA1 = dataBuilder.location()
-                .withName('Location A1')
-                .withAddressLine('123 Closest St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.7572)
-                .persist()
-
-        def locB1 = dataBuilder.location()
-                .withName('Location B1')
-                .withAddressLine('456 Second St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.7842)
-                .persist()
-
-        def locA2 = dataBuilder.location()
-                .withName('Location A2')
-                .withAddressLine('789 Third St')
-                .withCity('Denver')
-                .withCountryCode('US')
-                .atPoint(-104.9903, 39.8292)
-                .persist()
-
-        dataBuilder.addProjectLocation(projA, locA1)
-        dataBuilder.addProjectLocation(projA, locA2)
-        dataBuilder.addProjectLocation(projB, locB1)
-
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        OffsetDateTime shiftA1Start = shiftActive ? now.plusDays(1) : now.minusDays(1)
-        OffsetDateTime shiftA1End = shiftActive ? now.plusDays(1).plusHours(2) : now.minusHours(22)
-
-        dataBuilder.shift()
-                .forProject(projA)
-                .atLocation(locA1)
-                .withTimes(shiftA1Start, shiftA1End)
-                .persist()
-
-        dataBuilder.shift()
-                .forProject(projA)
-                .atLocation(locA2)
-                .withTimes(now.plusDays(1), now.plusDays(1).plusHours(2))
-                .persist()
-
-        dataBuilder.shift()
-                .forProject(projB)
-                .atLocation(locB1)
-                .withTimes(now.plusDays(1), now.plusDays(1).plusHours(2))
-                .persist()
-
-        when: "searching projects by location via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", -104.9903)
-                .queryParam("latitude", 39.7392)
-                .queryParam("radiusMeters", 20000.0)
-                .queryParam("size", 100)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
-
-        then: "the result matches expected order and presence based on project status and shift validity"
-        List items = response.body().content as List
-        List testResults = items.findAll { (it.projectId as String) in [projA.id(), projB.id()].collect { it.toString() } }
-
-        List<String> expectedUUIDs = expectedOrderNames.collect { name ->
-            (name == 'A' ? projA.id() : projB.id()).toString()
+    private def searchProjectsByLocation(Map params = [:]) {
+        def builder = UriBuilder.of("/projects/search-by-location")
+                .queryParam("longitude", params.lon != null ? params.lon : -104.9903d)
+                .queryParam("latitude", params.lat != null ? params.lat : 39.7392d)
+                .queryParam("radiusMeters", params.radiusMeters != null ? params.radiusMeters : 20000.0d)
+                .queryParam("size", params.size != null ? params.size : 100)
+        if (params.includeCoordinates != null) {
+            builder.queryParam("includeCoordinates", params.includeCoordinates)
         }
+        def request = HttpRequest.GET(builder.build().toString())
+        client.exchange(params.asAdmin ? asGlobalAdmin(request) : request, Map)
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | returns closest projects sorted by distance when includeCoordinates is #label"() {
+        given: "an org with active projects at known distances and one out-of-range project"
+        def (projA, projMid, projB, projE, projC, projD) = createSearchProjects([
+                [title: "Project A", sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7392d],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d],
+                        [name: "Location A3", lon: -104.9903d, lat: 40.1892d]
+                ]],
+                [title: "Project Mid", sites: [
+                        [name: "Location Mid", lon: -104.9803d, lat: 39.7492d]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7572d]
+                ]],
+                [title: "Project E", sites: [
+                        [name: "Location E1", lon: -104.9903d, lat: 39.8472d]
+                ]],
+                [title: "Project C", sites: [
+                        [name: "Location C1", lon: -104.9903d, lat: 39.8742d]
+                ]],
+                [title: "Project D", sites: [
+                        [name: "Location D1", lon: -104.9903d, lat: 40.1892d]
+                ]]
+        ])
+
+        List expectedEntries = [projA, projMid, projB, projE, projC]
+        Set seededProjectIds = (expectedEntries + [projD]).collect { it.project.id().toString() } as Set
+
+        when: "searching projects within 20km of Project A's closest location"
+        def response = searchProjectsByLocation(includeCoordinates: includeCoordinates)
+        List testResults = (response.body().content as List).findAll { (it.projectId as String) in seededProjectIds }
+        boolean expectCoords = Boolean.TRUE.equals(includeCoordinates)
+
+        then: "in-range projects return once sorted by distance with expected coordinate fields"
         verifyAll {
             response.status == HttpStatus.OK
-            testResults.collect { it.projectId as String } == expectedUUIDs
+            testResults.size() == expectedEntries.size()
+            testResults.collect { it.projectId as String } == expectedEntries.collect { it.project.id().toString() }
+            testResults.every { (it.distanceMeters as double) >= 0.0d }
+            Math.abs((testResults[0].distanceMeters as double) - 0.0d) < 0.01d
+            (testResults[1].distanceMeters as double) > 1300.0d && (testResults[1].distanceMeters as double) < 1500.0d
+            (testResults[2].distanceMeters as double) > 1900.0d && (testResults[2].distanceMeters as double) < 2100.0d
+            (0..<testResults.size() - 1).every { i ->
+                (testResults[i].distanceMeters as double) < (testResults[i + 1].distanceMeters as double)
+            }
+            [testResults, expectedEntries].transpose().every { card, expected ->
+                card.locationId == expected.locations[0].id().toString()
+            }
+            testResults.every { card ->
+                card.containsKey("latitude") == expectCoords &&
+                        card.containsKey("longitude") == expectCoords
+            }
+            !expectCoords || [testResults, expectedEntries].transpose().every { card, expected ->
+                Math.abs((card.latitude as double) - (expected.sites[0].lat as double)) < 1e-6d &&
+                        Math.abs((card.longitude as double) - (expected.sites[0].lon as double)) < 1e-6d
+            }
         }
 
+        where:
+        label     | includeCoordinates
+        "omitted" | null
+        "false"   | false
+        "true"    | true
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | filters by project status #status and active shift state #shiftActive"() {
+        given: "an org with Project A in the tested status and Project B active"
+        def (projA, projB) = createSearchProjects([
+                [title: "Project A", status: ProjectStatus.valueOf(status), sites: [
+                        [name: "Location A1", lon: -104.9903d, lat: 39.7572d, active: shiftActive],
+                        [name: "Location A2", lon: -104.9903d, lat: 39.8292d, active: true]
+                ]],
+                [title: "Project B", sites: [
+                        [name: "Location B1", lon: -104.9903d, lat: 39.7842d]
+                ]]
+        ])
+        Set seededProjectIds = [projA.project.id().toString(), projB.project.id().toString()] as Set
+
+        when: "searching projects by location via HTTP GET"
+        def response = searchProjectsByLocation(asAdmin: true)
+        List testResults = (response.body().content as List).findAll { (it.projectId as String) in seededProjectIds }
+        List<String> expectedIds = expectedOrderNames.collect { name ->
+            (name == 'A' ? projA : projB).project.id().toString()
+        }
+
+        then: "the result matches expected order and presence based on project status and shift validity"
+        verifyAll {
+            response.status == HttpStatus.OK
+            testResults.collect { it.projectId as String } == expectedIds
+        }
 
         where:
         status     | shiftActive | expectedOrderNames
@@ -1074,12 +1063,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
     @Unroll
     def "SEARCH | should reject invalid coordinates: lon=#lon, lat=#lat, rad=#rad"(double lon, double lat, double rad) {
         when: "searching projects by location with invalid coordinates or radius via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", lon)
-                .queryParam("latitude", lat)
-                .queryParam("radiusMeters", rad)
-                .build().toString()
-        client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
+        searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: rad, asAdmin: true)
 
         then: "a 400 Bad Request exception is thrown"
         def e = thrown(HttpClientResponseException)
@@ -1097,12 +1081,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     def "SEARCH BY LOCATION | should return empty page when no projects exist within search radius"() {
         when: "searching in the middle of the Atlantic Ocean where zero projects exist via HTTP GET"
-        def uri = UriBuilder.of("/projects/search-by-location")
-                .queryParam("longitude", 0.0)
-                .queryParam("latitude", 0.0)
-                .queryParam("radiusMeters", 1000.0)
-                .build().toString()
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
+        def response = searchProjectsByLocation(lon: 0.0d, lat: 0.0d, radiusMeters: 1000.0d, asAdmin: true)
 
         then: "an empty Page is returned"
         def content = response.body().content as List
@@ -2930,6 +2909,103 @@ class ProjectControllerSpec extends BaseControllerSpec {
         "resolved timezone" | "America/Denver"
     }
 
+    def "UPDATE | reuses location when accessibilityNotes differ only by whitespace and replaces when notes change"() {
+        given: "a pending project created with a location having accessibilityNotes"
+        def org = dataBuilder.organization().withName("Accessibility Loc Org").asPublic().unverified().persist()
+        def initialLoc = new ProjectLocationRequest(
+                "Accessible Site",
+                "1600 Stout St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "  Step-free entrance  "
+        )
+        Project created = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(
+                        org.id(),
+                        "Accessibility Notes Project ${faker.number().digits(5)}",
+                        "Description with at least twenty characters here.",
+                        STANDARD,
+                        PENDING,
+                        null,
+                        [initialLoc]
+                ))),
+                Project
+        ).body())
+        UUID initialLocId = created.locations()[0].id()
+        long locationCountBefore = locationRepository.count()
+
+        when: "updating the project with whitespace-padded identical accessibilityNotes"
+        def paddedLoc = new ProjectLocationRequest(
+                "Accessible Site",
+                "1600 Stout St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "Step-free entrance   "
+        )
+        Project paddedUpdated = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/projects/${created.id()}", updateProjectRequest(
+                        org.id(),
+                        "Updated Title ${faker.number().digits(5)}",
+                        "Updated description with at least twenty characters.",
+                        STANDARD,
+                        null,
+                        [paddedLoc]
+                ))),
+                Project
+        ).body()
+
+        then: "existing location ID is reused with trimmed accessibilityNotes"
+        verifyAll(paddedUpdated) {
+            locations().size() == 1
+            locations()[0].id() == initialLocId
+            locations()[0].accessibilityNotes() == "Step-free entrance"
+            locationRepository.count() == locationCountBefore
+        }
+
+        when: "updating the project with changed accessibilityNotes"
+        def changedLoc = new ProjectLocationRequest(
+                "Accessible Site",
+                "1600 Stout St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                -104.9903d,
+                39.7392d,
+                "America/Denver",
+                "Step-free entrance and elevator to 2nd floor"
+        )
+        Project changedUpdated = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/projects/${created.id()}", updateProjectRequest(
+                        org.id(),
+                        "Changed Notes Title ${faker.number().digits(5)}",
+                        "Updated description with at least twenty characters.",
+                        STANDARD,
+                        null,
+                        [changedLoc]
+                ))),
+                Project
+        ).body()
+
+        then: "a new location with updated accessibilityNotes is persisted"
+        verifyAll(changedUpdated) {
+            locations().size() == 1
+            locations()[0].id() != initialLocId
+            locations()[0].accessibilityNotes() == "Step-free entrance and elevator to 2nd floor"
+            locationRepository.findById(locations()[0].id()).orElseThrow().accessibilityNotes() == "Step-free entrance and elevator to 2nd floor"
+        }
+    }
+
     def "UPDATE | persists replaced boundaries in PostgreSQL and returns them on GET /projects/{id}"() {
         given: "an existing project created with an initial boundary"
         def org = getRandomOrganization()
@@ -2982,5 +3058,323 @@ class ProjectControllerSpec extends BaseControllerSpec {
             dbProject.boundaries().size() == 1
             dbProject.boundaries()[0].id() == updated.boundaries()[0].id()
         }
+    }
+
+    /********** Public Locations & Schedules Tests **********/
+
+    def "LOCATIONS | anonymous GET /projects/{id}/locations returns location details grouped with ordered schedules and remaining spots"() {
+        given: "an active project at two locations including one unscheduled location with null timezone"
+        def eastLocation = dataBuilder.location()
+                .withName("East Community Kitchen")
+                .withAddress("100 East Colfax Ave", "Denver", "CO", "80203", "US")
+                .atPoint(-104.9847d, 39.7401d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Step-free rear entrance and ADA restrooms.")
+                .persist()
+        def westLocation = dataBuilder.location()
+                .withName("West Pantry Hub")
+                .withAddress("2400 W Alameda Ave", "Denver", "CO", "80223", "US")
+                .atPoint(-105.0156d, 39.7114d)
+                .withTimezone(null)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Multi-Location Food Support ${UUID.randomUUID()}")
+                .withDescription("Active project serving two locations with grouped shift schedules.")
+                .withStatus(ACTIVE)
+                .atLocation(westLocation)
+                .atLocation(eastLocation)
+                .persist()
+
+        def tag = dataBuilder.tag().withName("location-tag-${UUID.randomUUID().toString().take(8)}").persist()
+        OffsetDateTime earlierStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+        OffsetDateTime laterStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(4)
+
+        def laterShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(eastLocation)
+                .withTimes(laterStart, laterStart.plusHours(3))
+                .withCapacity(null)
+                .persist()
+        def earlierShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(eastLocation)
+                .withTimes(earlierStart, earlierStart.plusHours(2))
+                .withCapacity(4)
+                .withTag(tag)
+                .persist()
+
+        ["REGISTERED", "ATTENDED", "CANCELLED", "NO_SHOW"].each { signupStatus ->
+            dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), signupStatus)
+        }
+
+        when: "an anonymous visitor requests GET /projects/{id}/locations"
+        def response = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations"), ProjectLocationsView)
+        ProjectLocationsView body = response.body()
+
+        then: "both locations are returned sorted by name with full location info and ordered shift capacities"
+        verifyAll(body) {
+            response.status == HttpStatus.OK
+            projectId() == project.id()
+            virtualShifts().isEmpty()
+            locations().size() == 2
+        }
+        verifyAll(body.locations()[0]) {
+            id() == eastLocation.id()
+            name() == "East Community Kitchen"
+            addressLine() == "100 East Colfax Ave"
+            city() == "Denver"
+            stateProvince() == "CO"
+            postalCode() == "80203"
+            countryCode() == "US"
+            coordinates() != null
+            Math.abs(coordinates().longitude() - (-104.9847d)) < 0.0001d
+            Math.abs(coordinates().latitude() - 39.7401d) < 0.0001d
+            accessibilityNotes() == "Step-free rear entrance and ADA restrooms."
+            timezone() == "America/Denver"
+            shifts().size() == 2
+            shifts()[0].id() == earlierShift.id()
+            shifts()[0].capacity() == 4
+            shifts()[0].remainingSpots() == 2
+            shifts()[0].tags()*.id() == [tag.id()]
+            shifts()[1].id() == laterShift.id()
+            shifts()[1].capacity() == null
+            shifts()[1].remainingSpots() == null
+        }
+        verifyAll(body.locations()[1]) {
+            id() == westLocation.id()
+            name() == "West Pantry Hub"
+            timezone() == null
+            accessibilityNotes() == null
+            shifts().isEmpty()
+        }
+    }
+
+    def "LOCATIONS | anonymous GET /projects/{id}/locations with upcomingOnly=true retains ongoing and future shifts on physical locations"() {
+        given: "an active project with two physical locations having ended, ongoing, and future shifts"
+        def alphaLocation = dataBuilder.location()
+                .withName("Alpha Hall")
+                .withAddress("100 Alpha St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def betaLocation = dataBuilder.location()
+                .withName("Beta Annex")
+                .withAddress("200 Beta St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9850d, 39.7410d)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Physical Upcoming Locations ${UUID.randomUUID()}")
+                .withDescription("Active project testing upcomingOnly across physical locations.")
+                .withStatus(ACTIVE)
+                .atLocation(alphaLocation)
+                .atLocation(betaLocation)
+                .persist()
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        def alphaEnded = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
+                .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2)).withCapacity(5).persist()
+        def alphaOngoing = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
+                .withTimes(now.minusHours(1), now.plusHours(1)).withCapacity(6).persist()
+        def alphaFuture = dataBuilder.shift().forProject(project).atLocation(alphaLocation)
+                .withTimes(now.plusDays(2), now.plusDays(2).plusHours(2)).withCapacity(7).persist()
+        def betaEnded = dataBuilder.shift().forProject(project).atLocation(betaLocation)
+                .withTimes(now.minusDays(1), now.minusDays(1).plusHours(2)).withCapacity(4).persist()
+
+        when: "requesting locations with default params and with upcomingOnly=true"
+        ProjectLocationsView allBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations"), ProjectLocationsView).body()
+        ProjectLocationsView upcomingBody = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations?upcomingOnly=true"), ProjectLocationsView).body()
+
+        then: "upcomingOnly=true keeps ongoing/future shifts on Alpha and shows shifts: [] on Beta"
+        verifyAll {
+            allBody.locations()[0].shifts()*.id() == [alphaEnded.id(), alphaOngoing.id(), alphaFuture.id()]
+            allBody.locations()[1].shifts()*.id() == [betaEnded.id()]
+            upcomingBody.locations()[0].id() == alphaLocation.id()
+            upcomingBody.locations()[0].shifts()*.id() == [alphaOngoing.id(), alphaFuture.id()]
+            upcomingBody.locations()[1].id() == betaLocation.id()
+            upcomingBody.locations()[1].shifts().isEmpty()
+        }
+    }
+
+    def "LOCATIONS | anonymous GET /projects/{id}/locations handles projects without locations and filters upcomingOnly"() {
+        given: "an active virtual project with one past virtual shift and one upcoming virtual shift"
+        def virtualProject = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Virtual Locations Proj ${UUID.randomUUID()}")
+                .withDescription("Active virtual project with no physical locations and two virtual shifts.")
+                .withStatus(ACTIVE)
+                .persist()
+        OffsetDateTime pastStart = OffsetDateTime.now(ZoneOffset.UTC).minusDays(2)
+        OffsetDateTime futureStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+        def pastShift = dataBuilder.shift()
+                .forProject(virtualProject)
+                .asVirtual()
+                .withTimes(pastStart, pastStart.plusHours(2))
+                .withCapacity(10)
+                .persist()
+        def futureShift = dataBuilder.shift()
+                .forProject(virtualProject)
+                .asVirtual()
+                .withTimes(futureStart, futureStart.plusHours(2))
+                .withCapacity(5)
+                .persist()
+
+        when: "requesting locations with default params and with upcomingOnly=true"
+        def allResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/locations"), ProjectLocationsView)
+        def upcomingResp = client.exchange(HttpRequest.GET("/projects/${virtualProject.id()}/locations?upcomingOnly=true"), ProjectLocationsView)
+
+        then: "locations is empty and upcomingOnly excludes ended shifts"
+        verifyAll {
+            allResp.status == HttpStatus.OK
+            allResp.body().locations().isEmpty()
+            allResp.body().virtualShifts()*.id() == [pastShift.id(), futureShift.id()]
+            upcomingResp.status == HttpStatus.OK
+            upcomingResp.body().locations().isEmpty()
+            upcomingResp.body().virtualShifts()*.id() == [futureShift.id()]
+        }
+    }
+
+    @Unroll
+    def "LOCATIONS | anonymous GET /projects/{id}/locations returns 404 for #scenario"(String scenario) {
+        given: "a project matching #scenario"
+        UUID targetId = switch (scenario) {
+            case "missing project" -> UUID.randomUUID()
+            case "soft-deleted project" -> dataBuilder.project()
+                    .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                    .withTitle("Deleted Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Soft-deleted project whose locations must not be exposed.")
+                    .withStatus(ACTIVE)
+                    .deleted()
+                    .persist().id()
+            case "draft project" -> dataBuilder.project()
+                    .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                    .withTitle("Draft Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Draft project whose locations are hidden from anonymous visitors.")
+                    .withStatus(DRAFT)
+                    .persist().id()
+            case "pending project" -> dataBuilder.project()
+                    .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                    .withTitle("Pending Locations Proj ${UUID.randomUUID()}")
+                    .withDescription("Pending project whose locations are hidden from anonymous visitors.")
+                    .withStatus(PENDING)
+                    .persist().id()
+            default -> {
+                def orgBuilder = dataBuilder.organization().withName("Restricted Locations ${scenario} ${UUID.randomUUID().toString().take(6)}")
+                def org = switch (scenario) {
+                    case "private org" -> orgBuilder.asPrivate().verified().persist()
+                    case "suspended org" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
+                    case "revoked org" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
+                    default -> throw new IllegalArgumentException(scenario)
+                }
+                yield dataBuilder.project()
+                        .forOrg(org)
+                        .withTitle("Restricted Locations Proj ${UUID.randomUUID()}")
+                        .withDescription("Project belonging to a restricted organization.")
+                        .withStatus(ACTIVE)
+                        .persist().id()
+            }
+        }
+
+        when: "an anonymous visitor requests GET /projects/{id}/locations"
+        client.exchange(HttpRequest.GET("/projects/${targetId}/locations"), ProjectLocationsView)
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+
+        where:
+        scenario << ["missing project", "soft-deleted project", "draft project", "pending project", "private org", "suspended org", "revoked org"]
+    }
+
+    def "LOCATIONS | non-active project locations allow authorized members and deny outsiders with 403"() {
+        given: "a draft project with one location"
+        def location = dataBuilder.location()
+                .withName("Draft Location")
+                .withAddress("500 Draft Way", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def draftProject = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Draft Auth Locations ${UUID.randomUUID()}")
+                .withDescription("Draft project visible only to authorized members and admins.")
+                .withStatus(DRAFT)
+                .atLocation(location)
+                .persist()
+
+        when: "the owning org manager requests GET /projects/{id}/locations"
+        def managerResp = client.exchange(
+                asOrgManager(HttpRequest.GET("/projects/${draftProject.id()}/locations"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ProjectLocationsView
+        )
+
+        then: "200 OK is returned with the location"
+        verifyAll(managerResp.body()) {
+            managerResp.status == HttpStatus.OK
+            projectId() == draftProject.id()
+            locations().size() == 1
+            locations()[0].id() == location.id()
+        }
+
+        when: "an unrelated standard user requests GET /projects/{id}/locations"
+        client.exchange(
+                asVolunteer(HttpRequest.GET("/projects/${draftProject.id()}/locations"), TestPersonas.VICTOR_VOLUNTEER),
+                ProjectLocationsView
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "LOCATIONS | authenticated GET /projects/{id}/locations returns 403 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
+        given: "an active project under a #orgMode organization with an org member"
+        def orgBuilder = dataBuilder.organization().withName("Restricted Auth ${orgMode} ${UUID.randomUUID().toString().take(6)}")
+        def org = switch (orgMode) {
+            case "private" -> orgBuilder.asPrivate().verified().persist()
+            case "SUSPENDED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
+            case "REVOKED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
+            default -> throw new IllegalArgumentException(orgMode)
+        }
+        def member = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgMember(member, org).persist()
+        def location = dataBuilder.location()
+                .withName("Restricted Org Location")
+                .withAddress("700 Restricted Ave", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Restricted Auth Locations ${UUID.randomUUID()}")
+                .withDescription("Active project under restricted org for authenticated visibility tests.")
+                .withStatus(ACTIVE)
+                .atLocation(location)
+                .persist()
+
+        when: "an unrelated authenticated volunteer requests GET /projects/{id}/locations"
+        client.exchange(
+                asVolunteer(HttpRequest.GET("/projects/${project.id()}/locations"), TestPersonas.VICTOR_VOLUNTEER),
+                ProjectLocationsView
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        when: "an organization member requests GET /projects/{id}/locations"
+        def memberResp = client.exchange(
+                authenticated(HttpRequest.GET("/projects/${project.id()}/locations"), member.id().toString(), [member.role().name()]),
+                ProjectLocationsView
+        )
+
+        then: "200 OK is returned with the location"
+        verifyAll(memberResp.body()) {
+            memberResp.status == HttpStatus.OK
+            projectId() == project.id()
+            locations()*.id() == [location.id()]
+        }
+
+        where:
+        orgMode << ["private", "SUSPENDED", "REVOKED"]
     }
 }

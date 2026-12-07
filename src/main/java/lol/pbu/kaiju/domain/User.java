@@ -1,10 +1,12 @@
 package lol.pbu.kaiju.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
 import io.micronaut.data.annotation.MappedEntity;
 import io.micronaut.serde.annotation.Serdeable;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -28,8 +30,27 @@ public record User(
 
         @NotNull(message = "User role is required.")
         UserRole role,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+
+        @Nullable
+        @JsonIgnore
+        @Schema(hidden = true)
+        String issuer,
+
+        @Nullable
+        @JsonIgnore
+        @Schema(hidden = true)
+        String subject,
+
+        @Nullable
+        @JsonIgnore
+        @Schema(hidden = true)
+        OffsetDateTime deletedAt
 ) {
+    public User(UUID id, String email, UserRole role, OffsetDateTime createdAt) {
+        this(id, email, role, createdAt, null, null, null);
+    }
+
     public static User forCreation(
             @NotNull String email,
             @NotNull UserRole role,
@@ -38,8 +59,24 @@ public record User(
         return new User(null, email, role, createdAt);
     }
 
+    public static User forProvisioning(
+            @NotNull String issuer,
+            @NotNull String subject,
+            @NotNull String email,
+            @NotNull UserRole role,
+            @NotNull OffsetDateTime createdAt
+    ) {
+        return new User(null, email, role, createdAt, issuer, subject, null);
+    }
+
     public static User forEmailUpdate(@NotNull UUID id, @NotNull String email) {
         return new User(id, email, null, null);
+    }
+
+    @JsonIgnore
+    @Schema(hidden = true)
+    public boolean isDeleted() {
+        return deletedAt != null;
     }
 
     /**
@@ -54,7 +91,10 @@ public record User(
                 newId,
                 this.email(),
                 this.role(),
-                this.createdAt()
+                this.createdAt(),
+                this.issuer(),
+                this.subject(),
+                this.deletedAt()
         );
     }
 
@@ -67,7 +107,10 @@ public record User(
                 null,
                 canonicalEmail,
                 this.role() != null ? this.role() : defaultRole,
-                this.createdAt() != null ? this.createdAt() : defaultCreatedAt
+                this.createdAt() != null ? this.createdAt() : defaultCreatedAt,
+                null,
+                null,
+                null
         );
     }
 
@@ -76,7 +119,10 @@ public record User(
                 this.id(),
                 canonicalEmail,
                 this.role(),
-                this.createdAt()
+                this.createdAt(),
+                this.issuer(),
+                this.subject(),
+                this.deletedAt()
         );
     }
 
@@ -85,7 +131,34 @@ public record User(
                 this.id(),
                 this.email(),
                 newRole,
-                this.createdAt()
+                this.createdAt(),
+                this.issuer(),
+                this.subject(),
+                this.deletedAt()
+        );
+    }
+
+    public User withIdentity(@Nullable String newIssuer, @Nullable String newSubject) {
+        return new User(
+                this.id(),
+                this.email(),
+                this.role(),
+                this.createdAt(),
+                newIssuer,
+                newSubject,
+                this.deletedAt()
+        );
+    }
+
+    public User withDeletedAt(@Nullable OffsetDateTime newDeletedAt) {
+        return new User(
+                this.id(),
+                this.email(),
+                this.role(),
+                this.createdAt(),
+                this.issuer(),
+                this.subject(),
+                newDeletedAt
         );
     }
 }

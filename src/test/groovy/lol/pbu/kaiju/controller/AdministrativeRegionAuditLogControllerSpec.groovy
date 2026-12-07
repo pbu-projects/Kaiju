@@ -29,10 +29,14 @@ class AdministrativeRegionAuditLogControllerSpec extends BaseControllerSpec {
     private UUID createdLogId
     private UUID testRegionId
     private UUID otherRegionId
+    private List<UUID> testRegionLogIds = []
+    private List<UUID> createdLogIds = []
 
     def setup() {
         testRegionId = UUID.randomUUID()
         otherRegionId = UUID.randomUUID()
+        testRegionLogIds = []
+        createdLogIds = []
         def user = dataBuilder.user().asAdmin().persist()
 
         def log1 = auditLogRepository.save(new AdministrativeRegionAuditLog(
@@ -43,7 +47,7 @@ class AdministrativeRegionAuditLogControllerSpec extends BaseControllerSpec {
                 "{\"name\":\"Test Region\"}",
                 OffsetDateTime.now()
         ))
-        auditLogRepository.save(new AdministrativeRegionAuditLog(
+        def log2 = auditLogRepository.save(new AdministrativeRegionAuditLog(
                 null,
                 testRegionId,
                 user,
@@ -51,7 +55,7 @@ class AdministrativeRegionAuditLogControllerSpec extends BaseControllerSpec {
                 "{\"previousName\":\"Test Region\",\"newName\":\"Updated Region\"}",
                 OffsetDateTime.now()
         ))
-        auditLogRepository.save(new AdministrativeRegionAuditLog(
+        def log3 = auditLogRepository.save(new AdministrativeRegionAuditLog(
                 null,
                 otherRegionId,
                 user,
@@ -61,6 +65,14 @@ class AdministrativeRegionAuditLogControllerSpec extends BaseControllerSpec {
         ))
 
         createdLogId = log1.id()
+        testRegionLogIds = [log1.id(), log2.id()]
+        createdLogIds = [log1.id(), log2.id(), log3.id()]
+    }
+
+    def cleanup() {
+        createdLogIds.each { auditLogRepository.removeById(it) }
+        createdLogIds.clear()
+        testRegionLogIds.clear()
     }
 
     /********** READ Tests **********/
@@ -141,22 +153,26 @@ class AdministrativeRegionAuditLogControllerSpec extends BaseControllerSpec {
 
     def "LIST | should drain all administrative region audit logs sequentially using cursors"() {
         setup:
-        Set<AdministrativeRegionAuditLog> allLogs = new LinkedHashSet<>()
-        int pageSize = 2
+        List<AdministrativeRegionAuditLog> allLogs = []
+        int pageSize = 1
         def pageable = CursoredPageable.from(pageSize, Sort.of(Sort.Order.asc("id")))
 
-        when: "iterating through pages until no more data remains"
+        when: "iterating through pages for the test region until no more data remains"
         while (pageable != null) {
-            CursoredPage<AdministrativeRegionAuditLog> page = auditLogController.getAdministrativeRegionAuditLogs(null, pageable)
+            CursoredPage<AdministrativeRegionAuditLog> page = auditLogController.getAdministrativeRegionAuditLogs(testRegionId, pageable)
             allLogs.addAll(page.content)
             pageable = page.hasNext() ? page.nextPageable() : null
         }
 
-        then: "the collected set contains all audit logs from the database"
-        def totalCount = auditLogRepository.count()
+        then: "collected logs have no duplicates, respect cursor order, and match the test region logs"
+        List<UUID> collectedIds = allLogs.collect { it.id() }
+        List<String> collectedIdStrings = collectedIds.collect { it.toString() }
         verifyAll {
-            allLogs.size() == totalCount
-            allLogs.size() >= 3
+            collectedIds.size() == collectedIds.toSet().size()
+            collectedIdStrings == collectedIdStrings.toSorted()
+            collectedIds.containsAll(testRegionLogIds)
+            collectedIds.toSet() == testRegionLogIds.toSet()
+            allLogs.size() >= testRegionLogIds.size()
         }
     }
 

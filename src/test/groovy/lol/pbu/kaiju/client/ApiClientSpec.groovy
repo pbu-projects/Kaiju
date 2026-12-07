@@ -16,13 +16,14 @@ import lol.pbu.kaiju.client.model.CursoredPageOrganizationUser
 import lol.pbu.kaiju.client.model.CursoredPageProject
 import lol.pbu.kaiju.client.model.CursoredPageProjectAuditLog
 import lol.pbu.kaiju.client.model.CursoredPageRegionUser
-import lol.pbu.kaiju.client.model.CursoredPageShift
+import lol.pbu.kaiju.client.model.CursoredPageShiftView
 import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
 import lol.pbu.kaiju.client.model.Project
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
+import lol.pbu.kaiju.client.model.ProjectLocationsView
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
@@ -34,12 +35,16 @@ import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.ProjectStatus as DomainProjectStatus
 
 @MicronautTest(transactional = false)
 class ApiClientSpec extends BaseControllerSpec {
 
     @Inject
     DefaultApi defaultApi
+
+    @Inject
+    ClientAuthFilter clientAuthFilter
 
     protected void loginAs(TestPersonas.Persona persona) {
         Map<String, Object> claims = [
@@ -51,11 +56,11 @@ class ApiClientSpec extends BaseControllerSpec {
                 "aud"               : TEST_AUDIENCE,
                 "roles"             : [persona.systemRole.name()]
         ]
-        ClientAuthFilter.token = tokenGenerator.generateToken(claims).orElseThrow()
+        clientAuthFilter.setToken(tokenGenerator.generateToken(claims).orElseThrow())
     }
 
     def cleanup() {
-        ClientAuthFilter.token = null
+        clientAuthFilter.clear()
     }
 
     def "can get current user profile"() {
@@ -145,23 +150,25 @@ class ApiClientSpec extends BaseControllerSpec {
         }
 
         when: "updating user role"
+        def targetUser = dataBuilder.user().asVolunteer().persist()
         UpdateUserRoleRequest roleRequest = new UpdateUserRoleRequest(UserRole.REGION_AGENT)
-        User updatedUser = defaultApi.updateUserRole(TestPersonas.VICTOR_VOLUNTEER.id, roleRequest)
+        User updatedUser = defaultApi.updateUserRole(targetUser.id(), roleRequest)
 
         then: "user role is updated"
         verifyAll(updatedUser) {
             it != null
+            id == targetUser.id()
             role == UserRole.REGION_AGENT
         }
-
-        cleanup:
-        defaultApi.updateUserRole(TestPersonas.VICTOR_VOLUNTEER.id, new UpdateUserRoleRequest(UserRole.STANDARD_USER))
     }
 
     def "can create update and delete tags"() {
         given: "a logged in global admin"
         loginAs(TestPersonas.SARAH_ADMIN)
-        CreateTagRequest createRequest = new CreateTagRequest("client-tag-test")
+        String suffix = UUID.randomUUID().toString().take(8)
+        String tagName = "client-tag-test-${suffix}"
+        String updatedTagName = "client-tag-updated-${suffix}"
+        CreateTagRequest createRequest = new CreateTagRequest(tagName)
         Tag createdTag = null
         boolean tagDeleted = false
 
@@ -175,7 +182,7 @@ class ApiClientSpec extends BaseControllerSpec {
         verifyAll(createdTag) {
             it != null
             id != null
-            name == "client-tag-test"
+            name == tagName
         }
 
         when: "listing tags"
@@ -184,17 +191,17 @@ class ApiClientSpec extends BaseControllerSpec {
         then: "the created tag appears in list"
         verifyAll(tagsPage) {
             it != null
-            content.any { it.name == "client-tag-test" }
+            content.any { it.name == tagName }
         }
 
         when: "updating the tag"
-        UpdateTagRequest updateRequest = new UpdateTagRequest("client-tag-updated")
+        UpdateTagRequest updateRequest = new UpdateTagRequest(updatedTagName)
         Tag updatedTag = defaultApi.updateTag(createdTag.id, updateRequest)
 
         then: "the tag name is updated"
         verifyAll(updatedTag) {
             it != null
-            name == "client-tag-updated"
+            name == updatedTagName
         }
 
         when: "deleting the tag"
@@ -225,10 +232,54 @@ class ApiClientSpec extends BaseControllerSpec {
         projects != null
 
         when: "fetching shifts"
-        CursoredPageShift shifts = defaultApi.getShifts(null)
+        CursoredPageShiftView shifts = defaultApi.getShifts(null, null)
 
         then: "shifts response is valid"
         shifts != null
+
+        when: "fetching shifts anonymously"
+        clientAuthFilter.clear()
+        CursoredPageShiftView publicShifts = defaultApi.getShifts(null, null)
+
+        then: "public shifts response is valid"
+        verifyAll(publicShifts) {
+            it != null
+            content != null
+        }
+    }
+
+    def "can fetch public project locations and schedules anonymously"() {
+        given: "an active project with one location, accessibility notes, and one shift"
+        clientAuthFilter.clear()
+        def loc = dataBuilder.location()
+                .withName("Client Location")
+                .withAddress("123 Client St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withAccessibilityNotes("Ramp access")
+                .persist()
+        def activeProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Client Locations Proj ${UUID.randomUUID()}")
+                .withDescription("Active project used to test generated getProjectLocations client.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .atLocation(loc)
+                .persist()
+        dataBuilder.shift().forProject(activeProj).atLocation(loc).withCapacity(6).persist()
+
+        when: "fetching project locations anonymously via generated client"
+        ProjectLocationsView locationsView = defaultApi.getProjectLocations(activeProj.id(), false)
+
+        then: "location details and shift remainingSpots are populated"
+        verifyAll(locationsView) {
+            it != null
+            projectId == activeProj.id()
+            locations.size() == 1
+            locations[0].id == loc.id()
+            locations[0].accessibilityNotes == "Ramp access"
+            locations[0].shifts.size() == 1
+            locations[0].shifts[0].capacity == 6
+            locations[0].shifts[0].remainingSpots == 6
+        }
     }
 
     def "can list locations and boundaries"() {

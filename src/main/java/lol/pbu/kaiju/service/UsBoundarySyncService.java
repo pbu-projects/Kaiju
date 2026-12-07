@@ -44,6 +44,7 @@ public class UsBoundarySyncService {
     private static final double DETAIL_TOLERANCE = 0.0002;
     private static final int STATE_PAGE_SIZE = 10;
     private static final int DETAIL_PAGE_SIZE = 100;
+    private static final long DEFAULT_SYNC_LOCK_TIMEOUT_MS = 5_000L;
     private static final String FEATURES_FIELD = "features";
     private static final String GEOID_FIELD = "GEOID";
     private static final UUID US_AUDIT_REGION_ID = UUID.nameUUIDFromBytes("US-STATES-SYNC".getBytes(StandardCharsets.UTF_8));
@@ -70,6 +71,7 @@ public class UsBoundarySyncService {
     private final int countiesLayerId;
     private final int placesLayerId;
     private final int cdpsLayerId;
+    private final long syncLockTimeoutMs;
     private final Semaphore syncSemaphore = new Semaphore(1);
 
     @Inject
@@ -81,7 +83,8 @@ public class UsBoundarySyncService {
             @Value("${kaiju.tigerweb.layers.states:80}") int statesLayerId,
             @Value("${kaiju.tigerweb.layers.counties:82}") int countiesLayerId,
             @Value("${kaiju.tigerweb.layers.places:28}") int placesLayerId,
-            @Value("${kaiju.tigerweb.layers.cdps:30}") int cdpsLayerId
+            @Value("${kaiju.tigerweb.layers.cdps:30}") int cdpsLayerId,
+            @Value("${kaiju.tigerweb.sync-lock-timeout-ms:5000}") long syncLockTimeoutMs
     ) {
         this.boundaryIngestionService = boundaryIngestionService;
         this.jdbcOperations = jdbcOperations;
@@ -91,6 +94,7 @@ public class UsBoundarySyncService {
         this.countiesLayerId = countiesLayerId;
         this.placesLayerId = placesLayerId;
         this.cdpsLayerId = cdpsLayerId;
+        this.syncLockTimeoutMs = Math.max(0L, syncLockTimeoutMs);
     }
 
     public UsBoundarySyncService(
@@ -106,7 +110,8 @@ public class UsBoundarySyncService {
                 80,
                 82,
                 28,
-                30
+                30,
+                DEFAULT_SYNC_LOCK_TIMEOUT_MS
         );
     }
 
@@ -407,7 +412,7 @@ public class UsBoundarySyncService {
     private <T> T withConcurrencyGuard(Supplier<T> action) {
         boolean acquired = false;
         try {
-            acquired = syncSemaphore.tryAcquire(5, TimeUnit.SECONDS);
+            acquired = syncSemaphore.tryAcquire(syncLockTimeoutMs, TimeUnit.MILLISECONDS);
             if (!acquired) {
                 throw new HttpStatusException(HttpStatus.TOO_MANY_REQUESTS, "Boundary sync is busy. Please try again shortly.");
             }

@@ -36,8 +36,10 @@ public interface UserService {
     void deleteUser(@NonNull UUID id, @NonNull UUID actorUserId);
 
     @NonNull
-    User provisionOrGetUser(@NonNull String email);
-
-    @NonNull
-    User provisionOrGetUser(@NonNull String email, @NonNull UserRole initialRole);
+    User provisionOrGetUser(
+            @NonNull String issuer,
+            @NonNull String subject,
+            @NonNull String email,
+            @NonNull UserRole initialRole
+    );
 }

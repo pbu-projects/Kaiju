@@ -99,10 +99,9 @@ export function HomePage() {
             <div className="hero-copy">
               <p className="eyebrow">A little time. A lasting difference.</p>
               <h1 id="home-heading">
-                Your next <br />
-                good thing
-                <br />
-                starts <span>here.</span>
+                This is where <br />
+                <span>connection and</span> <br />
+                <span>purpose</span> meet.
               </h1>
               <p className="hero-description">
                 Find a way to help that feels like you.

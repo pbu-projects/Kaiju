@@ -37,6 +37,7 @@ import jakarta.annotation.Generated;
     Location.JSON_PROPERTY_STATE_PROVINCE,
     Location.JSON_PROPERTY_POSTAL_CODE,
     Location.JSON_PROPERTY_TIMEZONE,
+    Location.JSON_PROPERTY_ACCESSIBILITY_NOTES,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -51,6 +52,7 @@ public class Location {
     public static final String JSON_PROPERTY_STATE_PROVINCE = "stateProvince";
     public static final String JSON_PROPERTY_POSTAL_CODE = "postalCode";
     public static final String JSON_PROPERTY_TIMEZONE = "timezone";
+    public static final String JSON_PROPERTY_ACCESSIBILITY_NOTES = "accessibilityNotes";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -98,6 +100,12 @@ public class Location {
     @JsonProperty(JSON_PROPERTY_TIMEZONE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String timezone;
+
+    @Nullable
+    @Size(max = 2000, message = "Location accessibility notes must be at most 2000 characters.")
+    @JsonProperty(JSON_PROPERTY_ACCESSIBILITY_NOTES)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String accessibilityNotes;
 
     public Location() {
     }
@@ -345,6 +353,32 @@ public class Location {
         return this;
     }
 
+    /**
+     * @return the accessibilityNotes property value
+     */
+    public String getAccessibilityNotes() {
+        return accessibilityNotes;
+    }
+
+    /**
+     * Set the accessibilityNotes property value
+     *
+     * @param accessibilityNotes property value to set
+     */
+    public void setAccessibilityNotes(String accessibilityNotes) {
+        this.accessibilityNotes = accessibilityNotes;
+    }
+
+    /**
+     * Set accessibilityNotes in a chainable fashion.
+     *
+     * @return The same instance of Location for chaining.
+     */
+    public Location accessibilityNotes(String accessibilityNotes) {
+        this.accessibilityNotes = accessibilityNotes;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -362,12 +396,13 @@ public class Location {
             && Objects.equals(this.geom, location.geom)
             && Objects.equals(this.stateProvince, location.stateProvince)
             && Objects.equals(this.postalCode, location.postalCode)
-            && Objects.equals(this.timezone, location.timezone);
+            && Objects.equals(this.timezone, location.timezone)
+            && Objects.equals(this.accessibilityNotes, location.accessibilityNotes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, addressLine, city, countryCode, geom, stateProvince, postalCode, timezone);
+        return Objects.hash(id, name, addressLine, city, countryCode, geom, stateProvince, postalCode, timezone, accessibilityNotes);
     }
 
     @Override
@@ -381,7 +416,8 @@ public class Location {
             + "geom: " + getGeom() + ", "
             + "stateProvince: " + getStateProvince() + ", "
             + "postalCode: " + getPostalCode() + ", "
-            + "timezone: " + getTimezone()
+            + "timezone: " + getTimezone() + ", "
+            + "accessibilityNotes: " + getAccessibilityNotes()
             + ")";
     }
 

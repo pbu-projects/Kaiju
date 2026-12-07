@@ -44,10 +44,18 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
         User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
         User existing = new User(targetId, "old@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
 
+        User currentTarget = existing
         mockUserRepo.findById(actorId) >> Optional.of(admin)
         mockUserRepo.save(_ as User) >> { User u -> u.withId(targetId) }
-        mockUserRepo.findById(targetId) >> Optional.of(existing)
-        mockUserRepo.update(_ as User) >> { User u -> u }
+        mockUserRepo.findById(targetId) >> { Optional.of(currentTarget) }
+        mockUserRepo.updateUnboundEmailIfActive(targetId, _) >> { UUID id, String email ->
+            currentTarget = currentTarget.withEmail(email)
+            return 1L
+        }
+        mockUserRepo.updateRole(targetId, _) >> { UUID id, UserRole role ->
+            currentTarget = currentTarget.withRole(role)
+            return 1L
+        }
 
         [
                 unitService : unitService,
@@ -120,6 +128,20 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
         ex.status == HttpStatus.NOT_FOUND
     }
 
+    def "updateRole throws NOT_FOUND when the target user is soft-deleted"() {
+        given: "a global admin and a soft-deleted user"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def target = dataBuilder.user().asStandardUser().persist()
+        userService.deleteUser(target.id(), admin.id())
+
+        when: "updating the role of the soft-deleted user"
+        userService.updateRole(target.id(), UserRole.REGION_AGENT, admin.id())
+
+        then: "NOT_FOUND is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.NOT_FOUND
+    }
+
     def "deleteUser throws NOT_FOUND when the target user is missing"() {
         given: "a global admin"
         def admin = dataBuilder.user().asAdmin().persist()
@@ -179,6 +201,87 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
     }
 
     @Unroll
+    def "updateUser throws FORBIDDEN when a standard user updates #scenario"() {
+        given: "two standard users"
+        def actor = dataBuilder.user().asStandardUser().persist()
+        def target = selfUpdate ? actor : dataBuilder.user().asStandardUser().persist()
+
+        when: "the standard user tries to call updateUser"
+        userService.updateUser(target.id(), User.forEmailUpdate(target.id(), "claimed-${UUID.randomUUID()}@example.com"), actor.id())
+
+        then: "FORBIDDEN is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+
+        where:
+        scenario          | selfUpdate
+        "their own email" | true
+        "another user"    | false
+    }
+
+    def "updateUser throws CONFLICT when target user is bound to an external identity provider"() {
+        given: "a global admin and an IdP-bound user"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def boundUser = dataBuilder.user()
+                .asStandardUser()
+                .withIdentity(TEST_ISSUER, "sub-${UUID.randomUUID()}")
+                .persist()
+
+        when: "the admin tries to change the bound user's email"
+        userService.updateUser(boundUser.id(), User.forEmailUpdate(boundUser.id(), "new-${UUID.randomUUID()}@example.com"), admin.id())
+
+        then: "CONFLICT is thrown and email stays unchanged"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.CONFLICT
+            userService.getUserById(boundUser.id(), admin.id()).get().email() == boundUser.email()
+        }
+    }
+
+    def "updateUser throws CONFLICT when updating an unbound user to a duplicate email"() {
+        given: "a global admin and two unbound users"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def target = dataBuilder.user().asStandardUser().persist()
+        def existing = dataBuilder.user().asStandardUser().persist()
+
+        when: "the admin tries to update target to existing user's email"
+        userService.updateUser(target.id(), User.forEmailUpdate(target.id(), existing.email()), admin.id())
+
+        then: "CONFLICT is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.CONFLICT
+    }
+
+    def "updateUser throws NOT_FOUND when the target user is soft-deleted"() {
+        given: "a global admin and a soft-deleted user"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def target = dataBuilder.user().asStandardUser().persist()
+        userService.deleteUser(target.id(), admin.id())
+
+        when: "updating the soft-deleted user's email"
+        userService.updateUser(target.id(), User.forEmailUpdate(target.id(), "new-${UUID.randomUUID()}@example.com"), admin.id())
+
+        then: "NOT_FOUND is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "provisionOrGetUser rejects #scenario email over 255 characters with 401 UNAUTHORIZED"() {
+        when: "provisioning with an overlong email"
+        userService.provisionOrGetUser(TEST_ISSUER, "sub-${UUID.randomUUID()}", emailInput, UserRole.STANDARD_USER)
+
+        then: "UNAUTHORIZED is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        scenario                     | emailInput
+        "plain ASCII"                | "${'a' * 245}@example.com"
+        "expanding Unicode lowercase" | "${'\u0130' * 130}@example.com"
+    }
+
+    @Unroll
     def "provisionOrGetUser rethrows #expectedType.simpleName when #scenario"() {
         given: "a mocked UserRepository that fails on save"
         UserRepository repo = Mock(UserRepository)
@@ -186,12 +289,15 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
                 repo,
                 new AuthorizationService(Mock(PermissionQueryRepository), repo, Mock(LocationRepository), Mock(BoundaryRepository), new GeometryFactory())
         )
+        String issuer = TEST_ISSUER
+        String subject = "sub-${UUID.randomUUID()}"
         String email = "prov-${UUID.randomUUID()}@example.com"
+        repo.findByIssuerAndSubject(issuer, subject) >>> identityResponses
         repo.findByEmail(email) >>> lookupResponses
         repo.save(_ as User) >> { throw thrownError }
 
         when: "provisioning the user"
-        svc.provisionOrGetUser(email)
+        svc.provisionOrGetUser(issuer, subject, email, UserRole.STANDARD_USER)
 
         then: "the expected exception and message are thrown"
         Throwable ex = thrown(Throwable)
@@ -201,9 +307,86 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
         }
 
         where:
-        scenario                                                | thrownError                                                                               | lookupResponses                       || expectedType             | expectedMessage                                         | exactMessage
-        "save hits a non-unique SQLException"                   | new IllegalStateException("Connection error", new SQLException("Lost link", "08001"))     | [Optional.empty()]                    || IllegalStateException    | "Connection error"                                      | true
-        "save hits a RuntimeException without SQLException"     | new IllegalArgumentException("Unexpected failure")                                        | [Optional.empty()]                    || IllegalArgumentException | "Unexpected failure"                                    | true
-        "unique violation occurs and user still cannot be found"| new RuntimeException("Duplicate key", new SQLException("Unique violation", "23505"))      | [Optional.empty(), Optional.empty()]  || IllegalStateException    | "User record could not be found after unique violation" | false
+        scenario                                                 | thrownError                                                                           | identityResponses                    | lookupResponses                      || expectedType             | expectedMessage                                         | exactMessage
+        "save hits a non-unique SQLException"                    | new IllegalStateException("Connection error", new SQLException("Lost link", "08001")) | [Optional.empty()]                   | [Optional.empty()]                   || IllegalStateException    | "Connection error"                                      | true
+        "save hits a RuntimeException without SQLException"      | new IllegalArgumentException("Unexpected failure")                                    | [Optional.empty()]                   | [Optional.empty()]                   || IllegalArgumentException | "Unexpected failure"                                    | true
+        "unique violation occurs and user still cannot be found" | new RuntimeException("Duplicate key", new SQLException("Unique violation", "23505"))  | [Optional.empty(), Optional.empty()] | [Optional.empty(), Optional.empty()] || IllegalStateException    | "User record could not be found after unique violation" | false
+    }
+
+    @Unroll
+    def "provisionOrGetUser #scenario"() {
+        given: "a mocked UserRepository simulating a concurrent race or conflict"
+        def h = createMockUserHarness()
+        UserRepository repo = h.mockUserRepo
+        String issuer = TEST_ISSUER
+        String subject = "sub-${UUID.randomUUID()}"
+        String oldEmail = "old-${UUID.randomUUID()}@example.com"
+        String newEmail = "new-${UUID.randomUUID()}@example.com"
+        UUID userId = UUID.randomUUID()
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+
+        User boundUser = new User(userId, oldEmail, UserRole.STANDARD_USER, now, issuer, subject, null)
+        User unboundUser = new User(userId, newEmail, UserRole.STANDARD_USER, now, null, null, null)
+
+        if (matchedByIdentity) {
+            repo.findByIssuerAndSubject(issuer, subject) >> Optional.of(boundUser)
+            repo.updateEmailIfActive(userId, newEmail) >> {
+                if (repoError != null) {
+                    throw repoError
+                }
+                return 0L
+            }
+        } else {
+            repo.findByIssuerAndSubject(issuer, subject) >> Optional.empty()
+            repo.findByEmail(newEmail) >> Optional.of(unboundUser)
+            repo.bindIdentity(userId, newEmail, issuer, subject) >> {
+                if (repoError != null) {
+                    throw repoError
+                }
+                return 0L
+            }
+            if (reloadMode != null) {
+                User reloaded = reloadMode == "same"
+                        ? unboundUser.withIdentity(issuer, subject)
+                        : (reloadMode == "other"
+                        ? unboundUser.withIdentity(issuer, "other-sub")
+                        : unboundUser.withDeletedAt(now))
+                repo.findById(userId) >> Optional.of(reloaded)
+            }
+        }
+
+        when: "provisioning the user"
+        User result = null
+        HttpStatusException thrownEx = null
+        try {
+            result = h.unitService.provisionOrGetUser(issuer, subject, newEmail, UserRole.STANDARD_USER)
+        } catch (HttpStatusException ex) {
+            thrownEx = ex
+        }
+
+        then: "the expected outcome is observed"
+        verifyAll {
+            if (expectedStatus != null) {
+                thrownEx != null
+                thrownEx.status == expectedStatus
+                result == null
+            } else {
+                thrownEx == null
+                result != null
+                result.id() == userId
+                result.issuer() == issuer
+                result.subject() == subject
+                result.email() == newEmail
+            }
+        }
+
+        where:
+        scenario                                                      | matchedByIdentity | reloadMode | repoError                                                                       || expectedStatus
+        "returns 401 when updateEmailIfActive hits concurrent delete" | true              | null       | null                                                                            || HttpStatus.UNAUTHORIZED
+        "returns 401 when updateEmailIfActive hits email collision"   | true              | null       | new RuntimeException("Unique", new SQLException("Duplicate email", "23505"))    || HttpStatus.UNAUTHORIZED
+        "returns reloaded user when bindIdentity lost to same id"     | false             | "same"     | null                                                                            || null
+        "returns 401 when bindIdentity lost to different identity"    | false             | "other"    | null                                                                            || HttpStatus.UNAUTHORIZED
+        "returns 401 when bindIdentity lost to soft-deleted user"     | false             | "deleted"  | null                                                                            || HttpStatus.UNAUTHORIZED
+        "returns 401 when bindIdentity hits SQLState 23505"           | false             | null       | new RuntimeException("Unique", new SQLException("Duplicate identity", "23505")) || HttpStatus.UNAUTHORIZED
     }
 }

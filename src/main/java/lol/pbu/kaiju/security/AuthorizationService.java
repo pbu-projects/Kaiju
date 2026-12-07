@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static io.micronaut.http.HttpStatus.FORBIDDEN;
+import static io.micronaut.http.HttpStatus.NOT_FOUND;
 import static io.micronaut.http.HttpStatus.UNAUTHORIZED;
 import static lol.pbu.kaiju.model.ProjectStatus.ACTIVE;
 import static lol.pbu.kaiju.model.ProjectStatus.PENDING;
@@ -364,7 +365,7 @@ public class AuthorizationService {
         if (project.deletedAt() != null) {
             return false;
         }
-        if (project.status() == ACTIVE) {
+        if (project.status() == ACTIVE && isOrganizationPubliclyDiscoverable(project.organization())) {
             return true;
         }
         if (userId == null) {
@@ -644,7 +645,14 @@ public class AuthorizationService {
     @NonNull
     public User requireActor(@NonNull UUID userId) {
         return userRepository.findById(userId)
+                .filter(user -> !user.isDeleted())
                 .orElseThrow(() -> new HttpStatusException(UNAUTHORIZED, ACTOR_NOT_FOUND));
+    }
+
+    public void requireActiveUser(@NonNull UUID userId) {
+        userRepository.findById(userId)
+                .filter(user -> !user.isDeleted())
+                .orElseThrow(() -> new HttpStatusException(NOT_FOUND, "User not found"));
     }
 
     private boolean isRegionalAdmin(User user) {
@@ -658,6 +666,13 @@ public class AuthorizationService {
         }
         User actor = requireActor(userId);
         return Arrays.stream(permissions).anyMatch(actor.role()::hasPermission);
+    }
+
+    private boolean isOrganizationPubliclyDiscoverable(@Nullable Organization org) {
+        return org != null
+                && Boolean.TRUE.equals(org.isPublic())
+                && org.verificationStatus() != VerificationStatus.SUSPENDED
+                && org.verificationStatus() != VerificationStatus.REVOKED;
     }
 
     private boolean isPubliclyVisible(Organization org) {

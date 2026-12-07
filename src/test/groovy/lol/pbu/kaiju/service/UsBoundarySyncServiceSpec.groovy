@@ -23,7 +23,6 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
-import java.sql.Types
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -47,103 +46,82 @@ class UsBoundarySyncServiceSpec extends Specification {
 
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326)
 
-    private Map<String, Object> coloradoSnapshot
-    private Set<UUID> originalRegionIds = [] as Set
-    private Set<UUID> originalAuditLogIds = [] as Set
+    private final Set<String> trackedGeoids = new LinkedHashSet<>()
+    private final Set<UUID> trackedActorIds = new LinkedHashSet<>()
 
     def setup() {
-        originalRegionIds = queryUuidList("SELECT id FROM administrative_regions") as Set
-        originalAuditLogIds = queryUuidList("SELECT id FROM administrative_region_audit_logs") as Set
-        coloradoSnapshot = snapshotColorado()
+        trackedGeoids.clear()
+        trackedActorIds.clear()
     }
 
     def cleanup() {
-        List<UUID> addedAuditLogIds = queryUuidList("SELECT id FROM administrative_region_audit_logs")
-                .findAll { !originalAuditLogIds.contains(it) }
-        executeBatchById("DELETE FROM administrative_region_audit_logs WHERE id = ?", addedAuditLogIds)
-
-        List<UUID> addedRegionIds = queryUuidList("SELECT id FROM administrative_regions")
-                .findAll { !originalRegionIds.contains(it) }
-        if (!addedRegionIds.isEmpty()) {
-            executeBatchById("UPDATE administrative_regions SET parent_region_id = NULL WHERE id = ?", addedRegionIds)
-            executeBatchById("DELETE FROM administrative_regions WHERE id = ?", addedRegionIds)
+        try {
+            cleanupTrackedActorData()
+            cleanupTrackedRegions()
+        } finally {
+            trackedGeoids.clear()
+            trackedActorIds.clear()
         }
-
-        restoreColorado()
     }
 
-    private Map<String, Object> snapshotColorado() {
-        String sql = """
-                SELECT name, parent_region_id, ST_AsEWKB(geom::geometry) AS geom_ewkb,
-                       level, country_code, state_code, time_zone, area_sq_m
-                FROM administrative_regions
-                WHERE geoid = '08'
-            """
-        return querySql(sql) { ResultSet rs -> readColoradoRow(rs) }
+    private void trackGeoids(String... geoids) {
+        trackedGeoids.addAll(geoids.toList())
     }
 
-    private Map<String, Object> readColoradoRow(ResultSet rs) {
-        if (!rs.next()) {
-            return null
-        }
-        return [
-                name          : rs.getString("name"),
-                parentRegionId: rs.getObject("parent_region_id", UUID.class),
-                geomEwkb      : rs.getBytes("geom_ewkb"),
-                level         : rs.getObject("level", Integer.class),
-                countryCode   : rs.getString("country_code"),
-                stateCode     : rs.getString("state_code"),
-                timeZone      : rs.getString("time_zone"),
-                areaSqM       : rs.getObject("area_sq_m", Double.class)
-        ]
+    private void trackActorId(UUID actorId) {
+        trackedActorIds.add(actorId)
     }
 
-    private void restoreColorado() {
-        if (coloradoSnapshot == null) {
+    private void cleanupTrackedActorData() {
+        if (trackedActorIds.isEmpty()) {
             return
         }
-        jdbcOperations.execute { status ->
-            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
-            String sql = """
-                UPDATE administrative_regions
-                SET name = ?,
-                    parent_region_id = ?,
-                    geom = ST_GeomFromEWKB(?)::geography,
-                    level = ?,
-                    country_code = ?,
-                    state_code = ?,
-                    time_zone = ?,
-                    area_sq_m = ?
-                WHERE geoid = '08'
-            """
-            conn.prepareStatement(sql).withCloseable { stmt ->
-                stmt.setString(1, (String) coloradoSnapshot.name)
-                if (coloradoSnapshot.parentRegionId != null) {
-                    stmt.setObject(2, coloradoSnapshot.parentRegionId)
-                } else {
-                    stmt.setNull(2, Types.OTHER)
-                }
-                stmt.setBytes(3, (byte[]) coloradoSnapshot.geomEwkb)
-                if (coloradoSnapshot.level != null) {
-                    stmt.setInt(4, (Integer) coloradoSnapshot.level)
-                } else {
-                    stmt.setNull(4, Types.INTEGER)
-                }
-                stmt.setString(5, (String) coloradoSnapshot.countryCode)
-                stmt.setString(6, (String) coloradoSnapshot.stateCode)
-                stmt.setString(7, (String) coloradoSnapshot.timeZone)
-                if (coloradoSnapshot.areaSqM != null) {
-                    stmt.setDouble(8, (Double) coloradoSnapshot.areaSqM)
-                } else {
-                    stmt.setNull(8, Types.DOUBLE)
-                }
-                stmt.executeUpdate()
-            }
-        }
+        executeBatchById("DELETE FROM administrative_region_audit_logs WHERE actor_id = ?", trackedActorIds)
+        executeBatchById("DELETE FROM users WHERE id = ?", trackedActorIds)
     }
 
-    private List<UUID> queryUuidList(String sql) {
-        return querySql(sql) { ResultSet rs -> collectUuids(rs) }
+    private void cleanupTrackedRegions() {
+        if (trackedGeoids.isEmpty()) {
+            return
+        }
+        List<UUID> regionIds = queryUuidListByGeoids(trackedGeoids)
+        if (regionIds.isEmpty()) {
+            return
+        }
+        executeBatchById("DELETE FROM administrative_region_audit_logs WHERE region_id = ?", regionIds)
+        executeBatchById("UPDATE administrative_regions SET parent_region_id = NULL WHERE id = ?", regionIds)
+        executeBatchById("DELETE FROM administrative_regions WHERE id = ?", regionIds)
+    }
+
+    private void seedStateRegion(String geoid, String stateCode, String name, String wktPolygon) {
+        trackGeoids(geoid)
+        executeSql(
+                """
+                INSERT INTO administrative_regions (name, parent_region_id, geom, level, country_code, state_code, geoid, area_sq_m)
+                VALUES (?, NULL, ST_Multi(ST_GeomFromText(?, 4326))::geography, 1, 'US', ?, ?, ST_Area(ST_GeomFromText(?, 4326)::geography))
+                """,
+                name,
+                wktPolygon,
+                stateCode,
+                geoid,
+                wktPolygon
+        )
+    }
+
+    private List<UUID> queryUuidListByGeoids(Collection<String> geoids) {
+        String placeholders = geoids.collect { "?" }.join(", ")
+        String sql = "SELECT id FROM administrative_regions WHERE geoid IN (${placeholders})"
+        return jdbcOperations.execute { status ->
+            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
+            conn.prepareStatement(sql).withCloseable { stmt ->
+                geoids.eachWithIndex { String geoid, int idx ->
+                    stmt.setString(idx + 1, geoid)
+                }
+                stmt.executeQuery().withCloseable { rs ->
+                    collectUuids(rs)
+                }
+            }
+        }
     }
 
     private List<UUID> collectUuids(ResultSet rs) {
@@ -152,17 +130,6 @@ class UsBoundarySyncServiceSpec extends Specification {
             ids.add(rs.getObject(1, UUID.class))
         }
         return ids
-    }
-
-    private <T> T querySql(String sql, Closure<T> rowMapper) {
-        return jdbcOperations.execute { status ->
-            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
-            conn.prepareStatement(sql).withCloseable { stmt ->
-                stmt.executeQuery().withCloseable { rs ->
-                    rowMapper.call(rs)
-                }
-            }
-        }
     }
 
     private void executeBatchById(String sql, Collection<UUID> ids) {
@@ -181,7 +148,11 @@ class UsBoundarySyncServiceSpec extends Specification {
         }
     }
 
-    private UsBoundarySyncService buildSyncService(StubHttpClient stubClient) {
+    private UsBoundarySyncService buildSyncService(
+            StubHttpClient stubClient,
+            long syncLockTimeoutMs = 5_000L,
+            String baseUrl = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Current/MapServer"
+    ) {
         BoundaryIngestionService ingestionService = new BoundaryIngestionService(
                 jdbcOperations,
                 objectMapper,
@@ -189,7 +160,17 @@ class UsBoundarySyncServiceSpec extends Specification {
                 "tigerweb.geo.census.gov",
                 "/arcgis/rest/services/TIGERweb/"
         )
-        return new UsBoundarySyncService(ingestionService, jdbcOperations, objectMapper)
+        return new UsBoundarySyncService(
+                ingestionService,
+                jdbcOperations,
+                objectMapper,
+                baseUrl,
+                80,
+                82,
+                28,
+                30,
+                syncLockTimeoutMs
+        )
     }
 
     private void executeSql(String sql, Object... params) {
@@ -246,20 +227,26 @@ class UsBoundarySyncServiceSpec extends Specification {
         }
     }
 
-    def "should sync states and preserve existing Colorado seed name on geoid conflict"() {
-        given: "a TIGERweb state payload for Colorado and Hawaii"
-        String originalColoradoName = queryString("SELECT name FROM administrative_regions WHERE geoid = '08'")
+    def "should sync states and preserve existing state seed name on geoid conflict"() {
+        given: "an existing unseeded state row and a TIGERweb state payload for Delaware and Hawaii"
+        seedStateRegion(
+                "10",
+                "DE",
+                "Delaware Seed Name",
+                "POLYGON((-75.7 38.5, -75.1 38.55, -75.05 39.2, -75.4 39.82, -75.75 39.65, -75.7 38.5))"
+        )
+        trackGeoids("10", "15")
         String payload = '''{
             "type": "FeatureCollection",
             "exceededTransferLimit": false,
             "features": [
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "08", "NAME": "Colorado", "STATE": "08" },
+                    "properties": { "GEOID": "10", "NAME": "Delaware", "STATE": "10" },
                     "geometry": {
                         "type": "Polygon",
                         "coordinates": [[
-                            [-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]
+                            [-75.7, 38.5], [-75.1, 38.55], [-75.05, 39.2], [-75.4, 39.82], [-75.75, 39.65], [-75.7, 38.5]
                         ]]
                     }
                 },
@@ -269,7 +256,7 @@ class UsBoundarySyncServiceSpec extends Specification {
                     "geometry": {
                         "type": "Polygon",
                         "coordinates": [[
-                            [-158.3, 21.2], [-157.6, 21.2], [-157.6, 21.7], [-158.3, 21.7], [-158.3, 21.2]
+                            [-158.3, 21.2], [-157.6, 21.22], [-157.65, 21.7], [-158.1, 21.74], [-158.32, 21.5], [-158.3, 21.2]
                         ]]
                     }
                 }
@@ -283,7 +270,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStates runs without an actor user"
         UsSyncResult result = syncService.syncStates(null)
 
-        then: "Colorado is updated while preserving its seed name, and Hawaii is created"
+        then: "Delaware is updated while preserving its seed name, and Hawaii is created"
         verifyAll(result) {
             stateCode() == "US"
             level() == 1
@@ -293,24 +280,22 @@ class UsBoundarySyncServiceSpec extends Specification {
             errors().isEmpty()
         }
         verifyAll {
-            queryString("SELECT name FROM administrative_regions WHERE geoid = '08'") == originalColoradoName
+            queryString("SELECT name FROM administrative_regions WHERE geoid = '10'") == "Delaware Seed Name"
             queryString("SELECT time_zone FROM administrative_regions WHERE geoid = '15'") == "Pacific/Honolulu"
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '15'")
     }
 
     def "should paginate counties when exceededTransferLimit is true"() {
-        given: "a state region for Wyoming and two pages of county results"
+        given: "a state region for Montana and two pages of county results"
+        trackGeoids("30", "30001", "30021")
         String statePayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56", "NAME": "Wyoming", "STATE": "56" },
+                "properties": { "GEOID": "30", "NAME": "Montana", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-111.0, 41.0], [-104.0, 41.0], [-104.0, 45.0], [-111.0, 45.0], [-111.0, 41.0]]]
+                    "coordinates": [[[-116.0, 44.5], [-104.0, 44.55], [-104.05, 48.95], [-110.0, 49.0], [-115.95, 48.8], [-116.0, 44.5]]]
                 }
             }]
         }'''
@@ -319,10 +304,10 @@ class UsBoundarySyncServiceSpec extends Specification {
             "exceededTransferLimit": true,
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56001", "NAME": "Albany County", "STATE": "56" },
+                "properties": { "GEOID": "30001", "NAME": "Beaverhead County", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-106.0, 41.0], [-105.2, 41.0], [-105.2, 42.0], [-106.0, 42.0], [-106.0, 41.0]]]
+                    "coordinates": [[[-113.0, 45.0], [-112.0, 45.0], [-112.0, 46.0], [-113.0, 46.0], [-113.0, 45.0]]]
                 }
             }]
         }'''
@@ -331,10 +316,10 @@ class UsBoundarySyncServiceSpec extends Specification {
             "exceededTransferLimit": false,
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56021", "NAME": "Laramie County", "STATE": "56" },
+                "properties": { "GEOID": "30021", "NAME": "Dawson County", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-105.2, 41.0], [-104.1, 41.0], [-104.1, 41.6], [-105.2, 41.6], [-105.2, 41.0]]]
+                    "coordinates": [[[-112.0, 45.0], [-111.0, 45.0], [-111.0, 45.8], [-112.0, 45.8], [-112.0, 45.0]]]
                 }
             }]
         }'''
@@ -353,37 +338,34 @@ class UsBoundarySyncServiceSpec extends Specification {
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
 
-        when: "syncStateCounties runs for WY"
-        UsSyncResult result = syncService.syncStateCounties("WY", null)
+        when: "syncStateCounties runs for MT"
+        UsSyncResult result = syncService.syncStateCounties("MT", null)
 
-        then: "both pages are ingested under Wyoming"
+        then: "both pages are ingested under Montana"
         verifyAll(result) {
-            stateCode() == "WY"
+            stateCode() == "MT"
             level() == 2
             created() == 2
             updated() == 0
             failed() == 0
         }
-        UUID wyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56'")
+        UUID mtId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '30'")
         verifyAll {
-            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '56001'") == wyId
-            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '56021'") == wyId
+            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '30001'") == mtId
+            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '30021'") == mtId
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56001', '56021')")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
-    private UsBoundarySyncService setupWyomingWithCounties(String placesPayload) {
+    private UsBoundarySyncService setupMontanaWithCounties(String placesPayload) {
+        trackGeoids("30", "30011", "30012")
         String statePayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56", "NAME": "Wyoming", "STATE": "56" },
+                "properties": { "GEOID": "30", "NAME": "Montana", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-111.0, 41.0], [-104.0, 41.0], [-104.0, 45.0], [-111.0, 45.0], [-111.0, 41.0]]]
+                    "coordinates": [[[-116.0, 44.5], [-104.0, 44.55], [-104.05, 48.95], [-110.0, 49.0], [-115.95, 48.8], [-116.0, 44.5]]]
                 }
             }]
         }'''
@@ -392,18 +374,18 @@ class UsBoundarySyncServiceSpec extends Specification {
             "features": [
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56011", "NAME": "West County", "STATE": "56" },
+                    "properties": { "GEOID": "30011", "NAME": "West County", "STATE": "30" },
                     "geometry": {
                         "type": "Polygon",
-                        "coordinates": [[[-106.0, 41.0], [-105.0, 41.0], [-105.0, 42.0], [-106.0, 42.0], [-106.0, 41.0]]]
+                        "coordinates": [[[-112.0, 45.0], [-111.0, 45.0], [-111.0, 46.0], [-112.0, 46.0], [-112.0, 45.0]]]
                     }
                 },
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56012", "NAME": "East County", "STATE": "56" },
+                    "properties": { "GEOID": "30012", "NAME": "East County", "STATE": "30" },
                     "geometry": {
                         "type": "Polygon",
-                        "coordinates": [[[-105.0, 41.0], [-104.0, 41.0], [-104.0, 42.0], [-105.0, 42.0], [-105.0, 41.0]]]
+                        "coordinates": [[[-111.0, 45.0], [-110.0, 45.0], [-110.0, 46.0], [-111.0, 46.0], [-111.0, 45.0]]]
                     }
                 }
             ]
@@ -422,87 +404,80 @@ class UsBoundarySyncServiceSpec extends Specification {
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
-        syncService.syncStateCounties("WY", null)
+        syncService.syncStateCounties("MT", null)
         return syncService
     }
 
     def "assigns a city spanning two counties to the county with the larger overlap"() {
         given: "a state, two counties, and a city overlapping mostly East County"
+        trackGeoids("3090001")
         String placesPayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "5690001", "NAME": "Split City", "STATE": "56" },
+                "properties": { "GEOID": "3090001", "NAME": "Split City", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-105.1, 41.2], [-104.2, 41.2], [-104.2, 41.8], [-105.1, 41.8], [-105.1, 41.2]]]
+                    "coordinates": [[[-111.1, 45.2], [-110.2, 45.2], [-110.2, 45.8], [-111.1, 45.8], [-111.1, 45.2]]]
                 }
             }]
         }'''
-        UsBoundarySyncService syncService = setupWyomingWithCounties(placesPayload)
+        UsBoundarySyncService syncService = setupMontanaWithCounties(placesPayload)
 
-        when: "syncStatePlaces runs for WY"
-        UsSyncResult result = syncService.syncStatePlaces("WY", false, null)
+        when: "syncStatePlaces runs for MT"
+        UsSyncResult result = syncService.syncStatePlaces("MT", false, null)
 
         then: "Split City picks East County and records area sizes"
         verifyAll(result) {
-            stateCode() == "WY"
+            stateCode() == "MT"
             level() == 3
             created() == 1
             failed() == 0
         }
-        UUID eastCountyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56012'")
+        UUID eastCountyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '30012'")
         verifyAll {
-            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '5690001'") == eastCountyId
-            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '56012'") > 1_000_000.0d
-            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '5690001'") > 1_000_000.0d
+            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '3090001'") == eastCountyId
+            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '30012'") > 1_000_000.0d
+            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '3090001'") > 1_000_000.0d
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '5690001'")
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56011', '56012')")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "assigns an independent city with no county overlap directly to the state"() {
         given: "a state, two counties, and a city outside both counties"
+        trackGeoids("3090002")
         String placesPayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "5690002", "NAME": "Independent City", "STATE": "56" },
+                "properties": { "GEOID": "3090002", "NAME": "Independent City", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-109.5, 43.2], [-109.2, 43.2], [-109.2, 43.5], [-109.5, 43.5], [-109.5, 43.2]]]
+                    "coordinates": [[[-114.5, 47.2], [-114.2, 47.2], [-114.2, 47.5], [-114.5, 47.5], [-114.5, 47.2]]]
                 }
             }]
         }'''
-        UsBoundarySyncService syncService = setupWyomingWithCounties(placesPayload)
+        UsBoundarySyncService syncService = setupMontanaWithCounties(placesPayload)
 
-        when: "syncStatePlaces runs for WY"
-        UsSyncResult result = syncService.syncStatePlaces("WY", false, null)
+        when: "syncStatePlaces runs for MT"
+        UsSyncResult result = syncService.syncStatePlaces("MT", false, null)
 
-        then: "Independent City falls back to Wyoming as parent"
+        then: "Independent City falls back to Montana as parent"
         verifyAll(result) {
-            stateCode() == "WY"
+            stateCode() == "MT"
             level() == 3
             created() == 1
             failed() == 0
         }
-        UUID wyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56'")
+        UUID mtId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '30'")
         verifyAll {
-            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '5690002'") == wyId
-            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '5690002'") > 1_000_000.0d
+            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '3090002'") == mtId
+            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '3090002'") > 1_000_000.0d
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '5690002'")
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56011', '56012')")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "should automatically query layer 30 CDPs for Hawaii"() {
         given: "Hawaii state and CDP payload on layer 30"
+        trackGeoids("15", "1571550")
         String statePayload = '''{
             "type": "FeatureCollection",
             "features": [{
@@ -552,9 +527,6 @@ class UsBoundarySyncServiceSpec extends Specification {
             failed() == 0
         }
         queryString("SELECT time_zone FROM administrative_regions WHERE geoid = '1571550'") == "Pacific/Honolulu"
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('1571550', '15')")
     }
 
     def "should reject unknown state code"() {
@@ -593,15 +565,16 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "should exclude city that only touches neighboring county border in getCities"() {
-        given: "Wyoming, two adjacent counties, and a city inside East County sharing the border edge with West County"
+        given: "Montana, two adjacent counties, and a city inside East County sharing the border edge with West County"
+        trackGeoids("30", "30011", "30012", "3090003")
         String statePayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56", "NAME": "Wyoming", "STATE": "56" },
+                "properties": { "GEOID": "30", "NAME": "Montana", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-111.0, 41.0], [-104.0, 41.0], [-104.0, 45.0], [-111.0, 45.0], [-111.0, 41.0]]]
+                    "coordinates": [[[-116.0, 44.5], [-104.0, 44.55], [-104.05, 48.95], [-110.0, 49.0], [-115.95, 48.8], [-116.0, 44.5]]]
                 }
             }]
         }'''
@@ -610,18 +583,18 @@ class UsBoundarySyncServiceSpec extends Specification {
             "features": [
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56011", "NAME": "West County", "STATE": "56" },
+                    "properties": { "GEOID": "30011", "NAME": "West County", "STATE": "30" },
                     "geometry": {
                         "type": "Polygon",
-                        "coordinates": [[[-106.0, 41.0], [-105.0, 41.0], [-105.0, 42.0], [-106.0, 42.0], [-106.0, 41.0]]]
+                        "coordinates": [[[-112.0, 45.0], [-111.0, 45.0], [-111.0, 46.0], [-112.0, 46.0], [-112.0, 45.0]]]
                     }
                 },
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56012", "NAME": "East County", "STATE": "56" },
+                    "properties": { "GEOID": "30012", "NAME": "East County", "STATE": "30" },
                     "geometry": {
                         "type": "Polygon",
-                        "coordinates": [[[-105.0, 41.0], [-104.0, 41.0], [-104.0, 42.0], [-105.0, 42.0], [-105.0, 41.0]]]
+                        "coordinates": [[[-111.0, 45.0], [-110.0, 45.0], [-110.0, 46.0], [-111.0, 46.0], [-111.0, 45.0]]]
                     }
                 }
             ]
@@ -630,10 +603,10 @@ class UsBoundarySyncServiceSpec extends Specification {
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "5690003", "NAME": "Border City", "STATE": "56" },
+                "properties": { "GEOID": "3090003", "NAME": "Border City", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-105.0, 41.2], [-104.5, 41.2], [-104.5, 41.8], [-105.0, 41.8], [-105.0, 41.2]]]
+                    "coordinates": [[[-111.0, 45.2], [-110.5, 45.2], [-110.5, 45.8], [-111.0, 45.8], [-111.0, 45.2]]]
                 }
             }]
         }'''
@@ -651,35 +624,31 @@ class UsBoundarySyncServiceSpec extends Specification {
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
-        syncService.syncStateCounties("WY", null)
-        syncService.syncStatePlaces("WY", false, null)
+        syncService.syncStateCounties("MT", null)
+        syncService.syncStatePlaces("MT", false, null)
 
         when: "querying cities for each county"
-        def eastCities = administrativeRegionService.getCities("WY", "East County")
-        def westCities = administrativeRegionService.getCities("WY", "West County")
+        def eastCities = administrativeRegionService.getCities("MT", "East County")
+        def westCities = administrativeRegionService.getCities("MT", "West County")
 
         then: "Border City is returned for East County but excluded from neighboring West County"
         verifyAll {
             eastCities*.name == ["Border City"]
             westCities.isEmpty()
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '5690003'")
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56011', '56012')")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "should fall back to state when independent city touches county border without interior overlap"() {
-        given: "Wyoming, West County, and an independent city sharing only West County's eastern border"
+        given: "Montana, West County, and an independent city sharing only West County's eastern border"
+        trackGeoids("30", "30011", "3090004")
         String statePayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56", "NAME": "Wyoming", "STATE": "56" },
+                "properties": { "GEOID": "30", "NAME": "Montana", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-111.0, 41.0], [-104.0, 41.0], [-104.0, 45.0], [-111.0, 45.0], [-111.0, 41.0]]]
+                    "coordinates": [[[-116.0, 44.5], [-104.0, 44.55], [-104.05, 48.95], [-110.0, 49.0], [-115.95, 48.8], [-116.0, 44.5]]]
                 }
             }]
         }'''
@@ -687,10 +656,10 @@ class UsBoundarySyncServiceSpec extends Specification {
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "56011", "NAME": "West County", "STATE": "56" },
+                "properties": { "GEOID": "30011", "NAME": "West County", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-106.0, 41.0], [-105.0, 41.0], [-105.0, 42.0], [-106.0, 42.0], [-106.0, 41.0]]]
+                    "coordinates": [[[-112.0, 45.0], [-111.0, 45.0], [-111.0, 46.0], [-112.0, 46.0], [-112.0, 45.0]]]
                 }
             }]
         }'''
@@ -698,10 +667,10 @@ class UsBoundarySyncServiceSpec extends Specification {
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "5690004", "NAME": "Touching Independent City", "STATE": "56" },
+                "properties": { "GEOID": "3090004", "NAME": "Touching Independent City", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-105.0, 41.2], [-104.7, 41.2], [-104.7, 41.8], [-105.0, 41.8], [-105.0, 41.2]]]
+                    "coordinates": [[[-111.0, 45.2], [-110.7, 45.2], [-110.7, 45.8], [-111.0, 45.8], [-111.0, 45.2]]]
                 }
             }]
         }'''
@@ -719,38 +688,39 @@ class UsBoundarySyncServiceSpec extends Specification {
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
-        syncService.syncStateCounties("WY", null)
+        syncService.syncStateCounties("MT", null)
 
-        when: "syncStatePlaces runs for WY"
-        UsSyncResult result = syncService.syncStatePlaces("WY", false, null)
+        when: "syncStatePlaces runs for MT"
+        UsSyncResult result = syncService.syncStatePlaces("MT", false, null)
 
-        then: "Touching Independent City falls back to Wyoming and stores area in square meters"
-        UUID wyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56'")
+        then: "Touching Independent City falls back to Montana and stores area in square meters"
+        UUID mtId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '30'")
         verifyAll {
             result.created() == 1
             result.failed() == 0
-            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '5690004'") == wyId
-            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '5690004'") > 1_000_000.0d
+            queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '3090004'") == mtId
+            queryDouble("SELECT area_sq_m FROM administrative_regions WHERE geoid = '3090004'") > 1_000_000.0d
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '5690004'")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56011'")
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "updates a state using its state code when GEOID is missing and more-pages flag is false"() {
-        given: "a state payload with STATE code fallback and nested transfer limit set to false"
+        given: "a seeded unseeded state and a payload with STATE code fallback and nested transfer limit set to false"
+        seedStateRegion(
+                "44",
+                "RI",
+                "Rhode Island",
+                "POLYGON((-71.8 41.3, -71.2 41.35, -71.15 41.7, -71.45 42.02, -71.82 41.95, -71.8 41.3))"
+        )
         String payload = '''{
             "type": "FeatureCollection",
             "properties": { "exceededTransferLimit": false },
             "features": [{
                 "type": "Feature",
-                "properties": { "STATE": "08", "NAME": "Colorado" },
+                "properties": { "STATE": "44", "NAME": "Rhode Island" },
                 "geometry": {
                     "type": "Polygon",
                     "coordinates": [[
-                        [-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]
+                        [-71.8, 41.3], [-71.2, 41.35], [-71.15, 41.7], [-71.45, 42.02], [-71.82, 41.95], [-71.8, 41.3]
                     ]]
                 }
             }]
@@ -763,7 +733,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStates runs"
         UsSyncResult result = syncService.syncStates(null)
 
-        then: "Colorado updates via STATE fallback"
+        then: "Rhode Island updates via STATE fallback"
         verifyAll(result) {
             stateCode() == "US"
             level() == 1
@@ -831,43 +801,35 @@ class UsBoundarySyncServiceSpec extends Specification {
         }
     }
 
-    private static final String WYOMING_STATE_PAYLOAD = '''{
+    private static final String MONTANA_STATE_PAYLOAD = '''{
         "type": "FeatureCollection",
         "features": [{
             "type": "Feature",
-            "properties": { "GEOID": "56", "NAME": "Wyoming", "STATE": "56" },
+            "properties": { "GEOID": "30", "NAME": "Montana", "STATE": "30" },
             "geometry": {
                 "type": "Polygon",
-                "coordinates": [[[-111.0, 41.0], [-104.0, 41.0], [-104.0, 45.0], [-111.0, 45.0], [-111.0, 41.0]]]
+                "coordinates": [[[-116.0, 44.5], [-104.0, 44.55], [-104.05, 48.95], [-110.0, 49.0], [-115.95, 48.8], [-116.0, 44.5]]]
             }
         }]
     }'''
 
     private UsBoundarySyncService buildTrailingSlashSyncService(StubHttpClient stubClient) {
-        BoundaryIngestionService ingestionService = new BoundaryIngestionService(
-                jdbcOperations,
-                objectMapper,
+        return buildSyncService(
                 stubClient,
-                "tigerweb.geo.census.gov",
-                "/arcgis/rest/services/TIGERweb/"
-        )
-        return new UsBoundarySyncService(
-                ingestionService,
-                jdbcOperations,
-                objectMapper,
-                "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Current/MapServer/",
-                80, 82, 28, 30
+                5_000L,
+                "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Current/MapServer/"
         )
     }
 
     def "should skip malformed county features and record geometry errors in syncStateCounties"() {
-        given: "Wyoming state and county payloads with missing fields and null geometry"
+        given: "Montana state and county payloads with missing fields and null geometry"
+        trackGeoids("30")
         String countiesPayload = '''{
             "type": "FeatureCollection",
             "features": [
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56099" },
+                    "properties": { "GEOID": "30099" },
                     "geometry": null
                 },
                 {
@@ -877,21 +839,21 @@ class UsBoundarySyncServiceSpec extends Specification {
                 },
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "56098", "NAME": "Broken County" },
+                    "properties": { "GEOID": "30098", "NAME": "Broken County" },
                     "geometry": null
                 }
             ]
         }'''
         StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
             String uri = req.uri().toString()
-            String body = uri.contains("/80/query") ? WYOMING_STATE_PAYLOAD : countiesPayload
+            String body = uri.contains("/80/query") ? MONTANA_STATE_PAYLOAD : countiesPayload
             new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)))
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
 
-        when: "syncStateCounties runs for WY"
-        UsSyncResult countyResult = syncService.syncStateCounties("WY", null)
+        when: "syncStateCounties runs for MT"
+        UsSyncResult countyResult = syncService.syncStateCounties("MT", null)
 
         then: "incomplete county features are skipped and geometry errors are recorded"
         verifyAll(countyResult) {
@@ -899,15 +861,13 @@ class UsBoundarySyncServiceSpec extends Specification {
             skipped() == 2
             failed() == 1
             errors().size() == 1
-            errors()[0].startsWith("56098:")
+            errors()[0].startsWith("30098:")
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "should skip malformed place features and record geometry errors in syncStatePlaces"() {
-        given: "Wyoming state and place payloads with malformed properties and null geometry"
+        given: "Montana state and place payloads with malformed properties and null geometry"
+        trackGeoids("30")
         String placesPayload = '''{
             "type": "FeatureCollection",
             "features": [
@@ -922,26 +882,26 @@ class UsBoundarySyncServiceSpec extends Specification {
                 },
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "5699998" },
+                    "properties": { "GEOID": "3099998" },
                     "geometry": null
                 },
                 {
                     "type": "Feature",
-                    "properties": { "GEOID": "5699999", "NAME": "Broken Place" },
+                    "properties": { "GEOID": "3099999", "NAME": "Broken Place" },
                     "geometry": null
                 }
             ]
         }'''
         StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
             String uri = req.uri().toString()
-            String body = uri.contains("/80/query") ? WYOMING_STATE_PAYLOAD : placesPayload
+            String body = uri.contains("/80/query") ? MONTANA_STATE_PAYLOAD : placesPayload
             new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)))
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         syncService.syncStates(null)
 
         when: "syncStatePlaces runs with includeCdps set to false"
-        UsSyncResult placeResult = syncService.syncStatePlaces("WY", false, null)
+        UsSyncResult placeResult = syncService.syncStatePlaces("MT", false, null)
 
         then: "malformed places are skipped and geometry errors are recorded"
         verifyAll(placeResult) {
@@ -949,24 +909,22 @@ class UsBoundarySyncServiceSpec extends Specification {
             skipped() == 3
             failed() == 1
             errors().size() == 1
-            errors()[0].startsWith("5699999:")
+            errors()[0].startsWith("3099999:")
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
     def "should sync layer 30 CDPs when includeCdps is true"() {
-        given: "Wyoming state, empty place, and layer 30 CDP payloads"
+        given: "Montana state, empty place, and layer 30 CDP payloads"
+        trackGeoids("30", "3090010")
         String emptyPlacesPayload = '{"type": "FeatureCollection", "features": []}'
         String cdpPayload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "5690010", "NAME": "Test Wyoming CDP", "STATE": "56" },
+                "properties": { "GEOID": "3090010", "NAME": "Test Montana CDP", "STATE": "30" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-106.5, 42.2], [-106.3, 42.2], [-106.3, 42.4], [-106.5, 42.4], [-106.5, 42.2]]]
+                    "coordinates": [[[-112.5, 46.2], [-112.3, 46.2], [-112.3, 46.4], [-112.5, 46.4], [-112.5, 46.2]]]
                 }
             }]
         }'''
@@ -974,7 +932,7 @@ class UsBoundarySyncServiceSpec extends Specification {
             String uri = req.uri().toString()
             String body
             if (uri.contains("/80/query")) {
-                body = WYOMING_STATE_PAYLOAD
+                body = MONTANA_STATE_PAYLOAD
             } else if (uri.contains("/30/query")) {
                 body = cdpPayload
             } else {
@@ -986,7 +944,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         syncService.syncStates(null)
 
         when: "syncStatePlaces runs with includeCdps set to true"
-        UsSyncResult placeResult = syncService.syncStatePlaces("WY", true, null)
+        UsSyncResult placeResult = syncService.syncStatePlaces("MT", true, null)
 
         then: "the layer 30 CDP is created without errors"
         verifyAll(placeResult) {
@@ -995,9 +953,6 @@ class UsBoundarySyncServiceSpec extends Specification {
             failed() == 0
             errors().isEmpty()
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('5690010', '56')")
     }
 
     def "should throw 404 when state region is not synced before county sync"() {
@@ -1013,16 +968,22 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "removes duplicate slashes when the boundary server URL ends with a slash"() {
-        given: "a sync service configured with a trailing slash baseUrl"
+        given: "a seeded unseeded state and a sync service configured with a trailing slash baseUrl"
+        seedStateRegion(
+                "50",
+                "VT",
+                "Vermont",
+                "POLYGON((-73.3 42.7, -72.5 42.75, -72.05 44.3, -72.3 45.0, -73.25 44.95, -73.3 42.7))"
+        )
         String page1 = '''{
             "type": "FeatureCollection",
             "exceededTransferLimit": false,
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "08", "STATE": "08", "NAME": "Colorado" },
+                "properties": { "GEOID": "50", "STATE": "50", "NAME": "Vermont" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]]]
+                    "coordinates": [[[-73.3, 42.7], [-72.5, 42.75], [-72.05, 44.3], [-72.3, 45.0], [-73.25, 44.95], [-73.3, 42.7]]]
                 }
             }]
         }'''
@@ -1036,7 +997,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStates runs"
         UsSyncResult result = syncService.syncStates(null)
 
-        then: "URL paths have no double slash and Colorado is updated"
+        then: "URL paths have no double slash and Vermont is updated"
         verifyAll {
             result.stateCode() == "US"
             result.level() == 1
@@ -1048,16 +1009,22 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "stops paging when a boundary response has no features even if more pages are flagged"() {
-        given: "two pages where the second page has no features despite exceededTransferLimit being true"
+        given: "a seeded unseeded state and two pages where the second page has no features despite exceededTransferLimit being true"
+        seedStateRegion(
+                "23",
+                "ME",
+                "Maine",
+                "POLYGON((-70.9 43.1, -69.5 43.8, -67.1 45.1, -68.2 47.3, -70.3 46.2, -70.9 43.1))"
+        )
         String page1 = '''{
             "type": "FeatureCollection",
             "exceededTransferLimit": true,
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "08", "STATE": "08", "NAME": "Colorado" },
+                "properties": { "GEOID": "23", "STATE": "23", "NAME": "Maine" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]]]
+                    "coordinates": [[[-70.9, 43.1], [-69.5, 43.8], [-67.1, 45.1], [-68.2, 47.3], [-70.3, 46.2], [-70.9, 43.1]]]
                 }
             }]
         }'''
@@ -1090,17 +1057,23 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "paginates using nested exceededTransferLimit when top-level flag is not boolean"() {
-        given: "two pages with a non-boolean top-level exceededTransferLimit and a nested properties flag"
+        given: "a seeded unseeded state and two pages with a non-boolean top-level exceededTransferLimit and a nested properties flag"
+        seedStateRegion(
+                "33",
+                "NH",
+                "New Hampshire",
+                "POLYGON((-72.5 42.7, -71.1 42.75, -70.8 43.4, -71.2 45.2, -72.1 44.8, -72.5 42.7))"
+        )
         String page1 = '''{
             "type": "FeatureCollection",
             "exceededTransferLimit": "not-a-boolean",
             "properties": { "exceededTransferLimit": true },
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "08", "STATE": "08", "NAME": "Colorado" },
+                "properties": { "GEOID": "33", "STATE": "33", "NAME": "New Hampshire" },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]]]
+                    "coordinates": [[[-72.5, 42.7], [-71.1, 42.75], [-70.8, 43.4], [-71.2, 45.2], [-72.1, 44.8], [-72.5, 42.7]]]
                 }
             }]
         }'''
@@ -1161,15 +1134,21 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "falls back to state code when GEOID and NAME are blank"() {
-        given: "a feature with blank GEOID and NAME but a valid STATE code"
+        given: "a seeded unseeded state and a feature with blank GEOID and NAME but a valid STATE code"
+        seedStateRegion(
+                "09",
+                "CT",
+                "Connecticut",
+                "POLYGON((-73.7 41.0, -72.3 41.15, -71.8 41.5, -72.0 42.02, -73.45 42.0, -73.7 41.0))"
+        )
         String payload = '''{
             "type": "FeatureCollection",
             "features": [{
                 "type": "Feature",
-                "properties": { "GEOID": "   ", "STATE": "08", "NAME": "   " },
+                "properties": { "GEOID": "   ", "STATE": "09", "NAME": "   " },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[[-109.05, 37.0], [-102.04, 37.0], [-102.04, 41.0], [-109.05, 41.0], [-109.05, 37.0]]]
+                    "coordinates": [[[-73.7, 41.0], [-72.3, 41.15], [-71.8, 41.5], [-72.0, 42.02], [-73.45, 42.0], [-73.7, 41.0]]]
                 }
             }]
         }'''
@@ -1181,7 +1160,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStates runs"
         UsSyncResult result = syncService.syncStates(null)
 
-        then: "Colorado updates using the STATE fallback"
+        then: "Connecticut updates using the STATE fallback"
         verifyAll(result) {
             stateCode() == "US"
             level() == 1
@@ -1199,6 +1178,7 @@ class UsBoundarySyncServiceSpec extends Specification {
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         UUID actorId = UUID.randomUUID()
+        trackActorId(actorId)
         executeSql("INSERT INTO users (id, email, role) VALUES (?, ?, 'GLOBAL_ADMIN')", actorId, "sync-actor-${actorId}@example.com".toString())
 
         when: "syncStates runs with the actor user ID"
@@ -1214,10 +1194,6 @@ class UsBoundarySyncServiceSpec extends Specification {
             auditMeta != null
             auditMeta.contains("US")
         }
-
-        cleanup:
-        executeSql("DELETE FROM administrative_region_audit_logs WHERE actor_id = ?", actorId)
-        executeSql("DELETE FROM users WHERE id = ?", actorId)
     }
 
     def "should return 500 when syncStateCounties encounters a SQLException during state lookup"() {
@@ -1337,7 +1313,7 @@ class UsBoundarySyncServiceSpec extends Specification {
             releaseLatch.await(30, TimeUnit.SECONDS)
             new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(emptyFeaturesPayload.getBytes(StandardCharsets.UTF_8)))
         })
-        UsBoundarySyncService contendedService = buildSyncService(blockingClient)
+        UsBoundarySyncService contendedService = buildSyncService(blockingClient, 100L)
         def executor = Executors.newVirtualThreadPerTaskExecutor()
         Future<UsSyncResult> holderFuture = null
         HttpStatusException busyEx = null

@@ -30,6 +30,9 @@ micronaut:
       - pattern: /css/**
         access:
           - isAnonymous()
+      - pattern: /js/**
+        access:
+          - isAnonymous()
       - pattern: /views/**
         access:
           - isAnonymous()

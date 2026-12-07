@@ -1,5 +1,7 @@
 package lol.pbu.kaiju.security
 
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.security.authentication.AuthenticationResponse
 import io.micronaut.security.oauth2.endpoint.token.response.OpenIdAuthenticationMapper
 import io.micronaut.security.oauth2.endpoint.token.response.OpenIdClaims
@@ -35,6 +37,30 @@ class AuthentikAuthenticationMapperSpec extends Specification {
     @Inject
     AuthentikAuthenticationMapper mapper
 
+    private static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
+
+    private static OpenIdClaims claimsFor(Map args = [:]) {
+        String email = args.containsKey("email") ? args.email : "user-${UUID.randomUUID()}@example.com".toString()
+        Object emailVerified = args.containsKey("emailVerified") ? args.emailVerified : true
+        Object issuer = args.containsKey("issuer") ? args.issuer : TEST_ISSUER
+        Object subject = args.containsKey("subject") ? args.subject : "sub-${UUID.randomUUID()}".toString()
+        Object groups = args.get("groups")
+        return [
+                getEmail  : { -> email },
+                getIssuer : { -> issuer instanceof String ? issuer : null },
+                getSubject: { -> subject instanceof String ? subject : null },
+                get       : { String k ->
+                    switch (k) {
+                        case "email_verified": return emailVerified
+                        case "iss": return issuer
+                        case "sub": return subject
+                        case IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY: return groups
+                        default: return null
+                    }
+                }
+        ] as OpenIdClaims
+    }
+
     static <T> T await(Publisher<T> publisher) {
         CompletableFuture<T> future = new CompletableFuture<>()
         publisher.subscribe(new Subscriber<T>() {
@@ -62,7 +88,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
 
     def "should return failure if email is missing from claims"() {
         given: "a fake incoming token with no email"
-        OpenIdClaims claims = [getEmail: { -> null }, get: { String k -> k == "email_verified" ? true : null }] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: null)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -78,7 +104,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
 
     def "should return failure if email is blank in claims"() {
         given: "a fake incoming token with blank email"
-        OpenIdClaims claims = [getEmail: { -> "   " }, get: { String k -> k == "email_verified" ? true : null }] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: "   ")
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -95,10 +121,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
     @Unroll
     def "should return failure if email_verified claim is '#verifiedValue'"() {
         given: "an incoming token with unverified or missing email_verified claim"
-        OpenIdClaims claims = [
-                getEmail: { -> "unverified@example.com" },
-                get: { String k -> k == "email_verified" ? verifiedValue : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: "unverified@example.com", emailVerified: verifiedValue)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -115,16 +138,66 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         verifiedValue << [null, false, "false", "no", 123]
     }
 
+    @Unroll
+    def "should return failure when #scenario"() {
+        given: "an incoming token missing a valid issuer or subject claim"
+        OpenIdClaims claims = claimsFor(email: "invalid-id@example.com", issuer: issuerValue, subject: subjectValue)
+        OpenIdTokenResponse token = new OpenIdTokenResponse()
+
+        when: "the mapper processes the login"
+        AuthenticationResponse response = await(mapper.createAuthenticationResponse("authentik", token, claims, null))
+
+        then: "authentication fails with expected message"
+        verifyAll(response) {
+            !isAuthenticated()
+            getMessage().isPresent()
+            getMessage().get() == expectedMessage
+        }
+
+        where:
+        scenario           | issuerValue   | subjectValue  || expectedMessage
+        "issuer is null"   | null          | "sub-123"     || "Missing or invalid issuer in OpenID claims"
+        "issuer is empty"  | ""            | "sub-123"     || "Missing or invalid issuer in OpenID claims"
+        "issuer is blank"  | "   "         | "sub-123"     || "Missing or invalid issuer in OpenID claims"
+        "issuer too long"  | "a" * 513     | "sub-123"     || "Missing or invalid issuer in OpenID claims"
+        "subject is null"  | TEST_ISSUER   | null          || "Missing or invalid subject in OpenID claims"
+        "subject is empty" | TEST_ISSUER   | ""            || "Missing or invalid subject in OpenID claims"
+        "subject is blank" | TEST_ISSUER   | "   "         || "Missing or invalid subject in OpenID claims"
+        "subject too long" | TEST_ISSUER   | "b" * 256     || "Missing or invalid subject in OpenID claims"
+    }
+
+    @Unroll
+    def "should return failure when provisionOrGetUser throws #scenario"() {
+        given: "a mock UserService that throws an exception"
+        UserService mockUserService = Mock()
+        mockUserService.provisionOrGetUser(_ as String, _ as String, _ as String, _ as UserRole) >> { throw thrownException }
+        AuthentikAuthenticationMapper testMapper = new AuthentikAuthenticationMapper(mockUserService, identityProviderRoleMapper)
+        OpenIdClaims claims = claimsFor(email: "err@example.com")
+
+        when: "the mapper processes the login"
+        AuthenticationResponse response = await(testMapper.createAuthenticationResponse("authentik", new OpenIdTokenResponse(), claims, null))
+
+        then: "authentication fails cleanly with the expected message"
+        verifyAll(response) {
+            !isAuthenticated()
+            getMessage().isPresent()
+            getMessage().get() == expectedMessage
+        }
+
+        where:
+        scenario                   | thrownException                                                         || expectedMessage
+        "exception with message"   | new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account is deleted") || "User account is deleted"
+        "exception with blank msg" | new RuntimeException("   ")                                             || "Authentication failed"
+        "exception with null msg"  | new RuntimeException()                                                  || "Authentication failed"
+    }
+
     def "should lookup existing user and return authentication response with db role and permissions"() {
         given: "a real user saved in the actual PostGIS database"
         String email = "existing-${UUID.randomUUID()}@example.com"
         User existingUser = userRepository.save(new User(null, email, UserRole.GLOBAL_ADMIN, OffsetDateTime.now()))
 
         and: "an incoming token for that email with verified email"
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -147,10 +220,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         assert !userRepository.findByEmail(email).isPresent()
 
         and: "an incoming token for that email with verified email"
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -174,14 +244,12 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         given: "a mock UserService"
         UserService mockUserService = Mock()
         String email = "delegated-${UUID.randomUUID()}@example.com"
+        String subject = "sub-${UUID.randomUUID()}"
         User mockUser = new User(UUID.randomUUID(), email, UserRole.STANDARD_USER, OffsetDateTime.now())
 
         and: "a mapper using the mock UserService"
         AuthentikAuthenticationMapper testMapper = new AuthentikAuthenticationMapper(mockUserService, identityProviderRoleMapper)
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email, issuer: TEST_ISSUER, subject: subject)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -189,7 +257,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         AuthenticationResponse response = await(publisher)
 
         then: "authentication succeeds with user from UserService"
-        1 * mockUserService.provisionOrGetUser(email, UserRole.STANDARD_USER) >> mockUser
+        1 * mockUserService.provisionOrGetUser(TEST_ISSUER, subject, email, UserRole.STANDARD_USER) >> mockUser
         verifyAll(response) {
             isAuthenticated()
             getAuthentication().get().getName() == mockUser.id().toString()
@@ -203,14 +271,12 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         UserService mockUserService = Mock()
         String rawEmail = "  User.MixEdCase@Example.COM  "
         String canonicalEmail = "user.mixedcase@example.com"
+        String subject = "sub-${UUID.randomUUID()}"
         User mockUser = new User(UUID.randomUUID(), canonicalEmail, UserRole.STANDARD_USER, OffsetDateTime.now())
 
         and: "a mapper using the mock UserService"
         AuthentikAuthenticationMapper testMapper = new AuthentikAuthenticationMapper(mockUserService, identityProviderRoleMapper)
-        OpenIdClaims claims = [
-                getEmail: { -> rawEmail },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: rawEmail, issuer: TEST_ISSUER, subject: subject)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -218,7 +284,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         AuthenticationResponse response = await(publisher)
 
         then: "provisionOrGetUser is invoked with the canonical lowercase trimmed email"
-        1 * mockUserService.provisionOrGetUser(canonicalEmail, UserRole.STANDARD_USER) >> mockUser
+        1 * mockUserService.provisionOrGetUser(TEST_ISSUER, subject, canonicalEmail, UserRole.STANDARD_USER) >> mockUser
         response.isAuthenticated()
     }
 
@@ -229,18 +295,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         assert !userRepository.findByEmail(email).isPresent()
 
         and: "an incoming token for that email with groups claim"
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k ->
-                    if (k == "email_verified") {
-                        return true
-                    }
-                    if (k == "groups") {
-                        return groupClaim
-                    }
-                    return null
-                }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email, groups: groupClaim)
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -276,18 +331,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
         userRepository.save(new User(null, email, UserRole.REGION_DIRECTOR, OffsetDateTime.now()))
 
         and: "an incoming token with different identity provider group"
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k ->
-                    if (k == "email_verified") {
-                        return true
-                    }
-                    if (k == "groups") {
-                        return ["Kaiju Global Admins"]
-                    }
-                    return null
-                }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email, groups: ["Kaiju Global Admins"])
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the mapper processes the login"
@@ -306,10 +350,7 @@ class AuthentikAuthenticationMapperSpec extends Specification {
     def "should correctly process openIdToken '#rawIdToken' with email_verified '#verifiedClaim' (extra fields: #hasExtraFields)"() {
         given: "an incoming token response and claims"
         String email = "comb-${UUID.randomUUID()}@example.com"
-        OpenIdClaims claims = [
-                getEmail: { -> email },
-                get: { String k -> k == "email_verified" ? verifiedClaim : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(email: email, emailVerified: verifiedClaim)
 
         OpenIdTokenResponse token = new OpenIdTokenResponse()
         token.setIdToken(rawIdToken)

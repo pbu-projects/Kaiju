@@ -18,6 +18,9 @@ class UserBuilder {
     private String email
     private UserRole role = UserRole.STANDARD_USER
     private OffsetDateTime createdAt
+    private String issuer
+    private String subject
+    private OffsetDateTime deletedAt
 
     UserBuilder(UserRepository userRepository, Faker faker, KaijuDataBuilder dataBuilder = null) {
         this.userRepository = userRepository
@@ -70,12 +73,26 @@ class UserBuilder {
         return this
     }
 
+    UserBuilder withIdentity(String issuer, String subject) {
+        this.issuer = issuer
+        this.subject = subject
+        return this
+    }
+
+    UserBuilder withDeletedAt(OffsetDateTime deletedAt) {
+        this.deletedAt = deletedAt
+        return this
+    }
+
     User build() {
         return new User(
                 id,
                 email ?: generateEmail(),
                 role,
-                createdAt ?: OffsetDateTime.now()
+                createdAt ?: OffsetDateTime.now(),
+                issuer,
+                subject,
+                deletedAt
         )
     }
 

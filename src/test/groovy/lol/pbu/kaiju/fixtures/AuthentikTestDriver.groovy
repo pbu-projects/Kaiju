@@ -108,34 +108,45 @@ class AuthentikTestDriver {
     }
 
     void loginUserToAuthentik(CookieHandler handler, String username, String password = "KaijuCommunity2026!") {
-        JavaHttpClient client = JavaHttpClient.newBuilder()
+        JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NORMAL)
                 .cookieHandler(handler)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build()
+                .withCloseable { client ->
+                    JavaHttpRequest initReq = JavaHttpRequest.newBuilder()
+                            .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
+                            .GET()
+                            .build()
+                    JavaHttpResponse<String> initResp = client.send(initReq, JavaHttpResponse.BodyHandlers.ofString())
+                    ensureSuccessStatus(initResp, "Authentik login flow initialization")
 
-        JavaHttpRequest initReq = JavaHttpRequest.newBuilder()
-                .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
-                .GET()
-                .build()
-        client.send(initReq, JavaHttpResponse.BodyHandlers.ofString())
+                    String idPayload = """{"component": "ak-stage-identification", "uid_field": "${username}"}"""
+                    JavaHttpRequest idReq = JavaHttpRequest.newBuilder()
+                            .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
+                            .header("Content-Type", "application/json")
+                            .POST(JavaHttpRequest.BodyPublishers.ofString(idPayload))
+                            .build()
+                    JavaHttpResponse<String> idResp = client.send(idReq, JavaHttpResponse.BodyHandlers.ofString())
+                    ensureSuccessStatus(idResp, "Authentik identification step for '${username}'")
 
-        String idPayload = """{"component": "ak-stage-identification", "uid_field": "${username}"}"""
-        JavaHttpRequest idReq = JavaHttpRequest.newBuilder()
-                .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
-                .header("Content-Type", "application/json")
-                .POST(JavaHttpRequest.BodyPublishers.ofString(idPayload))
-                .build()
-        client.send(idReq, JavaHttpResponse.BodyHandlers.ofString())
+                    String passPayload = """{"component": "ak-stage-password", "password": "${password}"}"""
+                    JavaHttpRequest passReq = JavaHttpRequest.newBuilder()
+                            .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
+                            .header("Content-Type", "application/json")
+                            .POST(JavaHttpRequest.BodyPublishers.ofString(passPayload))
+                            .build()
+                    JavaHttpResponse<String> passResp = client.send(passReq, JavaHttpResponse.BodyHandlers.ofString())
+                    ensureSuccessStatus(passResp, "Authentik password step for '${username}'")
+                }
+    }
 
-        String passPayload = """{"component": "ak-stage-password", "password": "${password}"}"""
-        JavaHttpRequest passReq = JavaHttpRequest.newBuilder()
-                .uri(URI.create("${baseUrl}/api/v3/flows/executor/default-authentication-flow/?query="))
-                .header("Content-Type", "application/json")
-                .POST(JavaHttpRequest.BodyPublishers.ofString(passPayload))
-                .build()
-        client.send(passReq, JavaHttpResponse.BodyHandlers.ofString())
+    private static void ensureSuccessStatus(JavaHttpResponse<String> response, String step) {
+        int status = response.statusCode()
+        if (status < 200 || status >= 400) {
+            throw new IllegalStateException("${step} failed with status ${status}: ${response.body()}")
+        }
     }
 
     Map<String, String> obtainLiveTokens(String username, String password = "KaijuCommunity2026!") {
@@ -144,59 +155,60 @@ class AuthentikTestDriver {
 
         loginUserToAuthentik(handler, username, password)
 
-        JavaHttpClient authClient = JavaHttpClient.newBuilder()
+        return JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NEVER)
                 .cookieHandler(handler)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build()
+                .withCloseable { authClient ->
+                    String authUrl = "${baseUrl}/application/o/authorize/?" +
+                            "client_id=${URLEncoder.encode(clientId, StandardCharsets.UTF_8)}&" +
+                            "response_type=code&" +
+                            "redirect_uri=${URLEncoder.encode(defaultRedirectUri, StandardCharsets.UTF_8)}&" +
+                            "scope=openid%20email%20profile"
+                    JavaHttpRequest authReq = JavaHttpRequest.newBuilder()
+                            .uri(URI.create(authUrl))
+                            .GET()
+                            .build()
+                    JavaHttpResponse<String> authResp = authClient.send(authReq, JavaHttpResponse.BodyHandlers.ofString())
 
-        String authUrl = "${baseUrl}/application/o/authorize/?" +
-                "client_id=${URLEncoder.encode(clientId, StandardCharsets.UTF_8)}&" +
-                "response_type=code&" +
-                "redirect_uri=${URLEncoder.encode(defaultRedirectUri, StandardCharsets.UTF_8)}&" +
-                "scope=openid%20email%20profile"
-        JavaHttpRequest authReq = JavaHttpRequest.newBuilder()
-                .uri(URI.create(authUrl))
-                .GET()
-                .build()
-        JavaHttpResponse<String> authResp = authClient.send(authReq, JavaHttpResponse.BodyHandlers.ofString())
+                    String redirectLocation = authResp.headers().firstValue("Location").orElse(null)
+                    if (redirectLocation == null) {
+                        throw new IllegalStateException("Failed to obtain redirect from Authentik authorization endpoint. Status: ${authResp.statusCode()}, Body: ${authResp.body()}")
+                    }
 
-        String redirectLocation = authResp.headers().firstValue("Location").orElse(null)
-        if (redirectLocation == null) {
-            throw new IllegalStateException("Failed to obtain redirect from Authentik authorization endpoint. Status: ${authResp.statusCode()}, Body: ${authResp.body()}")
-        }
+                    URI redirectUri = URI.create(redirectLocation)
+                    String query = redirectUri.getQuery()
+                    String code = null
+                    if (query != null) {
+                        code = query.split("&")
+                                .collect { it.split("=") }
+                                .find { it.length == 2 && it[0] == "code" }
+                                ?.with { URLDecoder.decode(it[1], StandardCharsets.UTF_8) }
+                    }
+                    if (code == null) {
+                        throw new IllegalStateException("Authorization code not found in redirect URL: ${redirectLocation}")
+                    }
 
-        URI redirectUri = URI.create(redirectLocation)
-        String query = redirectUri.getQuery()
-        String code = null
-        if (query != null) {
-            code = query.split("&")
-                    .collect { it.split("=") }
-                    .find { it.length == 2 && it[0] == "code" }
-                    ?.with { URLDecoder.decode(it[1], StandardCharsets.UTF_8) }
-        }
-        if (code == null) {
-            throw new IllegalStateException("Authorization code not found in redirect URL: ${redirectLocation}")
-        }
+                    String tokenBody = "grant_type=authorization_code&" +
+                            "client_id=${URLEncoder.encode(clientId, StandardCharsets.UTF_8)}&" +
+                            "client_secret=${URLEncoder.encode(clientSecret, StandardCharsets.UTF_8)}&" +
+                            "redirect_uri=${URLEncoder.encode(defaultRedirectUri, StandardCharsets.UTF_8)}&" +
+                            "code=${URLEncoder.encode(code, StandardCharsets.UTF_8)}"
+                    JavaHttpRequest tokenReq = JavaHttpRequest.newBuilder()
+                            .uri(URI.create("${baseUrl}/application/o/token/"))
+                            .header("Content-Type", "application/x-www-form-urlencoded")
+                            .POST(JavaHttpRequest.BodyPublishers.ofString(tokenBody))
+                            .build()
+                    JavaHttpResponse<String> tokenResp = authClient.send(tokenReq, JavaHttpResponse.BodyHandlers.ofString())
 
-        String tokenBody = "grant_type=authorization_code&" +
-                "client_id=${URLEncoder.encode(clientId, StandardCharsets.UTF_8)}&" +
-                "client_secret=${URLEncoder.encode(clientSecret, StandardCharsets.UTF_8)}&" +
-                "redirect_uri=${URLEncoder.encode(defaultRedirectUri, StandardCharsets.UTF_8)}&" +
-                "code=${URLEncoder.encode(code, StandardCharsets.UTF_8)}"
-        JavaHttpRequest tokenReq = JavaHttpRequest.newBuilder()
-                .uri(URI.create("${baseUrl}/application/o/token/"))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(JavaHttpRequest.BodyPublishers.ofString(tokenBody))
-                .build()
-        JavaHttpResponse<String> tokenResp = authClient.send(tokenReq, JavaHttpResponse.BodyHandlers.ofString())
-
-        Map<String, Object> tokenJson = JSONObjectUtils.parse(tokenResp.body())
-        return [
-                idToken: tokenJson.get("id_token") as String,
-                accessToken: tokenJson.get("access_token") as String
-        ]
+                    Map<String, Object> tokenJson = JSONObjectUtils.parse(tokenResp.body())
+                    return [
+                            idToken    : tokenJson.get("id_token") as String,
+                            accessToken: tokenJson.get("access_token") as String
+                    ]
+                }
     }
 
     OAuthLoginResult executeBrowserOAuthLogin(int serverPort, String username, String password = "KaijuCommunity2026!") {
@@ -252,6 +264,90 @@ class AuthentikTestDriver {
                 cookies,
                 browser
         )
+    }
+
+    Integer createTempUser(String email, String name, String groupName, String password = "KaijuCommunity2026!") {
+        Map<String, String> cookies = [:]
+        return createAdminClient(cookies).withCloseable { adminClient ->
+            String encodedGroup = URLEncoder.encode(groupName, StandardCharsets.UTF_8)
+            JavaHttpResponse<String> groupResp = sendAdminApi(adminClient, cookies, "GET", "/api/v3/core/groups/?name=${encodedGroup}")
+            if (groupResp.statusCode() != 200) {
+                throw new IllegalStateException("Failed to look up Authentik group '${groupName}': ${groupResp.statusCode()}")
+            }
+            Map<String, Object> groupJson = JSONObjectUtils.parse(groupResp.body())
+            List results = groupJson.get("results") as List
+            if (!results) {
+                throw new IllegalStateException("Authentik group not found: ${groupName}")
+            }
+            String groupPk = (results[0] as Map).get("pk") as String
+
+            Map<String, Object> userPayload = [
+                    username : email,
+                    name     : name,
+                    email    : email,
+                    is_active: true,
+                    groups   : [groupPk]
+            ]
+            JavaHttpResponse<String> createResp = sendAdminApi(adminClient, cookies, "POST", "/api/v3/core/users/", userPayload)
+            if (createResp.statusCode() != 201) {
+                throw new IllegalStateException("Failed to create temporary Authentik user '${email}': ${createResp.statusCode()} ${createResp.body()}")
+            }
+            Integer userPk = (JSONObjectUtils.parse(createResp.body()).get("pk") as Number).intValue()
+
+            JavaHttpResponse<String> pwResp = sendAdminApi(adminClient, cookies, "POST", "/api/v3/core/users/${userPk}/set_password/", [password: password])
+            if (pwResp.statusCode() != 204) {
+                sendAdminApi(adminClient, cookies, "DELETE", "/api/v3/core/users/${userPk}/")
+                throw new IllegalStateException("Failed to set password for temporary Authentik user '${email}': ${pwResp.statusCode()}")
+            }
+            return userPk
+        }
+    }
+
+    void deleteTempUser(Integer userPk) {
+        if (userPk == null) {
+            return
+        }
+        Map<String, String> cookies = [:]
+        createAdminClient(cookies).withCloseable { adminClient ->
+            JavaHttpResponse<String> deleteResp = sendAdminApi(adminClient, cookies, "DELETE", "/api/v3/core/users/${userPk}/")
+            if (deleteResp.statusCode() != 204 && deleteResp.statusCode() != 404) {
+                throw new IllegalStateException("Failed to delete temporary Authentik user ${userPk}: ${deleteResp.statusCode()} ${deleteResp.body()}")
+            }
+        }
+    }
+
+    private JavaHttpClient createAdminClient(Map<String, String> cookies) {
+        CookieHandler handler = createCookieJar(cookies)
+        loginUserToAuthentik(handler, "sarah.admin1@kaiju.local")
+        return JavaHttpClient.newBuilder()
+                .version(JavaHttpClient.Version.HTTP_1_1)
+                .followRedirects(JavaHttpClient.Redirect.NORMAL)
+                .cookieHandler(handler)
+                .connectTimeout(Duration.ofSeconds(5))
+                .build()
+    }
+
+    private JavaHttpResponse<String> sendAdminApi(
+            JavaHttpClient adminClient,
+            Map<String, String> cookies,
+            String method,
+            String path,
+            Map<String, Object> payload = null
+    ) {
+        JavaHttpRequest.Builder builder = JavaHttpRequest.newBuilder()
+                .uri(URI.create("${baseUrl}${path}"))
+                .timeout(Duration.ofSeconds(10))
+        String csrf = cookies.get("authentik_csrf")
+        if (csrf != null) {
+            builder.header("X-authentik-CSRF", csrf)
+        }
+        if (payload != null) {
+            builder.header("Content-Type", "application/json")
+            builder.method(method, JavaHttpRequest.BodyPublishers.ofString(JSONObjectUtils.toJSONString(payload)))
+        } else {
+            builder.method(method, JavaHttpRequest.BodyPublishers.noBody())
+        }
+        return adminClient.send(builder.build(), JavaHttpResponse.BodyHandlers.ofString())
     }
 
     static class OAuthLoginResult {

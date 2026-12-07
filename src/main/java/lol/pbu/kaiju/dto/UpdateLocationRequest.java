@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.util.LocationTimezones;
 
 @Serdeable
@@ -47,10 +48,15 @@ public record UpdateLocationRequest(
 
         @Nullable
         @Size(min = 1, max = 100, message = "Location timezone must be between 1 and 100 characters.")
-        String timezone
+        String timezone,
+
+        @Nullable
+        @Size(max = 2000, message = "Location accessibility notes must be at most 2000 characters.")
+        String accessibilityNotes
 ) {
     public UpdateLocationRequest {
         timezone = LocationTimezones.normalizeTimezone(timezone);
+        accessibilityNotes = Location.normalizeText(accessibilityNotes);
     }
 
     public UpdateLocationRequest(
@@ -63,6 +69,20 @@ public record UpdateLocationRequest(
             Double longitude,
             Double latitude
     ) {
-        this(name, addressLine, city, stateProvince, postalCode, countryCode, longitude, latitude, null);
+        this(name, addressLine, city, stateProvince, postalCode, countryCode, longitude, latitude, null, null);
+    }
+
+    public UpdateLocationRequest(
+            String name,
+            String addressLine,
+            String city,
+            String stateProvince,
+            String postalCode,
+            String countryCode,
+            Double longitude,
+            Double latitude,
+            String timezone
+    ) {
+        this(name, addressLine, city, stateProvince, postalCode, countryCode, longitude, latitude, timezone, null);
     }
 }

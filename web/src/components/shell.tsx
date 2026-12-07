@@ -126,10 +126,10 @@ export function Header({ user = null }: { user?: HeaderUser | null }) {
             onClick={() => setMenuOpen(false)}
           >
             <span className="header-account-label">
-              {user ? "My account" : "Sign in/Sign up"}
+              {user ? "My account" : "Sign in"}
             </span>
             <span className="header-account-mobile-label">
-              {user ? "Account" : "Sign In"}
+              {user ? "Account" : "Sign in"}
             </span>
             <span className="header-avatar" aria-hidden="true">
               <UserRound size={23} strokeWidth={1.7} />

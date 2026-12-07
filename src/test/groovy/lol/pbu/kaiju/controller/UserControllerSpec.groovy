@@ -12,6 +12,8 @@ import jakarta.inject.Inject
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.dto.CreateUserRequest
 import lol.pbu.kaiju.dto.UpdateUserRequest
+import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.repository.UserRepository
 import net.datafaker.Faker
@@ -19,6 +21,9 @@ import spock.lang.Shared
 import spock.lang.Unroll
 
 import java.security.Principal
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.util.UUID
 
 @MicronautTest(transactional = false)
@@ -35,6 +40,56 @@ class UserControllerSpec extends BaseControllerSpec {
 
     private User createDbUser(String email, UserRole role) {
         return dataBuilder.user().withEmail(email).withRole(role).persist()
+    }
+
+    private User createBoundUser(String email, UserRole role = UserRole.STANDARD_USER, String subject = "sub-${UUID.randomUUID()}") {
+        return dataBuilder.user()
+                .withEmail(email)
+                .withRole(role)
+                .withIdentity(TEST_ISSUER, subject)
+                .persist()
+    }
+
+    private HttpRequest<?> jwtGet(String path, String issuer, String subject, String email) {
+        String token = tokenGenerator.generateToken([
+                iss           : issuer,
+                sub           : subject,
+                aud           : TEST_AUDIENCE,
+                email         : email,
+                email_verified: true
+        ]).orElseThrow()
+        return HttpRequest.GET(path).bearerAuth(token)
+    }
+
+    private static final Map<String, String> USER_ROW_COUNT_QUERIES = [
+            organization_users: "SELECT COUNT(*) FROM organization_users WHERE user_id = ?",
+            region_users      : "SELECT COUNT(*) FROM region_users WHERE user_id = ?",
+            project_users     : "SELECT COUNT(*) FROM project_users WHERE user_id = ?"
+    ]
+
+    private int countRowsForUser(String tableName, UUID userId) {
+        String sql = USER_ROW_COUNT_QUERIES[tableName]
+        if (sql == null) {
+            throw new IllegalArgumentException("Unsupported table: ${tableName}")
+        }
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, userId)
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0
+            }
+        }
+    }
+
+    private String findShiftSignupStatus(UUID shiftId, UUID userId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement("SELECT status FROM shift_signups WHERE shift_id = ? AND user_id = ?")) {
+            stmt.setObject(1, shiftId)
+            stmt.setObject(2, userId)
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString("status") : null
+            }
+        }
     }
 
     /********** CREATE Tests **********/
@@ -183,14 +238,15 @@ class UserControllerSpec extends BaseControllerSpec {
 
     /********** UPDATE Tests **********/
 
-    def "UPDATE | should successfully update an existing user profile while retaining role"() {
-        given: "an existing user updating their own profile"
-        def user = createDbUser("update-self-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
+    def "UPDATE | user manager updates an unbound user email while retaining role"() {
+        given: "an admin user manager and an unbound standard user"
+        def admin = createDbUser("admin-mgr-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
+        def user = createDbUser("update-unbound-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
         String newEmail = "updated-${faker.number().digits(5)}@example.com"
         def request = new UpdateUserRequest(newEmail)
 
-        when: "the user updates themselves via HTTP PUT"
-        def response = client.exchange(authenticated(HttpRequest.PUT("/users/${user.id()}", request), user.id().toString(), ["STANDARD_USER"]), User)
+        when: "the user manager updates the unbound user via HTTP PUT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/users/${user.id()}", request), admin.id().toString()), User)
         User updated = response.body()
 
         then: "the returned user contains updated email and retains original role"
@@ -210,18 +266,44 @@ class UserControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "UPDATE | IDOR | should throw 403 Forbidden when standard user attempts to update another user"() {
-        given: "a victim and an attacker"
-        def victim = createDbUser("victim-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
-        def attacker = createDbUser("attacker-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
+    def "UPDATE | returns 409 Conflict when user manager tries to change email of an IdP-bound user"() {
+        given: "an admin user manager and an IdP-bound standard user"
+        def admin = createDbUser("admin-idp-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
+        def boundUser = createBoundUser("idp-bound-${faker.number().digits(5)}@example.com")
+        def request = new UpdateUserRequest("claimed-${faker.number().digits(5)}@example.com")
+
+        when: "the user manager attempts to change the bound user's email via HTTP PUT"
+        client.exchange(asGlobalAdmin(HttpRequest.PUT("/users/${boundUser.id()}", request), admin.id().toString()), User)
+
+        then: "a 409 Conflict is returned and email stays unchanged"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            userRepository.findById(boundUser.id()).get().email() == boundUser.email()
+        }
+    }
+
+    @Unroll
+    def "UPDATE | returns 403 Forbidden when standard user attempts to update #scenario"() {
+        given: "a caller and target standard user"
+        def caller = createDbUser("caller-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
+        def target = selfUpdate ? caller : createDbUser("victim-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
         def request = new UpdateUserRequest("hacked-${faker.number().digits(5)}@example.com")
 
-        when: "attacker attempts to update victim via HTTP PUT"
-        client.exchange(authenticated(HttpRequest.PUT("/users/${victim.id()}", request), attacker.id().toString(), ["STANDARD_USER"]), User)
+        when: "the standard user attempts HTTP PUT /users/{id}"
+        client.exchange(authenticated(HttpRequest.PUT("/users/${target.id()}", request), caller.id().toString(), ["STANDARD_USER"]), User)
 
-        then: "a 403 Forbidden is returned"
+        then: "a 403 Forbidden is returned and target email stays unchanged"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            userRepository.findById(target.id()).get().email() == target.email()
+        }
+
+        where:
+        scenario            | selfUpdate
+        "their own profile" | true
+        "another user"      | false
     }
 
     def "UPDATE | should fail to update a non-existent user when called by admin"() {
@@ -240,18 +322,77 @@ class UserControllerSpec extends BaseControllerSpec {
 
     /********** DELETE Tests **********/
 
-    def "DELETE | should remove an existing user when requested by self"() {
-        given: "a user deleting their own account"
+    def "DELETE | should soft-delete an existing user when requested by self and return 404 on GET"() {
+        given: "an admin checker and a user deleting their own account"
+        def admin = createDbUser("del-admin-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
         def user = createDbUser("del-self-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
 
         when: "the user deletes themselves via HTTP DELETE"
         def response = client.exchange(authenticated(HttpRequest.DELETE("/users/${user.id()}"), user.id().toString(), ["STANDARD_USER"]))
 
-        then: "the response is 200 OK and user is removed from the database"
+        then: "the response is 200 OK and user is marked deleted in the database"
         verifyAll {
             response.status == HttpStatus.OK
-            !userRepository.findById(user.id()).isPresent()
-            !userRepository.existsById(user.id())
+            userRepository.findById(user.id()).isPresent()
+            userRepository.findById(user.id()).get().isDeleted()
+        }
+
+        when: "requesting the deleted user via GET /users/{id}"
+        client.exchange(asGlobalAdmin(HttpRequest.GET("/users/${user.id()}"), admin.id().toString()), User)
+
+        then: "404 NOT FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    def "DELETE | soft-deletes user, cleans up memberships and shift signups, and rejects live JWT login"() {
+        given: "an IdP-bound user with org, region, and project memberships plus an active shift signup"
+        String email = "del-cleanup-${faker.number().digits(5)}@example.com"
+        String subject = "sub-cleanup-${UUID.randomUUID()}"
+        def user = createBoundUser(email, UserRole.STANDARD_USER, subject)
+
+        def region = dataBuilder.region().withName("Cleanup Reg ${UUID.randomUUID()}").persist()
+        def org = dataBuilder.organization().withName("Cleanup Org ${UUID.randomUUID()}").asPublic().verified().persist()
+        def project = dataBuilder.project().forOrg(org).withTitle("Cleanup Proj").withDescription("Desc").withType(ProjectType.STANDARD).withStatus(ProjectStatus.ACTIVE).persist()
+        def shift = dataBuilder.shift().forProject(project).persist()
+
+        dataBuilder.organizationUser().asOrgMember(user, org).persist()
+        dataBuilder.regionUser().asRegionAgent(user, region).persist()
+        dataBuilder.addShiftSignup(shift, user, "REGISTERED")
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("INSERT INTO project_users (user_id, project_id, role) VALUES (?, ?, 'PROJECT_SPONSOR')")) {
+            ps.setObject(1, user.id())
+            ps.setObject(2, project.id())
+            ps.executeUpdate()
+        }
+
+        when: "the user is deleted via HTTP DELETE"
+        def deleteResp = client.exchange(
+                asGlobalAdmin(HttpRequest.DELETE("/users/${user.id()}"), createDbUser("del-actor-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN).id().toString())
+        )
+
+        then: "all memberships are deleted, active shift signup is cancelled, and user is soft-deleted"
+        verifyAll {
+            deleteResp.status == HttpStatus.OK
+            userRepository.findById(user.id()).get().isDeleted()
+            countRowsForUser("organization_users", user.id()) == 0
+            countRowsForUser("region_users", user.id()) == 0
+            countRowsForUser("project_users", user.id()) == 0
+            findShiftSignupStatus(shift.id(), user.id()) == "CANCELLED"
+        }
+
+        when: "the deleted user attempts to call GET /users/me with a valid signed JWT"
+        long totalCountAfterDelete = userRepository.count()
+        long activeCountAfterDelete = userRepository.countByDeletedAtIsNull()
+        client.exchange(jwtGet("/users/me", TEST_ISSUER, subject, email), User)
+
+        then: "access is rejected with 401 Unauthorized and no new user row is resurrected"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.UNAUTHORIZED
+            userRepository.count() == totalCountAfterDelete
+            userRepository.countByDeletedAtIsNull() == activeCountAfterDelete
+            userRepository.findByEmail(email).get().id() == user.id()
         }
     }
 
@@ -279,6 +420,51 @@ class UserControllerSpec extends BaseControllerSpec {
         then: "a 404 NOT FOUND status is thrown"
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.NOT_FOUND
+    }
+
+    /********** Identity Binding & Email Sync JWT Tests **********/
+
+    @Unroll
+    def "AUTH | rejects JWT with #scenario for an already-bound email with 401 Unauthorized"() {
+        given: "an existing user bound to a trusted issuer and subject"
+        String email = "jwt-bound-${faker.number().digits(5)}@example.com"
+        String originalSubject = "sub-orig-${UUID.randomUUID()}"
+        createBoundUser(email, UserRole.STANDARD_USER, originalSubject)
+
+        and: "a signed JWT claiming that email with a mismatched issuer or subject"
+        String claimIssuer = altIssuer ? "http://other-idp.example.com/" : TEST_ISSUER
+        String claimSubject = altSubject ? "sub-evil-${UUID.randomUUID()}" : originalSubject
+
+        when: "calling GET /users/me"
+        client.exchange(jwtGet("/users/me", claimIssuer, claimSubject, email), User)
+
+        then: "401 Unauthorized is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        scenario              | altIssuer | altSubject
+        "a different subject" | false     | true
+        "a different issuer"  | true      | false
+    }
+
+    def "AUTH | syncs verified email on JWT login for matching issuer and subject while keeping same user ID"() {
+        given: "an existing user bound to issuer and subject"
+        String oldEmail = "jwt-old-${faker.number().digits(5)}@example.com"
+        String newEmail = "jwt-new-${faker.number().digits(5)}@example.com"
+        String subject = "sub-sync-${UUID.randomUUID()}"
+        User boundUser = createBoundUser(oldEmail, UserRole.STANDARD_USER, subject)
+
+        when: "the user calls GET /users/me with the same issuer and subject and a new verified email"
+        def response = client.exchange(jwtGet("/users/me", TEST_ISSUER, subject, newEmail), User)
+
+        then: "200 OK is returned with the same user ID and updated email"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().id() == boundUser.id()
+            response.body().email() == newEmail
+            userRepository.findById(boundUser.id()).get().email() == newEmail
+        }
     }
 
     /********** LIST Tests **********/
@@ -324,8 +510,8 @@ class UserControllerSpec extends BaseControllerSpec {
             pageable = page.hasNext() ? page.nextPageable() : null
         }
 
-        then: "the collected set contains all users from the database"
-        def totalCount = userRepository.count()
+        then: "the collected set contains all active users from the database"
+        def totalCount = userRepository.countByDeletedAtIsNull()
         verifyAll {
             allUsers.size() == totalCount
             allUsers.size() >= 2

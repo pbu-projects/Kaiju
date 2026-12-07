@@ -10,6 +10,14 @@ import io.micronaut.http.filter.ServerFilterChain;
 import io.micronaut.http.filter.ServerFilterPhase;
 import org.reactivestreams.Publisher;
 
+/**
+ * Adds browser security headers to every HTTP response.
+ *
+ * <p>Sets {@code X-Content-Type-Options}, {@code X-Frame-Options}, {@code Referrer-Policy}, and a
+ * <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">Content-Security-Policy</a>
+ * that only allows scripts, styles, fonts, images, and API calls from our own
+ * site and the trusted map and font hosts we use.
+ */
 @Filter(Filter.MATCH_ALL_PATTERN)
 public class SecurityHeadersFilter implements HttpServerFilter {
 
@@ -22,10 +30,10 @@ public class SecurityHeadersFilter implements HttpServerFilter {
     private static final String VALUE_DENY = "DENY";
     private static final String VALUE_REFERRER_POLICY = "strict-origin-when-cross-origin";
     private static final String VALUE_CSP = "default-src 'self'; "
-            + "script-src 'self' 'unsafe-inline' https://unpkg.com; "
-            + "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; "
+            + "script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js; "
+            + "style-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css https://fonts.googleapis.com; "
             + "font-src 'self' https://fonts.gstatic.com; "
-            + "img-src 'self' data: https://*.tile.openstreetmap.org; "
+            + "img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com/leaflet@1.9.4/dist/images/; "
             + "connect-src 'self' https://nominatim.openstreetmap.org; "
             + "frame-ancestors 'none'; "
             + "base-uri 'self'; "

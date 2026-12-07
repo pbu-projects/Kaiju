@@ -118,10 +118,11 @@ class PersonaAuthSpec extends Specification {
 
     def "all seeded regions in 3-tier regional hierarchy exist with correct parentage"() {
         when: "querying administrative regions from the database"
-        Map<UUID, Map<String, Object>> regions = [:]
-        administrativeRegionRepository.findAll().each { region ->
-            regions[region.id()] = [name: region.name(), parentId: region.parentRegionId()]
-        }
+        Map<UUID, Map<String, Object>> regions = administrativeRegionRepository.findAll()
+                .findAll { it.id() in TestPersonas.SEEDED_REGION_IDS }
+                .collectEntries { region ->
+                    [(region.id()): [name: region.name(), parentId: region.parentRegionId()]]
+                }
 
         then: "Level 1, Level 2, and Level 3 regions exist with correct parentage and total count matches"
         verifyAll {
@@ -436,13 +437,28 @@ class PersonaAuthSpec extends Specification {
         }
     }
 
+    private static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
+
+    private static OpenIdClaims claimsFor(String email, String subject) {
+        return [
+                getEmail  : { -> email },
+                getIssuer : { -> TEST_ISSUER },
+                getSubject: { -> subject },
+                get       : { String k ->
+                    switch (k) {
+                        case "email_verified": return true
+                        case "iss": return TEST_ISSUER
+                        case "sub": return subject
+                        default: return null
+                    }
+                }
+        ] as OpenIdClaims
+    }
+
     @Unroll
     def "Authentik mapper authenticates persona '#persona.displayName' and assigns correct claims"() {
         given: "an OpenID token containing the persona email"
-        OpenIdClaims claims = [
-                getEmail: { -> persona.email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(persona.email, persona.id.toString())
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "AuthentikAuthenticationMapper processes the login"
@@ -473,10 +489,7 @@ class PersonaAuthSpec extends Specification {
         assert !userRepository.findByEmail(jenny.email).isPresent(): "Jenny should not initially exist in DB"
 
         and: "an incoming token for Jenny"
-        OpenIdClaims claims = [
-                getEmail: { -> jenny.email },
-                get: { String k -> k == "email_verified" ? true : null }
-        ] as OpenIdClaims
+        OpenIdClaims claims = claimsFor(jenny.email, jenny.id.toString())
         OpenIdTokenResponse token = new OpenIdTokenResponse()
 
         when: "the Authentik mapper processes Jenny's initial login"

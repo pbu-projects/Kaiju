@@ -26,21 +26,27 @@ npm run typecheck
 npm run test:e2e
 ```
 
+For the shared local/CI frontend command, run `bash scripts/check.sh web` from
+the repository root. It runs type checking, a production build and the browser
+suite on an isolated test port. See [PR batching and verification](../PR_WORKFLOW.md)
+for documentation/backend modes, remaining coverage work and the explicit-request
+policy for creating or updating PRs.
+
 Playwright uses an installed `/usr/bin/chromium` when available. Otherwise run `npx playwright install chromium` first, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The test runner starts the production server on port 3000.
 
-Use `PLAYWRIGHT_PORT=3001 npm run test:e2e` to test a separate production build while another preview is using port 3000. CI installs Chromium and runs the production build, type checks, and full browser suite. The existing contrast audit remains enabled and currently fails for the requested white labels on orange actions; see the design notes below.
+Use `PLAYWRIGHT_PORT=3001 npm run test:e2e` to test a separate production build while another preview is using port 3000. CI installs Chromium and runs the production build, type checks, and full browser suite. The full accessibility audit remains enabled; orange actions use large bold white labels as described below.
 
 ## Scope and integration
 
 This is a **sample-data prototype**, not a live JustServe client. It never writes to Kaiju, sends email, authenticates users, or reserves real places. Saved opportunities and preview commitments live in this browser’s local storage; entered names and email addresses are not persisted. This browser-local behavior is not a production booking or cancellation security mechanism.
 
-The header's sign-in/sign-up entry opens a preview placeholder. Real authentication remains pending the Kaiju/OIDC integration.
+The header's Sign in entry opens a preview placeholder. Real authentication remains pending the Kaiju/OIDC integration.
 
-Public navigation includes Home, Discover, Find Volunteers and Get Inspired. Saved and My Plans render only when `Header` receives a server-verified `user` (`id` and `displayName`); the root layout currently passes `null`, so all visitors remain anonymous. Browser-local saved items and guest commitments do not establish authentication. The authenticated header uses an account entry instead of Sign in/Sign up. This is navigation visibility, not an authorization boundary: the existing guest plan and saved-item routes remain reachable directly until real session and access rules are integrated.
+Public navigation includes Home, Discover, Find Volunteers and Get Inspired. Saved and My Plans render only when `Header` receives a server-verified `user` (`id` and `displayName`); the root layout currently passes `null`, so all visitors remain anonymous. Browser-local saved items and guest commitments do not establish authentication. The authenticated header uses an account entry instead of Sign in. This is navigation visibility, not an authorization boundary: the existing guest plan and saved-item routes remain reachable directly until real session and access rules are integrated.
 
 `/find-volunteers` introduces the organizer experience, explains how to prepare a project and invites organizers to create their first project. At the user's direction, its actions lead to the existing in-app `/sign-in?intent=organize` placeholder with organizer-specific copy and a return link. They do not create or publish a project. `/get-inspired` offers three original practical guides at `/get-inspired/[slug]`, with next steps into discovery or organizer onboarding; these are editorial guides, not claims about actual volunteer outcomes. Both landing pages and the guides render without JavaScript and reuse the bundled illustrative photos.
 
-On mobile, the header shows a hamburger to the left of the JustServe logo and a text-only “Sign In” link on the right. The hamburger opens the main navigation in a dropdown, replacing the bottom navigation. It closes after choosing a link, pressing Escape, clicking outside the header, or moving focus away.
+On mobile, the header shows a hamburger to the left of the JustServe logo and a text-only “Sign in” link on the right. The hamburger opens the main navigation in a dropdown, replacing the bottom navigation. It closes after choosing a link, pressing Escape, clicking outside the header, or moving focus away.
 
 The expanded navigation switches to the hamburger layout at 1100px and below to leave room for all authenticated links on tablet widths.
 
@@ -74,7 +80,9 @@ The homepage uses a full-width community photo from the top edge of the page, wi
 
 The bottom homepage invitation banner uses its own service photo on its right half, with a CSS mask softening the left edge into the blue background. On phones, the photo sits below the copy and fades at its top edge.
 
-The white/orange label pairing has a 3.32:1 contrast ratio at rest, below the AA threshold for normal-size text. The existing accessibility audit remains enabled and will report this design choice; it is not suppressed.
+The white/orange label pairing has a 3.32:1 contrast ratio. Orange actions use 19px bold labels, meeting the WCAG AA large-text threshold of 3:1 while preserving the requested brand orange and white text. Hover keeps that same orange instead of lightening it below the threshold. Search actions span their own row on mobile to accommodate the larger labels. The full accessibility audit remains enabled.
+
+The canonical Nick Fewings Unsplash photo-credit page currently redirects automated clients to an HTTP 401 challenge. `.lycheeignore` exempts only that exact page; its original photo CDN URL remains independently checked and the attribution is retained.
 
 Official branding sources:
 

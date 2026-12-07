@@ -19,8 +19,8 @@ test("home search reaches a matching project with shareable URL state", async ({
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "Your next",
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "This is where connection and purpose meet.",
   );
   if (test.info().project.name === "mobile") {
     await expect(

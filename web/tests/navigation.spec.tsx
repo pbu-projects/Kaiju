@@ -36,6 +36,6 @@ test("the header renders personal navigation only for an authenticated user", as
     page.getByRole("link", { name: "Account for Alex", exact: true }),
   ).toHaveAttribute("href", "/dashboard");
   await expect(
-    page.getByRole("link", { name: /Sign in\/Sign up/ }),
+    page.getByRole("link", { name: /Sign in/ }),
   ).toHaveCount(0);
 });

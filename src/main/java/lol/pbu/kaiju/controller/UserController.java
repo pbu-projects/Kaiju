@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
+import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 import static lol.pbu.kaiju.security.Permission.SYSTEM_USER_MANAGE_CLAIM;
 
 @ExecuteOn(TaskExecutors.VIRTUAL)
@@ -77,15 +78,17 @@ public class UserController {
     /**
      * Updates an existing user by ID.
      * Keeps the existing user's role and createdAt timestamp unchanged.
-     * Only the user themselves or a user manager can update an account.
-     * Throws 403 FORBIDDEN if the caller tries to change another account without user management permission.
-     * Throws 404 NOT_FOUND if the user does not exist.
+     * Only a user manager or system admin can update an account.
+     * Throws 403 FORBIDDEN if the caller lacks user management permission.
+     * Throws 404 NOT_FOUND if the user does not exist or is deleted.
+     * Throws 409 CONFLICT if the account is externally managed or the email is already in use.
      *
      * @param id        the ID of the user to update
      * @param request   the updated user details
      * @param principal the authenticated principal
      * @return the updated user
      */
+    @Secured({SYSTEM_USER_MANAGE_CLAIM, SYSTEM_ADMIN_CLAIM})
     @Put("/{id}")
     public User updateUser(@PathVariable UUID id, @Valid @Body UpdateUserRequest request, Principal principal) {
         UUID actorUserId = UUID.fromString(principal.getName());

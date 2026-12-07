@@ -161,6 +161,17 @@ test("organizer and inspiration pages are accessible and fit the viewport", asyn
     await page.goto(route);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await page.evaluate(() => document.fonts.ready);
+    // Bring lazy images into view and wait for real loading, rather than racing
+    // an immediate complete/naturalWidth read on slower mobile CI runs.
+    for (const image of await page.locator("main img").all()) {
+      await image.scrollIntoViewIfNeeded();
+      await expect(image).toHaveJSProperty("complete", true);
+      await expect
+        .poll(() =>
+          image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
+    }
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
       .analyze();
@@ -173,17 +184,6 @@ test("organizer and inspiration pages are accessible and fit the viewport", asyn
         () => document.documentElement.scrollWidth <= window.innerWidth + 1,
       ),
       route,
-    ).toBe(true);
-    expect(
-      await page
-        .locator("main img")
-        .evaluateAll((images) =>
-          images.every(
-            (image) =>
-              (image as HTMLImageElement).complete &&
-              (image as HTMLImageElement).naturalWidth > 0,
-          ),
-        ),
     ).toBe(true);
   }
   expect(errors).toEqual([]);

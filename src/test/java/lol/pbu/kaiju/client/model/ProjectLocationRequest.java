@@ -36,6 +36,7 @@ import jakarta.annotation.Generated;
     ProjectLocationRequest.JSON_PROPERTY_STATE_PROVINCE,
     ProjectLocationRequest.JSON_PROPERTY_POSTAL_CODE,
     ProjectLocationRequest.JSON_PROPERTY_TIMEZONE,
+    ProjectLocationRequest.JSON_PROPERTY_ACCESSIBILITY_NOTES,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -50,6 +51,7 @@ public class ProjectLocationRequest {
     public static final String JSON_PROPERTY_STATE_PROVINCE = "stateProvince";
     public static final String JSON_PROPERTY_POSTAL_CODE = "postalCode";
     public static final String JSON_PROPERTY_TIMEZONE = "timezone";
+    public static final String JSON_PROPERTY_ACCESSIBILITY_NOTES = "accessibilityNotes";
 
     @NotNull
     @Size(min = 1, max = 255, message = "Location name must be between 1 and 255 characters.")
@@ -100,6 +102,12 @@ public class ProjectLocationRequest {
     @JsonProperty(JSON_PROPERTY_TIMEZONE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String timezone;
+
+    @Nullable
+    @Size(max = 2000, message = "Location accessibility notes must be at most 2000 characters.")
+    @JsonProperty(JSON_PROPERTY_ACCESSIBILITY_NOTES)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String accessibilityNotes;
 
     public ProjectLocationRequest() {
     }
@@ -347,6 +355,32 @@ public class ProjectLocationRequest {
         return this;
     }
 
+    /**
+     * @return the accessibilityNotes property value
+     */
+    public String getAccessibilityNotes() {
+        return accessibilityNotes;
+    }
+
+    /**
+     * Set the accessibilityNotes property value
+     *
+     * @param accessibilityNotes property value to set
+     */
+    public void setAccessibilityNotes(String accessibilityNotes) {
+        this.accessibilityNotes = accessibilityNotes;
+    }
+
+    /**
+     * Set accessibilityNotes in a chainable fashion.
+     *
+     * @return The same instance of ProjectLocationRequest for chaining.
+     */
+    public ProjectLocationRequest accessibilityNotes(String accessibilityNotes) {
+        this.accessibilityNotes = accessibilityNotes;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -364,12 +398,13 @@ public class ProjectLocationRequest {
             && Objects.equals(this.latitude, projectLocationRequest.latitude)
             && Objects.equals(this.stateProvince, projectLocationRequest.stateProvince)
             && Objects.equals(this.postalCode, projectLocationRequest.postalCode)
-            && Objects.equals(this.timezone, projectLocationRequest.timezone);
+            && Objects.equals(this.timezone, projectLocationRequest.timezone)
+            && Objects.equals(this.accessibilityNotes, projectLocationRequest.accessibilityNotes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, addressLine, city, countryCode, longitude, latitude, stateProvince, postalCode, timezone);
+        return Objects.hash(name, addressLine, city, countryCode, longitude, latitude, stateProvince, postalCode, timezone, accessibilityNotes);
     }
 
     @Override
@@ -383,7 +418,8 @@ public class ProjectLocationRequest {
             + "latitude: " + getLatitude() + ", "
             + "stateProvince: " + getStateProvince() + ", "
             + "postalCode: " + getPostalCode() + ", "
-            + "timezone: " + getTimezone()
+            + "timezone: " + getTimezone() + ", "
+            + "accessibilityNotes: " + getAccessibilityNotes()
             + ")";
     }
 

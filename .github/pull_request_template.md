@@ -23,12 +23,17 @@ To ensure that all changes are deliberate and understood (especially when utiliz
 * **Portions of User Journeys Tested:** (e.g., Initial form submission, boundary spatial intersection checks, role update flow)
 * **Portions of User Journeys Left Untested:** (e.g., Email delivery notification deferred to future milestone, offline sync)
 * **Scenarios Covered:** (e.g., Happy path, negative authorization like 403 Forbidden, boundary/spatial conditions)
+* **Verified Commit & Check Links:** Record the latest head SHA and the applicable GitHub Actions and final Sonar results. Older runs do not validate a newer push.
+* **Measured Coverage:** Link reports and state new-code coverage when available. Test pass counts are not coverage. State missing reports plainly.
+* **Remaining Blockers:** List failures, unavailable prerequisites or external analysis errors. Keep the PR in draft while required checks are unresolved.
 
 </details>
 
 ## Checklist
 
 - [ ] I have personally reviewed all changes in this PR.
+- [ ] The user explicitly requested publication of this batch.
 - [ ] I understand the code being submitted and can explain why it was written this way.
 - [ ] Tests have been run locally and all pass.
+- [ ] Required checks pass for the latest commit, including the final quality-gate result.
 - [ ] Relevant documentation has been updated.

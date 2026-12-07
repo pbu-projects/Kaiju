@@ -107,25 +107,39 @@ export function ProjectCard({
             {project.title}
           </Link>
         </h3>
-        {project.locations.length > 1 && (
-          <p className="card-location-count">
-            {project.locations.length} locations
-          </p>
-        )}
-        <p className="card-meta">
-          <CalendarDays size={15} aria-hidden="true" />
-          {dateLabel(occurrence, venue.timezone)}
-          <span>·</span>
-          {project.contribution === "items"
-            ? "Drop-off"
-            : `${hours} ${hours === 1 ? "hr" : "hrs"}`}
-        </p>
-        <p className="card-meta">
-          <MapPin size={15} aria-hidden="true" />
-          {distance === null
-            ? "Wherever you call home"
-            : `${distance.toFixed(1)} miles away · ${project.locations.length > 1 ? venue.name : venue.city.split(",")[0]}`}
-        </p>
+        <div className="card-details">
+          <div className="card-meta card-detail">
+            <CalendarDays size={15} aria-hidden="true" />
+            <div>
+              <p>
+                {dateLabel(occurrence, venue.timezone)} ·{" "}
+                {project.contribution === "items"
+                  ? "Drop-off"
+                  : `${hours} ${hours === 1 ? "hr" : "hrs"}`}{" "}
+                {venue.occurrences.length > 1 && (
+                  <span className="card-option-count">
+                    ({venue.occurrences.length} dates/times)
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="card-meta card-detail">
+            <MapPin size={15} aria-hidden="true" />
+            <div>
+              <p>
+                {distance === null
+                  ? "Wherever you call home"
+                  : `${distance.toFixed(1)} miles away · ${project.locations.length > 1 ? venue.name : venue.city.split(",")[0]}`}{" "}
+                {project.locations.length > 1 && (
+                  <span className="card-option-count">
+                    ({project.locations.length} locations)
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
         <div className="card-bottom">
           <span>
             {project.minimumAge === 0

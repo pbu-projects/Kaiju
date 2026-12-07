@@ -19,6 +19,8 @@ import java.text.ParseException
 @MicronautTest(transactional = true)
 class KaijuJwtAuthenticationFactorySpec extends Specification {
 
+    private static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
+
     @Inject
     TokenConfiguration tokenConfiguration
 
@@ -40,16 +42,49 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
         factory = new KaijuJwtAuthenticationFactory(tokenConfiguration, rolesFinder, userService, identityProviderRoleMapper)
     }
 
+    private static JWT buildToken(Map args = [:]) {
+        def builder = new JWTClaimsSet.Builder()
+        if (!args.containsKey("omitIssuer")) {
+            Object issuerVal = args.containsKey("issuer") ? args.issuer : TEST_ISSUER
+            if (issuerVal instanceof CharSequence) {
+                builder.issuer(issuerVal.toString())
+            } else if (issuerVal != null) {
+                builder.claim("iss", issuerVal)
+            }
+        }
+        if (!args.containsKey("omitSubject")) {
+            Object subjectVal = args.containsKey("subject") ? args.subject : "sub-${UUID.randomUUID()}".toString()
+            if (subjectVal instanceof CharSequence) {
+                builder.subject(subjectVal.toString())
+            } else if (subjectVal != null) {
+                builder.claim("sub", subjectVal)
+            }
+        }
+        if (args.containsKey("email")) {
+            builder.claim("email", args.email)
+        }
+        if (args.containsKey("emailVerified")) {
+            builder.claim("email_verified", args.emailVerified)
+        }
+        if (args.containsKey("groups")) {
+            builder.claim("groups", args.groups)
+        }
+        if (args.containsKey("roles")) {
+            builder.claim("roles", args.roles)
+        }
+        (args.extraClaims as Map<String, Object>)?.each { k, v -> builder.claim(k, v) }
+        return new PlainJWT(builder.build())
+    }
+
     def "createAuthentication | should successfully authenticate and map permissions when valid email claim is present"() {
         given: "a JWT containing an email claim"
         String email = "jwt.test.user@kaiju.local"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .subject("auth-subject-123")
-                .claim("email", email)
-                .claim("email_verified", true)
-                .claim("custom_attribute", "custom_val")
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(
+                subject: "auth-subject-123",
+                email: email,
+                emailVerified: true,
+                extraClaims: [custom_attribute: "custom_val"]
+        )
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -76,13 +111,12 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
     def "createAuthentication | should provision user with role derived from upstream groups claim"() {
         given: "a JWT containing groups claim for a new user"
         String email = "jwt.admin.new@kaiju.local"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .subject("admin-subject-789")
-                .claim("email", email)
-                .claim("email_verified", true)
-                .claim("groups", ["Kaiju Global Admins"])
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(
+                subject: "admin-subject-789",
+                email: email,
+                emailVerified: true,
+                groups: ["Kaiju Global Admins"]
+        )
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -108,11 +142,7 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
         given: "a JWT containing an uppercase email with whitespace"
         String rawEmail = "  CANONICAL.USER@Kaiju.Local  "
         String expectedEmail = "canonical.user@kaiju.local"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .claim("email", rawEmail)
-                .claim("email_verified", true)
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(email: rawEmail, emailVerified: true)
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -130,11 +160,7 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
 
     def "createAuthentication | should return empty when email claim is missing"() {
         given: "a JWT with no email claim"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .subject("legacy-subject-456")
-                .claim("roles", ["STANDARD_USER"])
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(subject: "legacy-subject-456", roles: ["STANDARD_USER"])
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -145,11 +171,7 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
 
     def "createAuthentication | should return empty when email claim is blank or non-string"() {
         given: "a JWT with a blank email claim"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .subject("blank-email-user")
-                .claim("email", "   ")
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(subject: "blank-email-user", email: "   ")
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -161,13 +183,11 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
     @Unroll
     def "createAuthentication | returns empty when email_verified claim is '#verifiedClaim'"() {
         given: "a JWT with unverified or missing email_verified claim"
-        def builder = new JWTClaimsSet.Builder()
-                .subject("unverified-user")
-                .claim("email", "unverified@kaiju.local")
+        Map tokenArgs = [subject: "unverified-user", email: "unverified@kaiju.local"]
         if (verifiedClaim != "MISSING") {
-            builder.claim("email_verified", verifiedClaim)
+            tokenArgs.emailVerified = verifiedClaim
         }
-        JWT token = new PlainJWT(builder.build())
+        JWT token = buildToken(tokenArgs)
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -180,15 +200,46 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
     }
 
     @Unroll
+    def "createAuthentication | returns empty when #scenario"() {
+        given: "a JWT with a missing, blank, or invalid issuer or subject"
+        Map tokenArgs = [email: "missing-identity@kaiju.local", emailVerified: true]
+        if (omitIssuer) {
+            tokenArgs.omitIssuer = true
+        } else {
+            tokenArgs.issuer = issuerValue
+        }
+        if (omitSubject) {
+            tokenArgs.omitSubject = true
+        } else {
+            tokenArgs.subject = subjectValue
+        }
+        JWT token = buildToken(tokenArgs)
+
+        when: "the factory creates authentication"
+        def authOpt = factory.createAuthentication(token)
+
+        then: "authentication is rejected with empty optional"
+        authOpt.isEmpty()
+
+        where:
+        scenario           | omitIssuer | issuerValue | omitSubject | subjectValue
+        "issuer omitted"   | true       | null        | false       | "sub-123"
+        "issuer is null"   | false      | null        | false       | "sub-123"
+        "issuer is empty"  | false      | ""          | false       | "sub-123"
+        "issuer is blank"  | false      | "   "       | false       | "sub-123"
+        "issuer too long"  | false      | "a" * 513   | false       | "sub-123"
+        "subject omitted"  | false      | TEST_ISSUER | true        | null
+        "subject is null"  | false      | TEST_ISSUER | false       | null
+        "subject is empty" | false      | TEST_ISSUER | false       | ""
+        "subject is blank" | false      | TEST_ISSUER | false       | "   "
+        "subject too long" | false      | TEST_ISSUER | false       | "b" * 256
+    }
+
+    @Unroll
     def "createAuthentication | accepts string email_verified value '#claimValue' like true with whitespace"() {
         given: "a JWT where email_verified is a string true value"
         String email = "jwt.string.verified@kaiju.local"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .subject("string-verified-user")
-                .claim("email", email)
-                .claim("email_verified", claimValue)
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(subject: "string-verified-user", email: email, emailVerified: claimValue)
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
@@ -206,15 +257,13 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
     def "createAuthentication | should return empty when database lookup fails gracefully"() {
         given: "a factory with a user service that throws an exception"
         UserService failingUserService = Mock(UserService)
-        failingUserService.provisionOrGetUser(*_) >> { throw new RuntimeException("DB connection error") }
+        failingUserService.provisionOrGetUser(_ as String, _ as String, _ as String, _ as UserRole) >> {
+            throw new RuntimeException("DB connection error")
+        }
         KaijuJwtAuthenticationFactory failingFactory = new KaijuJwtAuthenticationFactory(tokenConfiguration, rolesFinder, failingUserService, identityProviderRoleMapper)
 
         and: "a JWT with a valid email claim"
-        JWTClaimsSet claimsSet = new JWTClaimsSet.Builder()
-                .claim("email", "transient.failure@kaiju.local")
-                .claim("email_verified", true)
-                .build()
-        JWT token = new PlainJWT(claimsSet)
+        JWT token = buildToken(email: "transient.failure@kaiju.local", emailVerified: true)
 
         when: "the factory creates authentication"
         def authOpt = failingFactory.createAuthentication(token)

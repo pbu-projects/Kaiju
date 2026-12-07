@@ -29,6 +29,11 @@ public class DefaultUserService implements UserService {
     private static final Logger LOG = LoggerFactory.getLogger(DefaultUserService.class);
     private static final String SQL_STATE_UNIQUE_VIOLATION = PSQLState.UNIQUE_VIOLATION.getState();
     private static final String USER_NOT_FOUND = "User not found";
+    private static final String USER_ACCOUNT_DELETED = "User account is deleted";
+    private static final String EMAIL_ALREADY_IN_USE = "Email already in use";
+    private static final int MAX_ISSUER_LENGTH = 512;
+    private static final int MAX_SUBJECT_LENGTH = 255;
+    private static final int MAX_EMAIL_LENGTH = 255;
 
     private final UserRepository userRepository;
     private final AuthorizationService authorizationService;
@@ -42,14 +47,14 @@ public class DefaultUserService implements UserService {
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<User> getUsers(@NonNull CursoredPageable pageable) {
-        return userRepository.findAll(pageable);
+        return userRepository.findByDeletedAtIsNull(pageable);
     }
 
     @Override
     @Transactional(readOnly = true)
     @NonNull
     public User getCurrentUser(@NonNull UUID actorUserId) {
-        return userRepository.findById(actorUserId)
+        return findActiveUserById(actorUserId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND));
     }
 
@@ -58,7 +63,7 @@ public class DefaultUserService implements UserService {
     @NonNull
     public Optional<User> getUserById(@NonNull UUID id, @NonNull UUID actorUserId) {
         authorizationService.authorizeSelfOrUserManager(actorUserId, id);
-        return userRepository.findById(id);
+        return findActiveUserById(id);
     }
 
     @Override
@@ -68,7 +73,7 @@ public class DefaultUserService implements UserService {
         if (email == null || email.isBlank()) {
             return Optional.empty();
         }
-        return userRepository.findByEmail(canonicalizeEmail(email));
+        return userRepository.findByEmailAndDeletedAtIsNull(canonicalizeEmail(email));
     }
 
     @Override
@@ -82,20 +87,41 @@ public class DefaultUserService implements UserService {
                 UserRole.STANDARD_USER,
                 OffsetDateTime.now(ZoneOffset.UTC)
         );
-        return userRepository.save(toSave);
+        try {
+            return userRepository.save(toSave);
+        } catch (Exception ex) {
+            if (isUniqueConstraintViolation(ex)) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, EMAIL_ALREADY_IN_USE);
+            }
+            throw ex;
+        }
     }
 
     @Override
     @Transactional
     @NonNull
     public User updateUser(@NonNull UUID id, @NonNull User user, @NonNull UUID actorUserId) {
-        authorizationService.authorizeSelfOrUserManager(actorUserId, id);
-        User existing = userRepository.findById(id)
-                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND));
-
+        authorizationService.authorizeUserManager(actorUserId);
         String canonicalEmail = user.email() != null ? canonicalizeEmail(user.email()) : null;
-        User safeUpdate = existing.withEmail(canonicalEmail);
-        return userRepository.update(safeUpdate);
+        long updatedRows;
+        try {
+            updatedRows = userRepository.updateUnboundEmailIfActive(id, canonicalEmail);
+        } catch (Exception ex) {
+            if (isUniqueConstraintViolation(ex)) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, EMAIL_ALREADY_IN_USE);
+            }
+            throw ex;
+        }
+        if (updatedRows == 0) {
+            User reloaded = findActiveUserById(id)
+                    .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND));
+            if (reloaded.issuer() != null || reloaded.subject() != null) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, "Cannot change email for externally managed account");
+            }
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND);
+        }
+        return findActiveUserById(id)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND));
     }
 
     @Override
@@ -103,49 +129,173 @@ public class DefaultUserService implements UserService {
     @NonNull
     public User updateRole(@NonNull UUID id, @NonNull UserRole role, @NonNull UUID actorUserId) {
         authorizationService.authorizeSystemAdmin(actorUserId);
-        User existing = userRepository.findById(id)
+        long updated = userRepository.updateRole(id, role);
+        if (updated == 0) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND);
+        }
+        return findActiveUserById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND));
-        userRepository.updateRole(id, role);
-        return existing.withRole(role);
     }
 
     @Override
     @Transactional
     public void deleteUser(@NonNull UUID id, @NonNull UUID actorUserId) {
         authorizationService.authorizeSelfOrUserManager(actorUserId, id);
-        long count = userRepository.removeById(id);
+        long count = userRepository.softDeleteById(id, OffsetDateTime.now(ZoneOffset.UTC));
         if (count == 0) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, USER_NOT_FOUND);
         }
+        userRepository.deleteOrganizationUsersByUserId(id);
+        userRepository.deleteRegionUsersByUserId(id);
+        userRepository.deleteProjectUsersByUserId(id);
+        userRepository.cancelActiveShiftSignupsByUserId(id);
     }
 
+    // Kept non-transactional so a PostgreSQL SQLState 23505 race never aborts a surrounding transaction (25P02).
     @Override
     @NonNull
-    public User provisionOrGetUser(@NonNull String email) {
-        return provisionOrGetUser(email, UserRole.STANDARD_USER);
-    }
+    public User provisionOrGetUser(
+            @NonNull String issuer,
+            @NonNull String subject,
+            @NonNull String email,
+            @NonNull UserRole initialRole
+    ) {
+        String canonicalIssuer = requireValidClaim(issuer, MAX_ISSUER_LENGTH, "Issuer");
+        String canonicalSubject = requireValidClaim(subject, MAX_SUBJECT_LENGTH, "Subject");
+        String canonicalEmail = requireValidEmail(email);
 
-    @Override
-    @NonNull
-    public User provisionOrGetUser(@NonNull String email, @NonNull UserRole initialRole) {
-        String canonicalEmail = canonicalizeEmail(email);
-        return userRepository.findByEmail(canonicalEmail).orElseGet(() -> {
-            try {
-                User newUser = User.forCreation(canonicalEmail, initialRole, OffsetDateTime.now(ZoneOffset.UTC));
-                return userRepository.save(newUser);
-            } catch (Exception ex) {
-                if (isUniqueConstraintViolation(ex)) {
-                    LOG.info("Concurrent user insertion detected for email: {}. Retrieving existing record.", canonicalEmail);
-                    return userRepository.findByEmail(canonicalEmail)
-                            .orElseThrow(() -> new IllegalStateException("User record could not be found after unique violation on email: " + canonicalEmail, ex));
-                }
+        Optional<User> byIdentity = userRepository.findByIssuerAndSubject(canonicalIssuer, canonicalSubject);
+        if (byIdentity.isPresent()) {
+            return syncMatchedIdentityUser(byIdentity.get(), canonicalEmail);
+        }
+
+        Optional<User> byEmail = userRepository.findByEmail(canonicalEmail);
+        if (byEmail.isPresent()) {
+            return bindOrRejectExistingEmailUser(byEmail.get(), canonicalIssuer, canonicalSubject);
+        }
+
+        User newUser = User.forProvisioning(
+                canonicalIssuer,
+                canonicalSubject,
+                canonicalEmail,
+                defaultRoleIfNull(initialRole),
+                OffsetDateTime.now(ZoneOffset.UTC)
+        );
+        try {
+            return userRepository.save(newUser);
+        } catch (Exception ex) {
+            if (!isUniqueConstraintViolation(ex)) {
                 LOG.error("Database error occurred during user provisioning for email: {}", canonicalEmail, ex);
-                if (ex instanceof RuntimeException runtimeException) {
-                    throw runtimeException;
-                }
-                throw new IllegalStateException("Database error during user provisioning", ex);
+                throw wrapDatabaseError("Database error during user provisioning", ex);
             }
-        });
+            LOG.info("Concurrent user insertion detected for email: {}. Resolving existing record.", canonicalEmail);
+            return resolveUniqueViolation(canonicalIssuer, canonicalSubject, canonicalEmail, ex);
+        }
+    }
+
+    private Optional<User> findActiveUserById(UUID id) {
+        return userRepository.findById(id).filter(user -> !user.isDeleted());
+    }
+
+    private User syncMatchedIdentityUser(User existing, String canonicalEmail) {
+        if (existing.isDeleted()) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, USER_ACCOUNT_DELETED);
+        }
+        if (canonicalEmail.equals(existing.email())) {
+            return existing;
+        }
+        try {
+            long updatedRows = userRepository.updateEmailIfActive(existing.id(), canonicalEmail);
+            if (updatedRows == 0) {
+                throw new HttpStatusException(HttpStatus.UNAUTHORIZED, USER_ACCOUNT_DELETED);
+            }
+            return existing.withEmail(canonicalEmail);
+        } catch (Exception ex) {
+            if (isUniqueConstraintViolation(ex)) {
+                throw new HttpStatusException(HttpStatus.UNAUTHORIZED, EMAIL_ALREADY_IN_USE);
+            }
+            throw wrapDatabaseError("Database error during user email sync", ex);
+        }
+    }
+
+    private User bindOrRejectExistingEmailUser(User existing, String canonicalIssuer, String canonicalSubject) {
+        if (existing.isDeleted()) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, USER_ACCOUNT_DELETED);
+        }
+        if (canonicalIssuer.equals(existing.issuer()) && canonicalSubject.equals(existing.subject())) {
+            return existing;
+        }
+        if (existing.issuer() != null || existing.subject() != null) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account is already bound to another identity");
+        }
+        try {
+            long updatedRows = userRepository.bindIdentity(existing.id(), existing.email(), canonicalIssuer, canonicalSubject);
+            if (updatedRows > 0) {
+                return existing.withIdentity(canonicalIssuer, canonicalSubject);
+            }
+        } catch (Exception ex) {
+            if (isUniqueConstraintViolation(ex)) {
+                throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Identity is already bound to another account");
+            }
+            throw wrapDatabaseError("Database error during user identity binding", ex);
+        }
+        User reloaded = userRepository.findById(existing.id())
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account could not be bound"));
+        if (reloaded.isDeleted()
+                || !canonicalIssuer.equals(reloaded.issuer())
+                || !canonicalSubject.equals(reloaded.subject())) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account could not be bound");
+        }
+        return reloaded;
+    }
+
+    private User resolveUniqueViolation(
+            String canonicalIssuer,
+            String canonicalSubject,
+            String canonicalEmail,
+            Exception cause
+    ) {
+        Optional<User> byIdentity = userRepository.findByIssuerAndSubject(canonicalIssuer, canonicalSubject);
+        if (byIdentity.isPresent()) {
+            return syncMatchedIdentityUser(byIdentity.get(), canonicalEmail);
+        }
+        Optional<User> byEmail = userRepository.findByEmail(canonicalEmail);
+        if (byEmail.isPresent()) {
+            return bindOrRejectExistingEmailUser(byEmail.get(), canonicalIssuer, canonicalSubject);
+        }
+        throw new IllegalStateException("User record could not be found after unique violation on email: " + canonicalEmail, cause);
+    }
+
+    private String requireValidEmail(@Nullable String email) {
+        if (email == null) {
+            return requireValidClaim(null, MAX_EMAIL_LENGTH, "Email");
+        }
+        return requireValidClaim(canonicalizeEmail(email), MAX_EMAIL_LENGTH, "Email");
+    }
+
+    private UserRole defaultRoleIfNull(@Nullable UserRole initialRole) {
+        return initialRole != null ? initialRole : UserRole.STANDARD_USER;
+    }
+
+    private String requireValidClaim(@Nullable String value, int maxLength, String fieldName) {
+        if (value == null) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, fieldName + " must not be null");
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, fieldName + " must not be blank");
+        }
+        if (trimmed.length() > maxLength) {
+            throw new HttpStatusException(HttpStatus.UNAUTHORIZED, fieldName + " exceeds maximum length of " + maxLength);
+        }
+        return trimmed;
+    }
+
+    private RuntimeException wrapDatabaseError(String message, Exception ex) {
+        if (ex instanceof RuntimeException runtimeException) {
+            return runtimeException;
+        }
+        return new IllegalStateException(message, ex);
     }
 
     private String canonicalizeEmail(@NonNull String email) {

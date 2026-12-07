@@ -3,9 +3,9 @@ name: Web Prototype
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'scripts/check.sh', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'scripts/check.sh', '.github/workflows/web.yml']
   workflow_dispatch:
 
 concurrency:
@@ -32,11 +32,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install dependencies
         run: npm ci
-      - name: Check types
-        run: npm run typecheck
-      - name: Build production website
-        run: npm run build
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run browser journeys and accessibility audit
-        run: npm run test:e2e
+      - name: Run web verification
+        run: bash ../scripts/check.sh web

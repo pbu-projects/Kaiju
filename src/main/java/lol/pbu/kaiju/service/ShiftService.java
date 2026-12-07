@@ -3,8 +3,11 @@ package lol.pbu.kaiju.service;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import lol.pbu.kaiju.domain.Shift;
+import lol.pbu.kaiju.model.ShiftView;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +18,21 @@ public interface ShiftService {
 
     @NonNull
     CursoredPage<Shift> getActiveShifts(@NonNull CursoredPageable pageable);
+
+    @NonNull
+    CursoredPage<ShiftView> getShiftViews(@Nullable UUID projectId, @NonNull CursoredPageable pageable);
+
+    @NonNull
+    CursoredPage<ShiftView> getActiveShiftViews(@Nullable UUID projectId, @NonNull CursoredPageable pageable);
+
+    @NonNull
+    CursoredPage<ShiftView> toShiftViews(@NonNull CursoredPage<Shift> page);
+
+    @NonNull
+    List<ShiftView> toShiftViews(@NonNull List<Shift> shifts);
+
+    @NonNull
+    ShiftView toShiftView(@NonNull Shift shift);
 
     @NonNull
     Optional<Shift> getShiftById(@NonNull UUID id);

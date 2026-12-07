@@ -575,6 +575,9 @@ h3 {
 .project-card {
   position: relative;
   isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 14px;
   overflow: hidden;
@@ -589,6 +592,7 @@ h3 {
 }
 .card-image {
   position: relative;
+  flex-shrink: 0;
   height: 218px;
   background: var(--sage);
 }
@@ -628,6 +632,9 @@ h3 {
   color: #ef5e39;
 }
 .card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   padding: 20px;
 }
 .org-line {
@@ -678,8 +685,32 @@ h3 {
 .card-meta svg {
   flex-shrink: 0;
 }
+.card-details {
+  margin-bottom: 17px;
+}
+.card-detail {
+  align-items: flex-start;
+}
+.card-detail:last-child {
+  margin-bottom: 0;
+}
+.card-detail > svg {
+  margin-top: calc((1lh - 15px) / 2);
+}
+.card-detail > div {
+  min-width: 0;
+}
+.card-detail p {
+  margin: 0;
+}
+.card-detail .card-option-count {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .card-bottom {
-  margin-top: 17px;
+  margin-top: auto;
   border-top: 1px solid var(--border);
   padding-top: 13px;
   display: flex;
@@ -692,11 +723,14 @@ h3 {
   color: var(--brand-blue);
   font-weight: 600;
 }
-.card-location-count {
-  color: var(--brand-blue);
-  font-size: 0.8rem;
-  font-weight: 600;
-  margin: -4px 0 12px;
+.card-bottom .capacity {
+  flex-shrink: 0;
+}
+@container (max-width: 260px) {
+  .card-bottom {
+    min-height: calc(2lh + 14px);
+    align-items: flex-end;
+  }
 }
 .invitation {
   position: relative;
@@ -2746,5 +2780,22 @@ h3 {
         rgba(0, 24, 36, 0.56) 0%,
         rgba(0, 24, 36, 0.2) 100%
       );
+  }
+}
+
+/* White on brand orange meets AA with large, bold action labels. */
+.button:not(.secondary) {
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+.button:not(.secondary):hover {
+  background: var(--orange);
+  border-color: var(--orange);
+  box-shadow: 0 5px 14px rgba(0, 40, 56, 0.15);
+}
+@media (max-width: 760px) {
+  .search-form .button {
+    flex-basis: 100%;
+    width: 100%;
   }
 }
