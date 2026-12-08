@@ -99,7 +99,7 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
                 throw new HttpStatusException(HttpStatus.BAD_REQUEST, errorMessage);
             }
             return parsed;
-        } catch (NumberFormatException ex) {
+        } catch (NumberFormatException _) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, errorMessage);
         }
     }
@@ -130,7 +130,7 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
                 throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination mode");
             }
             return mode;
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException _) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination mode");
         }
     }
@@ -185,7 +185,7 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         try {
             Sort.Order.Direction direction = Sort.Order.Direction.valueOf(rawDirection.toUpperCase(Locale.ENGLISH));
             return new Sort.Order(property, direction, configuration.isSortIgnoreCase());
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException _) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid sort direction: " + rawDirection);
         }
     }

@@ -58,7 +58,7 @@ public class ProjectController {
 
     public static final String DEFAULT_SORT_FIELD = "title";
     public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
-            "id", "title", "description", "projectType", "status", "createdAt"
+            "id", DEFAULT_SORT_FIELD, "description", "projectType", "status", "createdAt"
     );
 
     private final ProjectService projectService;
