@@ -26,6 +26,7 @@ import lol.pbu.kaiju.client.model.CreateOrganizationUserRequest;
 import lol.pbu.kaiju.client.model.CreateProjectRequest;
 import lol.pbu.kaiju.client.model.CreateRegionUserRequest;
 import lol.pbu.kaiju.client.model.CreateShiftRequest;
+import lol.pbu.kaiju.client.model.CreateShiftSlotRequest;
 import lol.pbu.kaiju.client.model.CreateTagRequest;
 import lol.pbu.kaiju.client.model.CreateUserRequest;
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegion;
@@ -56,6 +57,7 @@ import lol.pbu.kaiju.client.model.ProjectAuditLog;
 import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.Shift;
+import lol.pbu.kaiju.client.model.ShiftSlotView;
 import lol.pbu.kaiju.client.model.ShiftView;
 import lol.pbu.kaiju.client.model.Tag;
 import java.util.UUID;
@@ -67,6 +69,7 @@ import lol.pbu.kaiju.client.model.UpdateOrganizationUserRequest;
 import lol.pbu.kaiju.client.model.UpdateProjectRequest;
 import lol.pbu.kaiju.client.model.UpdateRegionUserRequest;
 import lol.pbu.kaiju.client.model.UpdateShiftRequest;
+import lol.pbu.kaiju.client.model.UpdateShiftSlotRequest;
 import lol.pbu.kaiju.client.model.UpdateTagRequest;
 import lol.pbu.kaiju.client.model.UpdateUserRequest;
 import lol.pbu.kaiju.client.model.UpdateUserRoleRequest;
@@ -182,6 +185,21 @@ public interface DefaultApi {
     @Post("/shifts")
     Shift addShift(
         @Body @NotNull @Valid CreateShiftRequest createShiftRequest
+    );
+
+    /**
+     * {@summary Adds a new time slot inside an active shift.}
+     * Adds a new time slot inside an active shift. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist.
+     *
+     * @param id the shift ID (required)
+     * @param createShiftSlotRequest the new slot details (required)
+     *
+     * @return the created slot with its open spot count (status code 200)
+     */
+    @Post("/shifts/{id}/slots")
+    ShiftSlotView addShiftSlot(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid CreateShiftSlotRequest createShiftSlotRequest
     );
 
     /**
@@ -311,6 +329,19 @@ public interface DefaultApi {
     @Delete("/shifts/{id}")
     void deleteShift(
         @PathVariable("id") @NotNull UUID id
+    );
+
+    /**
+     * {@summary Deletes a time slot from a shift when it has no active volunteer signups.}
+     * Deletes a time slot from a shift when it has no active volunteer signups. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist. Throws 409 CONFLICT if volunteers are currently signed up for the slot.
+     *
+     * @param id the shift ID (required)
+     * @param slotId the slot ID to delete (required)
+     */
+    @Delete("/shifts/{id}/slots/{slotId}")
+    void deleteShiftSlot(
+        @PathVariable("id") @NotNull UUID id,
+        @PathVariable("slotId") @NotNull UUID slotId
     );
 
     /**
@@ -625,6 +656,19 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Lists the time slots for a shift in start-time order.}
+     * Lists the time slots for a shift in start-time order. Matches the same viewing rules as the shift itself. Throws 403 FORBIDDEN if a signed-in caller cannot view the shift. Throws 404 NOT_FOUND if the shift does not exist or is hidden from the caller.
+     *
+     * @param id the shift ID (required)
+     *
+     * @return the ordered list of slots for the shift (status code 200)
+     */
+    @Get("/shifts/{id}/slots")
+    List<@Valid ShiftSlotView> getShiftSlots(
+        @PathVariable("id") @NotNull UUID id
+    );
+
+    /**
      * getShifts
      *
      * @param projectId (optional)
@@ -933,6 +977,23 @@ public interface DefaultApi {
     Shift updateShift(
         @PathVariable("id") @NotNull UUID id,
         @Body @NotNull @Valid UpdateShiftRequest updateShiftRequest
+    );
+
+    /**
+     * {@summary Updates an existing time slot on a shift.}
+     * Updates an existing time slot on a shift. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist.
+     *
+     * @param id the shift ID (required)
+     * @param slotId the slot ID to update (required)
+     * @param updateShiftSlotRequest the updated slot details (required)
+     *
+     * @return the updated slot with its current open spot count (status code 200)
+     */
+    @Put("/shifts/{id}/slots/{slotId}")
+    ShiftSlotView updateShiftSlot(
+        @PathVariable("id") @NotNull UUID id,
+        @PathVariable("slotId") @NotNull UUID slotId,
+        @Body @NotNull @Valid UpdateShiftSlotRequest updateShiftSlotRequest
     );
 
     /**

@@ -8,6 +8,7 @@ import lol.pbu.kaiju.client.model.AvailabilityUnit
 import lol.pbu.kaiju.client.model.ContributionType
 import lol.pbu.kaiju.client.model.Coordinates
 import lol.pbu.kaiju.client.model.CreateProjectRequest
+import lol.pbu.kaiju.client.model.CreateShiftSlotRequest
 import lol.pbu.kaiju.client.model.CreateTagRequest
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegion
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegionAuditLog
@@ -32,7 +33,9 @@ import lol.pbu.kaiju.client.model.ProjectLocationsView
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
+import lol.pbu.kaiju.client.model.ShiftSlotView
 import lol.pbu.kaiju.client.model.UpdateProjectRequest
+import lol.pbu.kaiju.client.model.UpdateShiftSlotRequest
 import lol.pbu.kaiju.client.model.UpdateUserRoleRequest
 import lol.pbu.kaiju.client.model.Tag
 import lol.pbu.kaiju.client.model.UpdateTagRequest
@@ -41,6 +44,9 @@ import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.ProjectStatus as DomainProjectStatus
+
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 @MicronautTest(transactional = false)
 class ApiClientSpec extends BaseControllerSpec {
@@ -510,5 +516,85 @@ class ApiClientSpec extends BaseControllerSpec {
             contributions[0].availabilityUnit == AvailabilityUnit.ITEM
             contributions[0].title == "Shovels"
         }
+    }
+
+    def "can create, list, update, and delete shift slots via DefaultApi"() {
+        given: "an active project with a shift and a logged-in global admin"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        def org = dataBuilder.organization().withName("Client Slot Org").asPublic().verified().persist()
+        def proj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Client Slot Project ${UUID.randomUUID()}")
+                .withDescription("Active project used to test generated shift slot client endpoints.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .persist()
+        def shiftStart = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0)
+        def shiftEnd = shiftStart.plusHours(4)
+        def shift = dataBuilder.shift()
+                .forProject(proj)
+                .asVirtual()
+                .withTimes(shiftStart.toOffsetDateTime(), shiftEnd.toOffsetDateTime())
+                .withCapacity(10)
+                .persist()
+
+        when: "adding a shift slot via DefaultApi"
+        ShiftSlotView created = defaultApi.addShiftSlot(
+                shift.id(),
+                new CreateShiftSlotRequest(shiftStart, shiftStart.plusHours(1))
+                        .title("Check-in Desk")
+                        .capacity(4)
+                        .contributionType(ContributionType.IN_PERSON)
+        )
+        if (created?.id != null) {
+            dataBuilder.trackShiftSlot(created.id)
+        }
+
+        then: "created slot view matches the request"
+        verifyAll(created) {
+            id != null
+            shiftId == shift.id()
+            title == "Check-in Desk"
+            capacity == 4
+            remainingSpots == 4
+            contributionType == ContributionType.IN_PERSON
+        }
+
+        when: "listing shift slots and fetching project locations"
+        List<ShiftSlotView> slots = defaultApi.getShiftSlots(shift.id())
+        ProjectLocationsView locations = defaultApi.getProjectLocations(proj.id(), false)
+
+        then: "the created slot appears in both responses"
+        verifyAll {
+            slots.size() == 1
+            slots[0].id == created.id
+            locations.virtualShifts.size() == 1
+            locations.virtualShifts[0].slots.size() == 1
+            locations.virtualShifts[0].slots[0].id == created.id
+        }
+
+        when: "updating the slot via DefaultApi"
+        ShiftSlotView updated = defaultApi.updateShiftSlot(
+                shift.id(),
+                created.id,
+                new UpdateShiftSlotRequest(shiftStart.plusMinutes(30), shiftStart.plusHours(2))
+                        .title("Updated Desk")
+                        .capacity(6)
+                        .contributionType(ContributionType.EVENT_SUPPORT)
+        )
+
+        then: "updated fields are returned"
+        verifyAll(updated) {
+            id == created.id
+            title == "Updated Desk"
+            capacity == 6
+            remainingSpots == 6
+            contributionType == ContributionType.EVENT_SUPPORT
+        }
+
+        when: "deleting the slot via DefaultApi"
+        defaultApi.deleteShiftSlot(shift.id(), created.id)
+
+        then: "slot list is now empty"
+        defaultApi.getShiftSlots(shift.id()).isEmpty()
     }
 }

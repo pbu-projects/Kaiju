@@ -1314,6 +1314,129 @@ paths:
       responses:
         "200":
           description: deleteShift 200 response
+  /shifts/{id}/slots:
+    get:
+      summary: Lists the time slots for a shift in start-time order.
+      description: Lists the time slots for a shift in start-time order. Matches the
+        same viewing rules as the shift itself. Throws 403 FORBIDDEN if a signed-in
+        caller cannot view the shift. Throws 404 NOT_FOUND if the shift does not exist
+        or is hidden from the caller.
+      operationId: getShiftSlots
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: the ordered list of slots for the shift
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ShiftSlotView"
+    post:
+      summary: Adds a new time slot inside an active shift.
+      description: "Adds a new time slot inside an active shift. Allows system admins,\
+        \ organization managers or admins, regional admins with jurisdiction, and\
+        \ project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are\
+        \ invalid or the project is not active. Throws 403 FORBIDDEN if the caller\
+        \ cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift\
+        \ does not exist."
+      operationId: addShiftSlot
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        description: the new slot details
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShiftSlotRequest"
+        required: true
+      responses:
+        "200":
+          description: the created slot with its open spot count
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftSlotView"
+  /shifts/{id}/slots/{slotId}:
+    put:
+      summary: Updates an existing time slot on a shift.
+      description: "Updates an existing time slot on a shift. Allows system admins,\
+        \ organization managers or admins, regional admins with jurisdiction, and\
+        \ project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are\
+        \ invalid or the project is not active. Throws 403 FORBIDDEN if the caller\
+        \ cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift\
+        \ or slot does not exist."
+      operationId: updateShiftSlot
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: slotId
+        in: path
+        description: the slot ID to update
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        description: the updated slot details
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateShiftSlotRequest"
+        required: true
+      responses:
+        "200":
+          description: the updated slot with its current open spot count
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftSlotView"
+    delete:
+      summary: Deletes a time slot from a shift when it has no active volunteer signups.
+      description: "Deletes a time slot from a shift when it has no active volunteer\
+        \ signups. Allows system admins, organization managers or admins, regional\
+        \ admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if\
+        \ the project is not active. Throws 403 FORBIDDEN if the caller cannot manage\
+        \ shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not\
+        \ exist. Throws 409 CONFLICT if volunteers are currently signed up for the\
+        \ slot."
+      operationId: deleteShiftSlot
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: slotId
+        in: path
+        description: the slot ID to delete
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: deleteShiftSlot 200 response
   /tags:
     get:
       summary: Retrieves a paginated list of tags.
@@ -1987,6 +2110,35 @@ components:
             type: string
             format: uuid
           x-size-message: A shift cannot have more than 50 tags.
+    CreateShiftSlotRequest:
+      required:
+      - endTime
+      - startTime
+      type: object
+      properties:
+        title:
+          maxLength: 150
+          type: string
+          nullable: true
+          x-size-message: Slot title must be at most 150 characters.
+        startTime:
+          type: string
+          format: date-time
+          x-not-null-message: Slot start time is required.
+        endTime:
+          type: string
+          format: date-time
+          x-not-null-message: Slot end time is required.
+        capacity:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Slot capacity must be at least 1.
+        contributionType:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ContributionType"
     CreateTagRequest:
       required:
       - name
@@ -2551,6 +2703,7 @@ components:
       - endTime
       - id
       - isVirtual
+      - slots
       - startTime
       - tags
       type: object
@@ -2578,6 +2731,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tag"
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShiftSlotView"
     Organization:
       required:
       - id
@@ -3375,12 +3532,48 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tag"
+    ShiftSlotView:
+      required:
+      - endTime
+      - id
+      - shiftId
+      - startTime
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        shiftId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        capacity:
+          type: integer
+          format: int32
+          nullable: true
+        remainingSpots:
+          type: integer
+          format: int32
+          nullable: true
+        contributionType:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ContributionType"
     ShiftView:
       required:
       - endTime
       - id
       - isVirtual
       - project
+      - slots
       - startTime
       - tags
       type: object
@@ -3414,6 +3607,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tag"
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShiftSlotView"
     Slice_AdministrativeRegionAuditLog_:
       required:
       - content
@@ -4161,6 +4358,35 @@ components:
             type: string
             format: uuid
           x-size-message: A shift cannot have more than 50 tags.
+    UpdateShiftSlotRequest:
+      required:
+      - endTime
+      - startTime
+      type: object
+      properties:
+        title:
+          maxLength: 150
+          type: string
+          nullable: true
+          x-size-message: Slot title must be at most 150 characters.
+        startTime:
+          type: string
+          format: date-time
+          x-not-null-message: Slot start time is required.
+        endTime:
+          type: string
+          format: date-time
+          x-not-null-message: Slot end time is required.
+        capacity:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Slot capacity must be at least 1.
+        contributionType:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ContributionType"
     UpdateTagRequest:
       required:
       - name

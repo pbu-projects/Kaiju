@@ -3107,9 +3107,27 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 .withTag(tag)
                 .persist()
 
-        ["REGISTERED", "ATTENDED", "CANCELLED", "NO_SHOW"].each { signupStatus ->
-            dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), signupStatus)
-        }
+        def firstSlotId = dataBuilder.addShiftSlot(
+                earlierShift.id(),
+                earlierStart,
+                earlierStart.plusHours(1),
+                "First Slot",
+                3,
+                ContributionType.IN_PERSON
+        )
+        def secondSlotId = dataBuilder.addShiftSlot(
+                earlierShift.id(),
+                earlierStart.plusHours(1),
+                earlierStart.plusHours(2),
+                "Second Slot",
+                null,
+                ContributionType.IN_PERSON
+        )
+
+        dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), "REGISTERED", firstSlotId)
+        dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), "ATTENDED")
+        dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), "CANCELLED", firstSlotId)
+        dataBuilder.addShiftSignup(earlierShift, dataBuilder.user().asStandardUser().persist(), "NO_SHOW")
 
         when: "an anonymous visitor requests GET /projects/{id}/locations"
         def response = client.exchange(HttpRequest.GET("/projects/${project.id()}/locations"), ProjectLocationsView)
@@ -3140,9 +3158,18 @@ class ProjectControllerSpec extends BaseControllerSpec {
             shifts()[0].capacity() == 4
             shifts()[0].remainingSpots() == 2
             shifts()[0].tags()*.id() == [tag.id()]
+            shifts()[0].slots().size() == 2
+            shifts()[0].slots()*.id() == [firstSlotId, secondSlotId]
+            shifts()[0].slots()[0].title() == "First Slot"
+            shifts()[0].slots()[0].capacity() == 3
+            shifts()[0].slots()[0].remainingSpots() == 2
+            shifts()[0].slots()[0].contributionType() == ContributionType.IN_PERSON
+            shifts()[0].slots()[1].title() == "Second Slot"
+            shifts()[0].slots()[1].remainingSpots() == null
             shifts()[1].id() == laterShift.id()
             shifts()[1].capacity() == null
             shifts()[1].remainingSpots() == null
+            shifts()[1].slots().isEmpty()
         }
         verifyAll(body.locations()[1]) {
             id() == westLocation.id()
