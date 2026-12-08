@@ -28,8 +28,10 @@ import lol.pbu.kaiju.domain.Boundary;
 import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.domain.Organization;
 import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.domain.ProjectContribution;
 import lol.pbu.kaiju.dto.CreateProjectRequest;
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest;
+import lol.pbu.kaiju.dto.ProjectContributionRequest;
 import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
 import lol.pbu.kaiju.model.ProjectLocationsView;
@@ -141,6 +143,7 @@ public class ProjectController {
 
         List<Location> domainLocations = mapLocations(request.locations());
         List<Boundary> domainBoundaries = mapBoundaries(request.boundaries());
+        List<ProjectContribution> domainContributions = mapContributions(request.contributions());
 
         Project transientProject = Project.forCreation(
                 org,
@@ -150,7 +153,14 @@ public class ProjectController {
                 request.projectType(),
                 request.status(),
                 domainLocations,
-                domainBoundaries
+                domainBoundaries,
+                request.imageUrl(),
+                request.slug(),
+                request.minAge(),
+                request.maxGroupSize(),
+                request.physicalDemand(),
+                request.preparationNotes(),
+                domainContributions
         );
 
         UUID submitterId = UUID.fromString(principal.getName());
@@ -171,6 +181,7 @@ public class ProjectController {
 
         List<Location> domainLocations = mapLocations(request.locations());
         List<Boundary> domainBoundaries = mapBoundaries(request.boundaries());
+        List<ProjectContribution> domainContributions = mapContributions(request.contributions());
 
         Project transientProject = Project.forUpdate(
                 id,
@@ -180,7 +191,14 @@ public class ProjectController {
                 request.description(),
                 request.projectType(),
                 domainLocations,
-                domainBoundaries
+                domainBoundaries,
+                request.imageUrl(),
+                request.slug(),
+                request.minAge(),
+                request.maxGroupSize(),
+                request.physicalDemand(),
+                request.preparationNotes(),
+                domainContributions
         );
 
         UUID userId = UUID.fromString(principal.getName());
@@ -262,6 +280,21 @@ public class ProjectController {
                 .map(bnd -> Boundary.forCreation(
                         bnd.name(),
                         spatialMappingService.toPolygon(bnd.coordinates())
+                ))
+                .toList();
+    }
+
+    @Nullable
+    private List<ProjectContribution> mapContributions(@Nullable List<ProjectContributionRequest> contributions) {
+        if (contributions == null) {
+            return null;
+        }
+        return contributions.stream()
+                .map(item -> item == null ? null : ProjectContribution.forCreation(
+                        item.contributionType(),
+                        item.availabilityUnit(),
+                        item.title(),
+                        item.description()
                 ))
                 .toList();
     }

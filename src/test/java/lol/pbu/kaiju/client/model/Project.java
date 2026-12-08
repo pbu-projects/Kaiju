@@ -25,6 +25,8 @@ import lol.pbu.kaiju.client.model.AdministrativeRegion;
 import lol.pbu.kaiju.client.model.Boundary;
 import lol.pbu.kaiju.client.model.Location;
 import lol.pbu.kaiju.client.model.Organization;
+import lol.pbu.kaiju.client.model.PhysicalDemand;
+import lol.pbu.kaiju.client.model.ProjectContribution;
 import lol.pbu.kaiju.client.model.ProjectStatus;
 import lol.pbu.kaiju.client.model.ProjectType;
 import lol.pbu.kaiju.client.model.User;
@@ -51,6 +53,13 @@ import jakarta.annotation.Generated;
     Project.JSON_PROPERTY_DELETED_BY,
     Project.JSON_PROPERTY_LOCATIONS,
     Project.JSON_PROPERTY_BOUNDARIES,
+    Project.JSON_PROPERTY_IMAGE_URL,
+    Project.JSON_PROPERTY_SLUG,
+    Project.JSON_PROPERTY_MIN_AGE,
+    Project.JSON_PROPERTY_MAX_GROUP_SIZE,
+    Project.JSON_PROPERTY_PHYSICAL_DEMAND,
+    Project.JSON_PROPERTY_PREPARATION_NOTES,
+    Project.JSON_PROPERTY_CONTRIBUTIONS,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -68,6 +77,13 @@ public class Project {
     public static final String JSON_PROPERTY_DELETED_BY = "deletedBy";
     public static final String JSON_PROPERTY_LOCATIONS = "locations";
     public static final String JSON_PROPERTY_BOUNDARIES = "boundaries";
+    public static final String JSON_PROPERTY_IMAGE_URL = "imageUrl";
+    public static final String JSON_PROPERTY_SLUG = "slug";
+    public static final String JSON_PROPERTY_MIN_AGE = "minAge";
+    public static final String JSON_PROPERTY_MAX_GROUP_SIZE = "maxGroupSize";
+    public static final String JSON_PROPERTY_PHYSICAL_DEMAND = "physicalDemand";
+    public static final String JSON_PROPERTY_PREPARATION_NOTES = "preparationNotes";
+    public static final String JSON_PROPERTY_CONTRIBUTIONS = "contributions";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -126,6 +142,47 @@ public class Project {
     @JsonProperty(JSON_PROPERTY_BOUNDARIES)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private List<@Valid Boundary> boundaries;
+
+    @Nullable
+    @Pattern(regexp = "(?i)^https?://.+", message = "Project image URL must start with http:// or https://.")
+    @Size(max = 500, message = "Project image URL must be at most 500 characters.")
+    @JsonProperty(JSON_PROPERTY_IMAGE_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String imageUrl;
+
+    @Nullable
+    @Size(max = 200, message = "Project slug must be at most 200 characters.")
+    @JsonProperty(JSON_PROPERTY_SLUG)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String slug;
+
+    @Nullable
+    @Min(value = 0, message = "Minimum age must be at least 0.")
+    @JsonProperty(JSON_PROPERTY_MIN_AGE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer minAge;
+
+    @Nullable
+    @Min(value = 1, message = "Maximum group size must be at least 1.")
+    @JsonProperty(JSON_PROPERTY_MAX_GROUP_SIZE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer maxGroupSize;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_PHYSICAL_DEMAND)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private PhysicalDemand physicalDemand;
+
+    @Nullable
+    @Size(max = 4000, message = "Project preparation notes must be at most 4000 characters.")
+    @JsonProperty(JSON_PROPERTY_PREPARATION_NOTES)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String preparationNotes;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_CONTRIBUTIONS)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private List<@Valid ProjectContribution> contributions;
 
     public Project() {
     }
@@ -478,6 +535,201 @@ public class Project {
         return this;
     }
 
+    /**
+     * @return the imageUrl property value
+     */
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    /**
+     * Set the imageUrl property value
+     *
+     * @param imageUrl property value to set
+     */
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+    }
+
+    /**
+     * Set imageUrl in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project imageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+        return this;
+    }
+
+    /**
+     * @return the slug property value
+     */
+    public String getSlug() {
+        return slug;
+    }
+
+    /**
+     * Set the slug property value
+     *
+     * @param slug property value to set
+     */
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    /**
+     * Set slug in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project slug(String slug) {
+        this.slug = slug;
+        return this;
+    }
+
+    /**
+     * @return the minAge property value
+     */
+    public Integer getMinAge() {
+        return minAge;
+    }
+
+    /**
+     * Set the minAge property value
+     *
+     * @param minAge property value to set
+     */
+    public void setMinAge(Integer minAge) {
+        this.minAge = minAge;
+    }
+
+    /**
+     * Set minAge in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project minAge(Integer minAge) {
+        this.minAge = minAge;
+        return this;
+    }
+
+    /**
+     * @return the maxGroupSize property value
+     */
+    public Integer getMaxGroupSize() {
+        return maxGroupSize;
+    }
+
+    /**
+     * Set the maxGroupSize property value
+     *
+     * @param maxGroupSize property value to set
+     */
+    public void setMaxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+    }
+
+    /**
+     * Set maxGroupSize in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project maxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+        return this;
+    }
+
+    /**
+     * @return the physicalDemand property value
+     */
+    public PhysicalDemand getPhysicalDemand() {
+        return physicalDemand;
+    }
+
+    /**
+     * Set the physicalDemand property value
+     *
+     * @param physicalDemand property value to set
+     */
+    public void setPhysicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
+    }
+
+    /**
+     * Set physicalDemand in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project physicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
+        return this;
+    }
+
+    /**
+     * @return the preparationNotes property value
+     */
+    public String getPreparationNotes() {
+        return preparationNotes;
+    }
+
+    /**
+     * Set the preparationNotes property value
+     *
+     * @param preparationNotes property value to set
+     */
+    public void setPreparationNotes(String preparationNotes) {
+        this.preparationNotes = preparationNotes;
+    }
+
+    /**
+     * Set preparationNotes in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project preparationNotes(String preparationNotes) {
+        this.preparationNotes = preparationNotes;
+        return this;
+    }
+
+    /**
+     * @return the contributions property value
+     */
+    public List<@Valid ProjectContribution> getContributions() {
+        return contributions;
+    }
+
+    /**
+     * Set the contributions property value
+     *
+     * @param contributions property value to set
+     */
+    public void setContributions(List<@Valid ProjectContribution> contributions) {
+        this.contributions = contributions;
+    }
+
+    /**
+     * Set contributions in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project contributions(List<@Valid ProjectContribution> contributions) {
+        this.contributions = contributions;
+        return this;
+    }
+
+    /**
+     * Add an item to the contributions property in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project addContributionsItem(ProjectContribution contributionsItem) {
+        if (contributions == null) {
+            contributions = new ArrayList<>();
+        }
+        contributions.add(contributionsItem);
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -498,12 +750,19 @@ public class Project {
             && Objects.equals(this.deletedAt, project.deletedAt)
             && Objects.equals(this.deletedBy, project.deletedBy)
             && Objects.equals(this.locations, project.locations)
-            && Objects.equals(this.boundaries, project.boundaries);
+            && Objects.equals(this.boundaries, project.boundaries)
+            && Objects.equals(this.imageUrl, project.imageUrl)
+            && Objects.equals(this.slug, project.slug)
+            && Objects.equals(this.minAge, project.minAge)
+            && Objects.equals(this.maxGroupSize, project.maxGroupSize)
+            && Objects.equals(this.physicalDemand, project.physicalDemand)
+            && Objects.equals(this.preparationNotes, project.preparationNotes)
+            && Objects.equals(this.contributions, project.contributions);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, organization, title, description, projectType, status, createdAt, managingRegion, deletedAt, deletedBy, locations, boundaries);
+        return Objects.hash(id, organization, title, description, projectType, status, createdAt, managingRegion, deletedAt, deletedBy, locations, boundaries, imageUrl, slug, minAge, maxGroupSize, physicalDemand, preparationNotes, contributions);
     }
 
     @Override
@@ -520,7 +779,14 @@ public class Project {
             + "deletedAt: " + getDeletedAt() + ", "
             + "deletedBy: " + getDeletedBy() + ", "
             + "locations: " + getLocations() + ", "
-            + "boundaries: " + getBoundaries()
+            + "boundaries: " + getBoundaries() + ", "
+            + "imageUrl: " + getImageUrl() + ", "
+            + "slug: " + getSlug() + ", "
+            + "minAge: " + getMinAge() + ", "
+            + "maxGroupSize: " + getMaxGroupSize() + ", "
+            + "physicalDemand: " + getPhysicalDemand() + ", "
+            + "preparationNotes: " + getPreparationNotes() + ", "
+            + "contributions: " + getContributions()
             + ")";
     }
 

@@ -952,7 +952,7 @@ public interface DefaultApi {
 
     /**
      * {@summary Updates an existing user by ID.}
-     * Updates an existing user by ID. Keeps the existing user's role and createdAt timestamp unchanged. Only the user themselves or a user manager can update an account. Throws 403 FORBIDDEN if the caller tries to change another account without user management permission. Throws 404 NOT_FOUND if the user does not exist.
+     * Updates an existing user by ID. Keeps the existing user's role and createdAt timestamp unchanged. Only a user manager or system admin can update an account. Throws 403 FORBIDDEN if the caller lacks user management permission. Throws 404 NOT_FOUND if the user does not exist or is deleted. Throws 409 CONFLICT if the account is externally managed or the email is already in use.
      *
      * @param id the ID of the user to update (required)
      * @param updateUserRequest the updated user details (required)

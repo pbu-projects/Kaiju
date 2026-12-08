@@ -4,7 +4,10 @@ import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.client.api.DefaultApi
 import lol.pbu.kaiju.client.model.AdministrativeRegion
+import lol.pbu.kaiju.client.model.AvailabilityUnit
+import lol.pbu.kaiju.client.model.ContributionType
 import lol.pbu.kaiju.client.model.Coordinates
+import lol.pbu.kaiju.client.model.CreateProjectRequest
 import lol.pbu.kaiju.client.model.CreateTagRequest
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegion
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegionAuditLog
@@ -21,8 +24,10 @@ import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
+import lol.pbu.kaiju.client.model.PhysicalDemand
 import lol.pbu.kaiju.client.model.Project
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
+import lol.pbu.kaiju.client.model.ProjectContributionRequest
 import lol.pbu.kaiju.client.model.ProjectLocationsView
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
@@ -413,6 +418,97 @@ class ApiClientSpec extends BaseControllerSpec {
             status == ProjectStatus.PENDING
             locations != null
             locations.isEmpty()
+        }
+    }
+
+    def "can create and update a project with contributions and constraints via DefaultApi"() {
+        given: "a logged-in global admin and a verified organization"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        def org = dataBuilder.organization().withName("Client Contrib Org").asPublic().verified().persist()
+        String suffix = UUID.randomUUID().toString().take(8)
+        def boundary = new ProjectBoundaryRequest(
+                "Client Boundary",
+                [
+                        new Coordinates(-105.0d, 39.0d),
+                        new Coordinates(-104.0d, 39.0d),
+                        new Coordinates(-104.0d, 40.0d),
+                        new Coordinates(-105.0d, 39.0d)
+                ]
+        )
+        CreateProjectRequest createRequest = new CreateProjectRequest(
+                org.id(),
+                "Client Contrib Project ${suffix}",
+                "Description with at least twenty characters here.",
+                ProjectType.STANDARD,
+                [boundary]
+        )
+                .status(ProjectStatus.DRAFT)
+                .imageUrl("https://example.org/banner-${suffix}.png")
+                .minAge(14)
+                .maxGroupSize(8)
+                .physicalDemand(PhysicalDemand.MODERATE)
+                .preparationNotes("Wear sturdy shoes.")
+                .contributions([
+                        new ProjectContributionRequest(ContributionType.IN_PERSON)
+                                .availabilityUnit(AvailabilityUnit.SPOT)
+                                .title("Trail Crew")
+                                .description("Clear branches"),
+                        new ProjectContributionRequest(ContributionType.REMOTE)
+                                .availabilityUnit(AvailabilityUnit.HOURS)
+                                .title("Route Mapping")
+                ])
+
+        when: "creating the project via DefaultApi"
+        Project created = defaultApi.addProject(createRequest)
+        if (created?.id != null) {
+            trackProject(created.id)
+        }
+
+        then: "constraints, auto-generated slug, and contributions are returned"
+        verifyAll(created) {
+            id != null
+            slug == "client-contrib-project-${suffix}"
+            imageUrl == "https://example.org/banner-${suffix}.png"
+            minAge == 14
+            maxGroupSize == 8
+            physicalDemand == PhysicalDemand.MODERATE
+            preparationNotes == "Wear sturdy shoes."
+            contributions != null
+            contributions.size() == 2
+        }
+
+        when: "updating constraints and contributions via DefaultApi"
+        UpdateProjectRequest updateRequest = new UpdateProjectRequest(
+                "Client Contrib Updated ${suffix}",
+                "Updated description with at least twenty characters.",
+                ProjectType.STANDARD,
+                [boundary]
+        )
+                .organizationId(org.id())
+                .slug("custom-client-${suffix}")
+                .minAge(16)
+                .maxGroupSize(12)
+                .physicalDemand(PhysicalDemand.HIGH)
+                .preparationNotes("Bring work gloves.")
+                .contributions([
+                        new ProjectContributionRequest(ContributionType.DONATION)
+                                .availabilityUnit(AvailabilityUnit.ITEM)
+                                .title("Shovels")
+                ])
+        Project updated = defaultApi.updateProject(created.id, updateRequest)
+
+        then: "updated slug, constraints, and contributions are returned"
+        verifyAll(updated) {
+            slug == "custom-client-${suffix}"
+            minAge == 16
+            maxGroupSize == 12
+            physicalDemand == PhysicalDemand.HIGH
+            preparationNotes == "Bring work gloves."
+            contributions != null
+            contributions.size() == 1
+            contributions[0].contributionType == ContributionType.DONATION
+            contributions[0].availabilityUnit == AvailabilityUnit.ITEM
+            contributions[0].title == "Shovels"
         }
     }
 }

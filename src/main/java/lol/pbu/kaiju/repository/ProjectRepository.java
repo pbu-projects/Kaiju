@@ -41,6 +41,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
     @Join(value = "boundaries", type = LEFT_FETCH)
+    @Join(value = "contributions", type = LEFT_FETCH)
     @NonNull
     Optional<Project> findById(@NonNull UUID id);
 
@@ -48,6 +49,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
     @Join(value = "boundaries", type = LEFT_FETCH)
+    @Join(value = "contributions", type = LEFT_FETCH)
     @NonNull
     Optional<Project> findByIdAndDeletedAtIsNull(@NonNull UUID id);
 
@@ -80,7 +82,14 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Join("organization")
     @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
+    @Join(value = "contributions", type = LEFT_FETCH)
     List<Project> findByIdIn(@NonNull Collection<UUID> ids);
+
+    @Query("SELECT EXISTS (SELECT 1 FROM projects WHERE LOWER(slug) = LOWER(:slug) AND deleted_at IS NULL)")
+    boolean existsActiveSlug(@NonNull String slug);
+
+    @Query("SELECT EXISTS (SELECT 1 FROM projects WHERE LOWER(slug) = LOWER(:slug) AND deleted_at IS NULL AND id <> :excludeId)")
+    boolean existsActiveSlugExcludingId(@NonNull String slug, @NonNull UUID excludeId);
 
     @Query(value = """
                 SELECT project_.id AS project_id,

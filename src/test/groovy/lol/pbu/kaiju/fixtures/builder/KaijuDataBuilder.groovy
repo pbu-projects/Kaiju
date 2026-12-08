@@ -9,11 +9,14 @@ import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.OrganizationUser
 import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.ProjectContribution
 import lol.pbu.kaiju.domain.RegionUser
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
@@ -336,6 +339,49 @@ class KaijuDataBuilder {
 
     void addProjectBoundary(Project project, Boundary boundary) {
         addProjectBoundary(project?.id(), boundary?.id())
+    }
+
+    ProjectContribution addProjectContribution(
+            UUID projectId,
+            ContributionType contributionType,
+            AvailabilityUnit availabilityUnit = AvailabilityUnit.SPOT,
+            String title = null,
+            String description = null
+    ) {
+        assert dataSource != null : "Cannot add project contribution without a DataSource"
+        UUID id = UUID.randomUUID()
+        AvailabilityUnit resolvedUnit = availabilityUnit ?: AvailabilityUnit.SPOT
+        String normalizedTitle = Location.normalizeText(title)
+        String normalizedDescription = Location.normalizeText(description)
+        String sql = """
+            INSERT INTO project_contributions (id, project_id, contribution_type, availability_unit, title, description)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """
+        try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, id)
+            stmt.setObject(2, projectId)
+            stmt.setString(3, contributionType.name())
+            stmt.setString(4, resolvedUnit.name())
+            if (normalizedTitle != null) {
+                stmt.setString(5, normalizedTitle)
+            } else {
+                stmt.setNull(5, Types.VARCHAR)
+            }
+            if (normalizedDescription != null) {
+                stmt.setString(6, normalizedDescription)
+            } else {
+                stmt.setNull(6, Types.VARCHAR)
+            }
+            stmt.executeUpdate()
+        }
+        return new ProjectContribution(
+                id,
+                Project.forId(projectId),
+                contributionType,
+                resolvedUnit,
+                normalizedTitle,
+                normalizedDescription
+        )
     }
 
     void addShiftSignup(UUID shiftId, UUID userId, String status = "REGISTERED") {

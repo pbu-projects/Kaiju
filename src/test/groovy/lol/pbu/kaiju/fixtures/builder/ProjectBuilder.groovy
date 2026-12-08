@@ -5,12 +5,17 @@ import lol.pbu.kaiju.domain.Boundary
 import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.ProjectContribution
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.dto.Coordinates
 import lol.pbu.kaiju.dto.CreateProjectRequest
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest
+import lol.pbu.kaiju.dto.ProjectContributionRequest
 import lol.pbu.kaiju.dto.ProjectLocationRequest
 import lol.pbu.kaiju.dto.UpdateProjectRequest
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
+import lol.pbu.kaiju.model.PhysicalDemand
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.VerificationStatus
@@ -41,8 +46,16 @@ class ProjectBuilder {
     private User deletedBy
     private final List<Location> locations = []
     private final List<Boundary> boundaries = []
+    private String imageUrl
+    private String slug
+    private Integer minAge
+    private Integer maxGroupSize
+    private PhysicalDemand physicalDemand
+    private String preparationNotes
+    private final List<ProjectContribution> contributions = []
     private List<ProjectBoundaryRequest> customRequestBoundaries
     private List<ProjectLocationRequest> customRequestLocations
+    private List<ProjectContributionRequest> customRequestContributions
     private boolean explicitNoOrg = false
     private boolean explicitNullLocations = false
 
@@ -175,6 +188,60 @@ class ProjectBuilder {
         return this
     }
 
+    ProjectBuilder withImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl
+        return this
+    }
+
+    ProjectBuilder withSlug(String slug) {
+        this.slug = slug
+        return this
+    }
+
+    ProjectBuilder withMinAge(Integer minAge) {
+        this.minAge = minAge
+        return this
+    }
+
+    ProjectBuilder withMaxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize
+        return this
+    }
+
+    ProjectBuilder withPhysicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand
+        return this
+    }
+
+    ProjectBuilder withPreparationNotes(String preparationNotes) {
+        this.preparationNotes = preparationNotes
+        return this
+    }
+
+    ProjectBuilder withContribution(
+            ContributionType contributionType,
+            AvailabilityUnit availabilityUnit = AvailabilityUnit.SPOT,
+            String title = null,
+            String description = null
+    ) {
+        if (contributionType != null) {
+            this.contributions.add(ProjectContribution.forCreation(contributionType, availabilityUnit, title, description))
+        }
+        return this
+    }
+
+    ProjectBuilder withContributions(List<ProjectContribution> contributions) {
+        if (contributions != null) {
+            this.contributions.addAll(contributions)
+        }
+        return this
+    }
+
+    ProjectBuilder withRequestContributions(List<ProjectContributionRequest> contributions) {
+        this.customRequestContributions = contributions
+        return this
+    }
+
     Project build() {
         Organization org = resolveBuildOrganization()
         AdministrativeRegion region = resolveBuildRegion()
@@ -194,7 +261,14 @@ class ProjectBuilder {
                 deletedAt,
                 deletedBy,
                 explicitNullLocations ? null : new ArrayList<>(locations),
-                new ArrayList<>(boundaries)
+                new ArrayList<>(boundaries),
+                imageUrl,
+                slug,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                preparationNotes,
+                new ArrayList<>(contributions)
         )
     }
 
@@ -218,6 +292,13 @@ class ProjectBuilder {
                 deletedAt,
                 deletedBy,
                 [],
+                [],
+                Location.normalizeText(imageUrl),
+                Location.normalizeText(slug),
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                Location.normalizeText(preparationNotes),
                 []
         )
         Project saved = projectRepository.save(toSave)
@@ -237,6 +318,20 @@ class ProjectBuilder {
             }
         }
 
+        List<ProjectContribution> persistedContributions = []
+        if (!contributions.isEmpty()) {
+            assert dataBuilder != null : "Cannot persist project contributions without a KaijuDataBuilder instance"
+            persistedContributions = contributions.collect { c ->
+                dataBuilder.addProjectContribution(
+                        saved.id(),
+                        c.contributionType(),
+                        c.availabilityUnit(),
+                        c.title(),
+                        c.description()
+                )
+            }
+        }
+
         return new Project(
                 saved.id(),
                 saved.organization(),
@@ -249,7 +344,14 @@ class ProjectBuilder {
                 saved.deletedAt(),
                 saved.deletedBy(),
                 new ArrayList<>(locations),
-                new ArrayList<>(boundaries)
+                new ArrayList<>(boundaries),
+                saved.imageUrl(),
+                saved.slug(),
+                saved.minAge(),
+                saved.maxGroupSize(),
+                saved.physicalDemand(),
+                saved.preparationNotes(),
+                persistedContributions
         )
     }
 
@@ -266,6 +368,7 @@ class ProjectBuilder {
         String projectDesc = description ?: defaultDescription()
         List<ProjectBoundaryRequest> boundaryRequests = customRequestBoundaries ?: defaultRequestBoundaries()
         List<ProjectLocationRequest> locationRequests = customRequestLocations ?: (locations.isEmpty() ? [] : defaultRequestLocations())
+        List<ProjectContributionRequest> contributionRequests = resolveRequestContributions()
 
         return new CreateProjectRequest(
                 orgId,
@@ -275,7 +378,14 @@ class ProjectBuilder {
                 projectType,
                 status,
                 locationRequests,
-                boundaryRequests
+                boundaryRequests,
+                imageUrl,
+                slug,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                preparationNotes,
+                contributionRequests
         )
     }
 
@@ -286,6 +396,7 @@ class ProjectBuilder {
         String projectDesc = description ?: defaultDescription()
         List<ProjectBoundaryRequest> boundaryRequests = customRequestBoundaries ?: defaultRequestBoundaries()
         List<ProjectLocationRequest> locationRequests = customRequestLocations ?: (locations.isEmpty() ? [] : defaultRequestLocations())
+        List<ProjectContributionRequest> contributionRequests = resolveRequestContributions()
 
         return new UpdateProjectRequest(
                 orgId,
@@ -294,8 +405,32 @@ class ProjectBuilder {
                 projectDesc,
                 projectType,
                 locationRequests,
-                boundaryRequests
+                boundaryRequests,
+                imageUrl,
+                slug,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                preparationNotes,
+                contributionRequests
         )
+    }
+
+    private List<ProjectContributionRequest> resolveRequestContributions() {
+        if (customRequestContributions != null) {
+            return customRequestContributions
+        }
+        if (contributions.isEmpty()) {
+            return null
+        }
+        return contributions.collect { c ->
+            new ProjectContributionRequest(
+                    c.contributionType(),
+                    c.availabilityUnit(),
+                    c.title(),
+                    c.description()
+            )
+        }
     }
 
     private Organization resolveBuildOrganization() {

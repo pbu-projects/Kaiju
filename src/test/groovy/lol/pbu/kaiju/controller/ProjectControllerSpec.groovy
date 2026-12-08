@@ -15,10 +15,14 @@ import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.dto.Coordinates
 import lol.pbu.kaiju.dto.CreateProjectRequest
 import lol.pbu.kaiju.dto.ProjectBoundaryRequest
+import lol.pbu.kaiju.dto.ProjectContributionRequest
 import lol.pbu.kaiju.dto.ProjectLocationRequest
 import lol.pbu.kaiju.dto.UpdateProjectRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.AuditAction
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
+import lol.pbu.kaiju.model.PhysicalDemand
 import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
@@ -3542,5 +3546,399 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 ["private", "UNVERIFIED", "expired"],
                 ["orgMember", "sponsor", "regionalAdmin", "globalAdmin"]
         ].combinations()
+    }
+
+    def "CREATE | persists imageUrl, auto-generated slug, participation constraints, and structured contributions (Issue #212)"() {
+        given: "a verified organization and a create request with structured contributions and constraints"
+        def org = getRandomOrganization()
+        String uniqueSuffix = UUID.randomUUID().toString().take(8)
+        String title = "Neighborhood Garden & Tool Share ${uniqueSuffix}"
+        def request = new CreateProjectRequest(
+                org.id(),
+                null,
+                title,
+                "Help build raised beds, donate garden tools, and support weekend planting.",
+                STANDARD,
+                DRAFT,
+                [],
+                defaultBoundaries(),
+                "  https://example.org/projects/garden-${uniqueSuffix}.jpg  ",
+                null,
+                12,
+                10,
+                PhysicalDemand.MODERATE,
+                "  Bring gardening gloves and water bottles.  ",
+                [
+                        new ProjectContributionRequest(ContributionType.IN_PERSON, null, "Garden Crew", "Planting and mulching"),
+                        new ProjectContributionRequest(ContributionType.DONATION, AvailabilityUnit.ITEM, "Shovels and Rakes", "Clean hand tools"),
+                        new ProjectContributionRequest(ContributionType.REMOTE, AvailabilityUnit.HOURS, "Flyer Design", null)
+                ]
+        )
+
+        when: "creating the project via HTTP POST"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project)
+        Project created = track(response.body())
+
+        and: "fetching the saved project via HTTP GET"
+        Project fetched = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${created.id()}")), Project).body()
+
+        then: "constraints, normalized text, auto-generated slug, and contributions are persisted and returned"
+        verifyAll(created) {
+            response.status == HttpStatus.OK
+            imageUrl() == "https://example.org/projects/garden-${uniqueSuffix}.jpg"
+            slug() == "neighborhood-garden-tool-share-${uniqueSuffix}"
+            minAge() == 12
+            maxGroupSize() == 10
+            physicalDemand() == PhysicalDemand.MODERATE
+            preparationNotes() == "Bring gardening gloves and water bottles."
+            contributions()?.size() == 3
+            contributions().every { it.id() != null }
+            contributions().find { it.contributionType() == ContributionType.IN_PERSON }.availabilityUnit() == AvailabilityUnit.SPOT
+            contributions().find { it.contributionType() == ContributionType.DONATION }.availabilityUnit() == AvailabilityUnit.ITEM
+            contributions().find { it.contributionType() == ContributionType.REMOTE }.availabilityUnit() == AvailabilityUnit.HOURS
+        }
+        verifyAll(fetched) {
+            imageUrl() == created.imageUrl()
+            slug() == created.slug()
+            minAge() == 12
+            maxGroupSize() == 10
+            physicalDemand() == PhysicalDemand.MODERATE
+            preparationNotes() == "Bring gardening gloves and water bottles."
+            contributions()?.size() == 3
+            contributions()*.contributionType() as Set == [
+                    ContributionType.IN_PERSON,
+                    ContributionType.DONATION,
+                    ContributionType.REMOTE
+            ] as Set
+        }
+    }
+
+    def "CREATE | auto-generates unique slugs for matching titles, rejects duplicate active slugs, and frees slug on soft delete (Issue #212)"() {
+        given: "an organization and a shared title"
+        def org = getRandomOrganization()
+        String uniqueKey = UUID.randomUUID().toString().take(8)
+        String sharedTitle = "River Trail Cleanup ${uniqueKey}"
+        String expectedBaseSlug = "river-trail-cleanup-${uniqueKey}"
+
+        when: "creating two projects with the same title and no explicit slug"
+        Project first = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(org.id(), sharedTitle))),
+                Project
+        ).body())
+        Project second = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(org.id(), sharedTitle))),
+                Project
+        ).body())
+
+        then: "each project receives a unique slug"
+        verifyAll {
+            first.slug() == expectedBaseSlug
+            second.slug() == "${expectedBaseSlug}-2"
+        }
+
+        when: "creating a third project with an explicit slug matching an active project case-insensitively"
+        def duplicateSlugRequest = new CreateProjectRequest(
+                org.id(),
+                null,
+                "Different Title ${uniqueKey}",
+                "Description with at least twenty characters here.",
+                STANDARD,
+                DRAFT,
+                [],
+                defaultBoundaries(),
+                null,
+                expectedBaseSlug.toUpperCase(Locale.ROOT),
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+        client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", duplicateSlugRequest)), Project)
+
+        then: "409 Conflict is returned"
+        def conflictEx = thrown(HttpClientResponseException)
+        conflictEx.status == HttpStatus.CONFLICT
+
+        when: "soft-deleting the first project and reusing its slug on a new project"
+        client.exchange(asGlobalAdmin(HttpRequest.DELETE("/projects/${first.id()}")))
+        Project reusedSlugProject = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", duplicateSlugRequest)),
+                Project
+        ).body())
+
+        then: "the slug can be claimed by the new active project"
+        reusedSlugProject.slug() == expectedBaseSlug
+    }
+
+    def "UPDATE | updates constraints, slug, and contributions while preserving slug and contributions when omitted (Issue #212)"() {
+        given: "an existing project seeded via KaijuDataBuilder with constraints and contributions"
+        def org = getRandomOrganization()
+        String uniqueKey = UUID.randomUUID().toString().take(8)
+        Project initial = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Initial Drive ${uniqueKey}")
+                .withDescription("Description with at least twenty characters here.")
+                .withStatus(DRAFT)
+                .withSlug("initial-drive-${uniqueKey}")
+                .withImageUrl("https://example.org/initial.png")
+                .withMinAge(16)
+                .withMaxGroupSize(6)
+                .withPhysicalDemand(PhysicalDemand.HIGH)
+                .withPreparationNotes("Heavy lifting required.")
+                .withContribution(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "Load Boxes", "Load food crates")
+                .withContribution(ContributionType.DONATION, AvailabilityUnit.ITEM, "Canned Goods", "Non-perishable food")
+                .persist()
+
+        when: "updating via PUT with new constraints while omitting slug and contributions (null)"
+        def partialUpdate = new UpdateProjectRequest(
+                org.id(),
+                null,
+                "Updated Drive ${uniqueKey}",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                [],
+                defaultBoundaries(),
+                "https://example.org/updated.png",
+                null,
+                10,
+                15,
+                PhysicalDemand.LOW,
+                "Wear comfortable shoes.",
+                null
+        )
+        Project afterPartial = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${initial.id()}", partialUpdate)), Project).body()
+
+        then: "constraints update while existing slug and contributions are preserved"
+        verifyAll(afterPartial) {
+            slug() == "initial-drive-${uniqueKey}"
+            imageUrl() == "https://example.org/updated.png"
+            minAge() == 10
+            maxGroupSize() == 15
+            physicalDemand() == PhysicalDemand.LOW
+            preparationNotes() == "Wear comfortable shoes."
+            contributions()?.size() == 2
+            contributions()*.title() as Set == ["Load Boxes", "Canned Goods"] as Set
+        }
+
+        when: "updating via PUT with explicit slug and replacement contributions"
+        def replaceContributionsUpdate = new UpdateProjectRequest(
+                org.id(),
+                null,
+                "Updated Drive ${uniqueKey}",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                [],
+                defaultBoundaries(),
+                "https://example.org/updated.png",
+                "custom-drive-${uniqueKey}",
+                10,
+                15,
+                PhysicalDemand.LOW,
+                "Wear comfortable shoes.",
+                [
+                        new ProjectContributionRequest(ContributionType.GROUP_PROJECT, AvailabilityUnit.SLOT, "Team Packing", "Pack supply kits"),
+                        new ProjectContributionRequest(ContributionType.EVENT_SUPPORT, AvailabilityUnit.HOURS, "Check-in Desk", "Welcome volunteers")
+                ]
+        )
+        Project afterReplace = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${initial.id()}", replaceContributionsUpdate)), Project).body()
+        Project fetchedAfterReplace = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${initial.id()}")), Project).body()
+
+        then: "slug and contributions are replaced in PostgreSQL"
+        verifyAll(afterReplace) {
+            slug() == "custom-drive-${uniqueKey}"
+            contributions()?.size() == 2
+            contributions()*.contributionType() as Set == [ContributionType.GROUP_PROJECT, ContributionType.EVENT_SUPPORT] as Set
+        }
+        verifyAll(fetchedAfterReplace) {
+            slug() == "custom-drive-${uniqueKey}"
+            contributions()?.size() == 2
+            contributions()*.contributionType() as Set == [ContributionType.GROUP_PROJECT, ContributionType.EVENT_SUPPORT] as Set
+        }
+
+        when: "updating via PUT with an empty contributions list"
+        def clearContributionsUpdate = new UpdateProjectRequest(
+                org.id(),
+                null,
+                "Updated Drive ${uniqueKey}",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                [],
+                defaultBoundaries(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                []
+        )
+        Project afterClear = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${initial.id()}", clearContributionsUpdate)), Project).body()
+        Project fetchedAfterClear = client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${initial.id()}")), Project).body()
+
+        then: "contributions and nullable constraints are cleared while slug remains"
+        verifyAll(afterClear) {
+            slug() == "custom-drive-${uniqueKey}"
+            imageUrl() == null
+            minAge() == null
+            maxGroupSize() == null
+            physicalDemand() == null
+            preparationNotes() == null
+            contributions().isEmpty()
+        }
+        fetchedAfterClear.contributions().isEmpty()
+    }
+
+    @Unroll
+    def "CREATE | rejects invalid participation constraints, imageUrl, slug, or contributions: #testCase"(String testCase, Map overrides) {
+        given: "a project create payload with an invalid field"
+        def org = getRandomOrganization()
+        Map payload = [
+                organizationId: org.id(),
+                title         : "Validation Project ${UUID.randomUUID().toString().take(8)}".toString(),
+                description   : "Description with at least twenty characters here.",
+                projectType   : "STANDARD",
+                status        : "DRAFT",
+                boundaries    : defaultBoundaries()
+        ] + overrides
+
+        when: "submitting via HTTP POST"
+        client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", payload)), Project)
+
+        then: "400 Bad Request is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        testCase                                  | overrides
+        "negative minAge"                         | [minAge: -1]
+        "zero maxGroupSize"                       | [maxGroupSize: 0]
+        "negative maxGroupSize"                   | [maxGroupSize: -3]
+        "javascript imageUrl"                     | [imageUrl: "javascript:alert(1)"]
+        "ftp imageUrl"                            | [imageUrl: "ftp://example.com/banner.png"]
+        "imageUrl over 500 chars"                 | [imageUrl: "https://example.com/" + ("a" * 490)]
+        "imageUrl with userinfo"                  | [imageUrl: "https://user:pass@example.org/banner.png"]
+        "imageUrl with empty userinfo"            | [imageUrl: "https://@example.org/banner.png"]
+        "imageUrl targeting localhost"            | [imageUrl: "http://localhost:8080/banner.png"]
+        "imageUrl targeting .local host"          | [imageUrl: "https://printer.local/banner.png"]
+        "imageUrl targeting .internal host"       | [imageUrl: "https://metadata.google.internal/banner.png"]
+        "imageUrl targeting loopback IPv4"        | [imageUrl: "http://127.0.0.1/banner.png"]
+        "imageUrl targeting link-local IP"        | [imageUrl: "http://169.254.169.254/latest/meta-data/"]
+        "imageUrl targeting loopback IPv6"        | [imageUrl: "http://[::1]/banner.png"]
+        "imageUrl targeting 10/8 private IP"      | [imageUrl: "http://10.0.0.1/banner.png"]
+        "imageUrl targeting 172.16/12 private IP"  | [imageUrl: "http://172.16.0.1/banner.png"]
+        "imageUrl targeting 192.168/16 private IP" | [imageUrl: "http://192.168.1.1/banner.png"]
+        "imageUrl with quote in host"             | [imageUrl: "https://bad'host.com/banner.png"]
+        "slug with no alphanumeric chars"         | [slug: "!!!---!!!"]
+        "contribution missing type"               | [contributions: [[availabilityUnit: "SPOT", title: "Missing Type"]]]
+        "null contribution item"                  | [contributions: [null]]
+        "duplicate contribution type+title"       | [contributions: [[contributionType: "DONATION", availabilityUnit: "ITEM", title: "Coats"], [contributionType: "DONATION", availabilityUnit: "SPOT", title: "Coats"]]]
+        "duplicate untitled contributions"        | [contributions: [[contributionType: "DONATION", availabilityUnit: "ITEM", title: null], [contributionType: "DONATION", availabilityUnit: "SPOT", title: "   "]]]
+    }
+
+    def "CREATE | accepts uppercase HTTPS imageUrl scheme and normalizes to lowercase (Issue #212)"() {
+        given: "a create request with an uppercase HTTPS scheme"
+        def org = getRandomOrganization()
+        String suffix = UUID.randomUUID().toString().take(8)
+        def request = new CreateProjectRequest(
+                org.id(),
+                null,
+                "Uppercase Scheme ${suffix}",
+                "Description with at least twenty characters here.",
+                STANDARD,
+                DRAFT,
+                [],
+                defaultBoundaries(),
+                "HTTPS://Example.Org/Path/Banner-${suffix}.png",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+
+        when: "creating the project via HTTP POST"
+        Project created = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project).body())
+
+        then: "the scheme is lowercased while preserving path case"
+        created.imageUrl() == "https://Example.Org/Path/Banner-${suffix}.png"
+    }
+
+    def "UPDATE | rejects explicit slug matching another active project with 409 Conflict (Issue #212)"() {
+        given: "two active projects"
+        def org = getRandomOrganization()
+        String suffix = UUID.randomUUID().toString().take(8)
+        Project first = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("First Slug Owner ${suffix}")
+                .withSlug("taken-slug-${suffix}")
+                .withStatus(DRAFT)
+                .persist()
+        Project second = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Second Project ${suffix}")
+                .withSlug("second-slug-${suffix}")
+                .withStatus(DRAFT)
+                .persist()
+        def updateReq = new UpdateProjectRequest(
+                org.id(),
+                null,
+                second.title(),
+                second.description(),
+                STANDARD,
+                [],
+                defaultBoundaries(),
+                null,
+                first.slug().toUpperCase(Locale.ROOT),
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+
+        when: "updating the second project to reuse the first project's active slug"
+        client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${second.id()}", updateReq)), Project)
+
+        then: "409 Conflict is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.CONFLICT
+    }
+
+    @Unroll
+    def "UPDATE | rejects invalid participation constraints, imageUrl, or duplicate contributions: #testCase"(String testCase, Map overrides) {
+        given: "an existing project"
+        def org = getRandomOrganization()
+        Project saved = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Update Validation Target ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Description with at least twenty characters here.")
+                .withStatus(DRAFT)
+                .persist()
+        Map payload = [
+                organizationId: org.id(),
+                title         : saved.title(),
+                description   : saved.description(),
+                projectType   : "STANDARD",
+                boundaries    : defaultBoundaries()
+        ] + overrides
+
+        when: "updating via HTTP PUT"
+        client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${saved.id()}", payload)), Project)
+
+        then: "400 Bad Request is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        testCase                             | overrides
+        "negative minAge"                    | [minAge: -1]
+        "zero maxGroupSize"                  | [maxGroupSize: 0]
+        "javascript imageUrl"                | [imageUrl: "javascript:alert(1)"]
+        "imageUrl targeting metadata IP"     | [imageUrl: "http://169.254.169.254/latest/meta-data/"]
+        "null contribution item"             | [contributions: [null]]
+        "duplicate contribution type+title"  | [contributions: [[contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"], [contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"]]]
+        "duplicate untitled contributions"   | [contributions: [[contributionType: "IN_PERSON", availabilityUnit: "SPOT", title: null], [contributionType: "IN_PERSON", availabilityUnit: "HOURS", title: ""]]]
     }
 }

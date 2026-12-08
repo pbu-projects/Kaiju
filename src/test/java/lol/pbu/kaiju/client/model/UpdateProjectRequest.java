@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import lol.pbu.kaiju.client.model.PhysicalDemand;
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest;
+import lol.pbu.kaiju.client.model.ProjectContributionRequest;
 import lol.pbu.kaiju.client.model.ProjectLocationRequest;
 import lol.pbu.kaiju.client.model.ProjectType;
 import com.fasterxml.jackson.annotation.*;
@@ -41,6 +43,13 @@ import jakarta.annotation.Generated;
     UpdateProjectRequest.JSON_PROPERTY_ORGANIZATION_ID,
     UpdateProjectRequest.JSON_PROPERTY_MANAGING_REGION_ID,
     UpdateProjectRequest.JSON_PROPERTY_LOCATIONS,
+    UpdateProjectRequest.JSON_PROPERTY_IMAGE_URL,
+    UpdateProjectRequest.JSON_PROPERTY_SLUG,
+    UpdateProjectRequest.JSON_PROPERTY_MIN_AGE,
+    UpdateProjectRequest.JSON_PROPERTY_MAX_GROUP_SIZE,
+    UpdateProjectRequest.JSON_PROPERTY_PHYSICAL_DEMAND,
+    UpdateProjectRequest.JSON_PROPERTY_PREPARATION_NOTES,
+    UpdateProjectRequest.JSON_PROPERTY_CONTRIBUTIONS,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -53,6 +62,13 @@ public class UpdateProjectRequest {
     public static final String JSON_PROPERTY_ORGANIZATION_ID = "organizationId";
     public static final String JSON_PROPERTY_MANAGING_REGION_ID = "managingRegionId";
     public static final String JSON_PROPERTY_LOCATIONS = "locations";
+    public static final String JSON_PROPERTY_IMAGE_URL = "imageUrl";
+    public static final String JSON_PROPERTY_SLUG = "slug";
+    public static final String JSON_PROPERTY_MIN_AGE = "minAge";
+    public static final String JSON_PROPERTY_MAX_GROUP_SIZE = "maxGroupSize";
+    public static final String JSON_PROPERTY_PHYSICAL_DEMAND = "physicalDemand";
+    public static final String JSON_PROPERTY_PREPARATION_NOTES = "preparationNotes";
+    public static final String JSON_PROPERTY_CONTRIBUTIONS = "contributions";
 
     @NotNull
     @Size(min = 1, max = 255, message = "Project title must be between 1 and 255 characters.")
@@ -88,6 +104,48 @@ public class UpdateProjectRequest {
     @JsonProperty(JSON_PROPERTY_LOCATIONS)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<@Valid ProjectLocationRequest> locations;
+
+    @Nullable
+    @Pattern(regexp = "(?i)^https?://.+", message = "Project image URL must start with http:// or https://.")
+    @Size(max = 500, message = "Project image URL must be at most 500 characters.")
+    @JsonProperty(JSON_PROPERTY_IMAGE_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String imageUrl;
+
+    @Nullable
+    @Size(max = 200, message = "Project slug must be at most 200 characters.")
+    @JsonProperty(JSON_PROPERTY_SLUG)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String slug;
+
+    @Nullable
+    @Min(value = 0, message = "Minimum age must be at least 0.")
+    @JsonProperty(JSON_PROPERTY_MIN_AGE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer minAge;
+
+    @Nullable
+    @Min(value = 1, message = "Maximum group size must be at least 1.")
+    @JsonProperty(JSON_PROPERTY_MAX_GROUP_SIZE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer maxGroupSize;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_PHYSICAL_DEMAND)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private PhysicalDemand physicalDemand;
+
+    @Nullable
+    @Size(max = 4000, message = "Project preparation notes must be at most 4000 characters.")
+    @JsonProperty(JSON_PROPERTY_PREPARATION_NOTES)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String preparationNotes;
+
+    @Nullable
+    @Size(max = 50, message = "Project cannot have more than 50 contributions.")
+    @JsonProperty(JSON_PROPERTY_CONTRIBUTIONS)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<@Valid ProjectContributionRequest> contributions;
 
     public UpdateProjectRequest() {
     }
@@ -304,6 +362,201 @@ public class UpdateProjectRequest {
         return this;
     }
 
+    /**
+     * @return the imageUrl property value
+     */
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    /**
+     * Set the imageUrl property value
+     *
+     * @param imageUrl property value to set
+     */
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+    }
+
+    /**
+     * Set imageUrl in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest imageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+        return this;
+    }
+
+    /**
+     * @return the slug property value
+     */
+    public String getSlug() {
+        return slug;
+    }
+
+    /**
+     * Set the slug property value
+     *
+     * @param slug property value to set
+     */
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    /**
+     * Set slug in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest slug(String slug) {
+        this.slug = slug;
+        return this;
+    }
+
+    /**
+     * @return the minAge property value
+     */
+    public Integer getMinAge() {
+        return minAge;
+    }
+
+    /**
+     * Set the minAge property value
+     *
+     * @param minAge property value to set
+     */
+    public void setMinAge(Integer minAge) {
+        this.minAge = minAge;
+    }
+
+    /**
+     * Set minAge in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest minAge(Integer minAge) {
+        this.minAge = minAge;
+        return this;
+    }
+
+    /**
+     * @return the maxGroupSize property value
+     */
+    public Integer getMaxGroupSize() {
+        return maxGroupSize;
+    }
+
+    /**
+     * Set the maxGroupSize property value
+     *
+     * @param maxGroupSize property value to set
+     */
+    public void setMaxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+    }
+
+    /**
+     * Set maxGroupSize in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest maxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+        return this;
+    }
+
+    /**
+     * @return the physicalDemand property value
+     */
+    public PhysicalDemand getPhysicalDemand() {
+        return physicalDemand;
+    }
+
+    /**
+     * Set the physicalDemand property value
+     *
+     * @param physicalDemand property value to set
+     */
+    public void setPhysicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
+    }
+
+    /**
+     * Set physicalDemand in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest physicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
+        return this;
+    }
+
+    /**
+     * @return the preparationNotes property value
+     */
+    public String getPreparationNotes() {
+        return preparationNotes;
+    }
+
+    /**
+     * Set the preparationNotes property value
+     *
+     * @param preparationNotes property value to set
+     */
+    public void setPreparationNotes(String preparationNotes) {
+        this.preparationNotes = preparationNotes;
+    }
+
+    /**
+     * Set preparationNotes in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest preparationNotes(String preparationNotes) {
+        this.preparationNotes = preparationNotes;
+        return this;
+    }
+
+    /**
+     * @return the contributions property value
+     */
+    public List<@Valid ProjectContributionRequest> getContributions() {
+        return contributions;
+    }
+
+    /**
+     * Set the contributions property value
+     *
+     * @param contributions property value to set
+     */
+    public void setContributions(List<@Valid ProjectContributionRequest> contributions) {
+        this.contributions = contributions;
+    }
+
+    /**
+     * Set contributions in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest contributions(List<@Valid ProjectContributionRequest> contributions) {
+        this.contributions = contributions;
+        return this;
+    }
+
+    /**
+     * Add an item to the contributions property in a chainable fashion.
+     *
+     * @return The same instance of UpdateProjectRequest for chaining.
+     */
+    public UpdateProjectRequest addContributionsItem(ProjectContributionRequest contributionsItem) {
+        if (contributions == null) {
+            contributions = new ArrayList<>();
+        }
+        contributions.add(contributionsItem);
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -319,12 +572,19 @@ public class UpdateProjectRequest {
             && Objects.equals(this.boundaries, updateProjectRequest.boundaries)
             && Objects.equals(this.organizationId, updateProjectRequest.organizationId)
             && Objects.equals(this.managingRegionId, updateProjectRequest.managingRegionId)
-            && Objects.equals(this.locations, updateProjectRequest.locations);
+            && Objects.equals(this.locations, updateProjectRequest.locations)
+            && Objects.equals(this.imageUrl, updateProjectRequest.imageUrl)
+            && Objects.equals(this.slug, updateProjectRequest.slug)
+            && Objects.equals(this.minAge, updateProjectRequest.minAge)
+            && Objects.equals(this.maxGroupSize, updateProjectRequest.maxGroupSize)
+            && Objects.equals(this.physicalDemand, updateProjectRequest.physicalDemand)
+            && Objects.equals(this.preparationNotes, updateProjectRequest.preparationNotes)
+            && Objects.equals(this.contributions, updateProjectRequest.contributions);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(title, description, projectType, boundaries, organizationId, managingRegionId, locations);
+        return Objects.hash(title, description, projectType, boundaries, organizationId, managingRegionId, locations, imageUrl, slug, minAge, maxGroupSize, physicalDemand, preparationNotes, contributions);
     }
 
     @Override
@@ -336,7 +596,14 @@ public class UpdateProjectRequest {
             + "boundaries: " + getBoundaries() + ", "
             + "organizationId: " + getOrganizationId() + ", "
             + "managingRegionId: " + getManagingRegionId() + ", "
-            + "locations: " + getLocations()
+            + "locations: " + getLocations() + ", "
+            + "imageUrl: " + getImageUrl() + ", "
+            + "slug: " + getSlug() + ", "
+            + "minAge: " + getMinAge() + ", "
+            + "maxGroupSize: " + getMaxGroupSize() + ", "
+            + "physicalDemand: " + getPhysicalDemand() + ", "
+            + "preparationNotes: " + getPreparationNotes() + ", "
+            + "contributions: " + getContributions()
             + ")";
     }
 

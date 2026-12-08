@@ -1599,6 +1599,13 @@ components:
       - APPROVED
       - REJECTED
       - EDITED
+    AvailabilityUnit:
+      type: string
+      enum:
+      - SPOT
+      - SLOT
+      - ITEM
+      - HOURS
     Boundary:
       required:
       - geom
@@ -1616,6 +1623,15 @@ components:
           minLength: 1
           type: string
           x-size-message: Boundary name must be between 1 and 255 characters.
+    ContributionType:
+      type: string
+      enum:
+      - IN_PERSON
+      - REMOTE
+      - DONATION
+      - GROUP_PROJECT
+      - SKILL_BASED
+      - EVENT_SUPPORT
     Coordinate:
       required:
       - x
@@ -1874,6 +1890,46 @@ components:
             $ref: "#/components/schemas/ProjectBoundaryRequest"
           x-size-message: Project cannot have more than 50 boundaries.
           x-not-null-message: Project boundaries are required.
+        imageUrl:
+          maxLength: 500
+          pattern: (?i)^https?://.+
+          type: string
+          nullable: true
+          x-pattern-message: Project image URL must start with http:// or https://.
+          x-size-message: Project image URL must be at most 500 characters.
+        slug:
+          maxLength: 200
+          type: string
+          nullable: true
+          x-size-message: Project slug must be at most 200 characters.
+        minAge:
+          minimum: 0
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Minimum age must be at least 0.
+        maxGroupSize:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Maximum group size must be at least 1.
+        physicalDemand:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+        preparationNotes:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Project preparation notes must be at most 4000 characters.
+        contributions:
+          maxItems: 50
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ProjectContributionRequest"
+          x-size-message: Project cannot have more than 50 contributions.
     CreateRegionUserRequest:
       required:
       - regionId
@@ -2860,6 +2916,12 @@ components:
       - CURSOR_NEXT
       - CURSOR_PREVIOUS
       - OFFSET
+    PhysicalDemand:
+      type: string
+      enum:
+      - LOW
+      - MODERATE
+      - HIGH
     Point:
       required:
       - coordinate
@@ -2977,6 +3039,44 @@ components:
           nullable: true
           items:
             $ref: "#/components/schemas/Boundary"
+        imageUrl:
+          maxLength: 500
+          pattern: (?i)^https?://.+
+          type: string
+          nullable: true
+          x-pattern-message: Project image URL must start with http:// or https://.
+          x-size-message: Project image URL must be at most 500 characters.
+        slug:
+          maxLength: 200
+          type: string
+          nullable: true
+          x-size-message: Project slug must be at most 200 characters.
+        minAge:
+          minimum: 0
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Minimum age must be at least 0.
+        maxGroupSize:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Maximum group size must be at least 1.
+        physicalDemand:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+        preparationNotes:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Project preparation notes must be at most 4000 characters.
+        contributions:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ProjectContribution"
     ProjectAuditLog:
       required:
       - action
@@ -3019,6 +3119,51 @@ components:
           x-not-null-message: Boundary coordinates are required.
       description: Boundary details sent inside a project create or update request.
         Excludes `id` so callers cannot overwrite existing boundary records directly.
+    ProjectContribution:
+      required:
+      - availabilityUnit
+      - contributionType
+      - id
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        contributionType:
+          $ref: "#/components/schemas/ContributionType"
+        availabilityUnit:
+          $ref: "#/components/schemas/AvailabilityUnit"
+        title:
+          maxLength: 150
+          type: string
+          nullable: true
+          x-size-message: Contribution title must be at most 150 characters.
+        description:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Contribution description must be at most 2000 characters.
+    ProjectContributionRequest:
+      required:
+      - contributionType
+      type: object
+      properties:
+        contributionType:
+          $ref: "#/components/schemas/ContributionType"
+        availabilityUnit:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/AvailabilityUnit"
+        title:
+          maxLength: 150
+          type: string
+          nullable: true
+          x-size-message: Contribution title must be at most 150 characters.
+        description:
+          maxLength: 2000
+          type: string
+          nullable: true
+          x-size-message: Contribution description must be at most 2000 characters.
     ProjectLocationRequest:
       required:
       - addressLine
@@ -3934,6 +4079,46 @@ components:
             $ref: "#/components/schemas/ProjectBoundaryRequest"
           x-size-message: Project cannot have more than 50 boundaries.
           x-not-null-message: Project boundaries are required.
+        imageUrl:
+          maxLength: 500
+          pattern: (?i)^https?://.+
+          type: string
+          nullable: true
+          x-pattern-message: Project image URL must start with http:// or https://.
+          x-size-message: Project image URL must be at most 500 characters.
+        slug:
+          maxLength: 200
+          type: string
+          nullable: true
+          x-size-message: Project slug must be at most 200 characters.
+        minAge:
+          minimum: 0
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Minimum age must be at least 0.
+        maxGroupSize:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Maximum group size must be at least 1.
+        physicalDemand:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+        preparationNotes:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Project preparation notes must be at most 4000 characters.
+        contributions:
+          maxItems: 50
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ProjectContributionRequest"
+          x-size-message: Project cannot have more than 50 contributions.
     UpdateRegionUserRequest:
       required:
       - role
