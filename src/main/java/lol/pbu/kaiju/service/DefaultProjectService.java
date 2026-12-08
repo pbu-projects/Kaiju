@@ -24,7 +24,6 @@ import lol.pbu.kaiju.model.ContributionType;
 import lol.pbu.kaiju.model.LocationScheduleView;
 import lol.pbu.kaiju.model.LocationShiftView;
 import lol.pbu.kaiju.model.OrganizationSummary;
-import lol.pbu.kaiju.model.PhysicalDemand;
 import lol.pbu.kaiju.model.ProjectContributionRow;
 import lol.pbu.kaiju.model.ProjectContributionView;
 import lol.pbu.kaiju.model.ProjectDetailView;
@@ -32,6 +31,7 @@ import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectPageRow;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectSearchCardRow;
+import lol.pbu.kaiju.model.ProjectSearchFilters;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
@@ -303,21 +303,21 @@ public class DefaultProjectService implements ProjectService {
     public Page<ProjectSearchCard> searchByLocation(
             @NonNull Point point,
             double radiusMeters,
-            @Nullable ContributionType contributionType,
-            @Nullable Integer minAge,
-            @Nullable Integer maxGroupSize,
-            @Nullable PhysicalDemand physicalDemand,
+            @Nullable ProjectSearchFilters filters,
             boolean includeCoordinates,
             @NonNull Pageable pageable
     ) {
+        ProjectSearchFilters effectiveFilters = filters != null
+                ? filters
+                : new ProjectSearchFilters(null, null, null, null);
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Page<ProjectSearchCardRow> rows = projectRepository.searchByLocation(
                 point,
                 radiusMeters,
-                contributionType,
-                minAge,
-                maxGroupSize,
-                physicalDemand,
+                effectiveFilters.contributionType(),
+                effectiveFilters.minAge(),
+                effectiveFilters.maxGroupSize(),
+                effectiveFilters.physicalDemand(),
                 effectivePageable
         );
         return enrichSearchCards(rows, includeCoordinates);
@@ -327,18 +327,18 @@ public class DefaultProjectService implements ProjectService {
     @Transactional(readOnly = true)
     @NonNull
     public Page<ProjectSearchCard> searchRemote(
-            @Nullable ContributionType contributionType,
-            @Nullable Integer minAge,
-            @Nullable Integer maxGroupSize,
-            @Nullable PhysicalDemand physicalDemand,
+            @Nullable ProjectSearchFilters filters,
             @NonNull Pageable pageable
     ) {
+        ProjectSearchFilters effectiveFilters = filters != null
+                ? filters
+                : new ProjectSearchFilters(null, null, null, null);
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Page<ProjectSearchCardRow> rows = projectRepository.searchRemote(
-                contributionType,
-                minAge,
-                maxGroupSize,
-                physicalDemand,
+                effectiveFilters.contributionType(),
+                effectiveFilters.minAge(),
+                effectiveFilters.maxGroupSize(),
+                effectiveFilters.physicalDemand(),
                 effectivePageable
         );
         return enrichSearchCards(rows, false);

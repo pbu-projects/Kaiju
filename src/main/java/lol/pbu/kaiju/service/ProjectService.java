@@ -5,11 +5,10 @@ import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.model.ContributionType;
-import lol.pbu.kaiju.model.PhysicalDemand;
 import lol.pbu.kaiju.model.ProjectDetailView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
+import lol.pbu.kaiju.model.ProjectSearchFilters;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
@@ -56,20 +55,14 @@ public interface ProjectService {
     Page<ProjectSearchCard> searchByLocation(
             @NonNull Point point,
             double radiusMeters,
-            @Nullable ContributionType contributionType,
-            @Nullable Integer minAge,
-            @Nullable Integer maxGroupSize,
-            @Nullable PhysicalDemand physicalDemand,
+            @Nullable ProjectSearchFilters filters,
             boolean includeCoordinates,
             @NonNull Pageable pageable
     );
 
     @NonNull
     Page<ProjectSearchCard> searchRemote(
-            @Nullable ContributionType contributionType,
-            @Nullable Integer minAge,
-            @Nullable Integer maxGroupSize,
-            @Nullable PhysicalDemand physicalDemand,
+            @Nullable ProjectSearchFilters filters,
             @NonNull Pageable pageable
     );
 

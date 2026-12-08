@@ -12,6 +12,7 @@ import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.dto.Coordinates
@@ -27,6 +28,7 @@ import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.PhysicalDemand
 import lol.pbu.kaiju.model.ProjectDetailView
 import lol.pbu.kaiju.model.ProjectLocationsView
+import lol.pbu.kaiju.model.ProjectSearchFilters
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
@@ -931,76 +933,78 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 .verified()
                 .persist()) as Organization
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        specs.collect { Map spec ->
-            def builder = dataBuilder.project()
-                    .forOrg((spec.org ?: org) as Organization)
-                    .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
-                    .withDescription("Description with at least twenty characters here.")
-                    .withType(STANDARD)
-                    .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
-                    .withImageUrl(spec.imageUrl as String)
-                    .withSlug(spec.slug as String)
-                    .withMinAge(spec.minAge as Integer)
-                    .withMaxGroupSize(spec.maxGroupSize as Integer)
-                    .withPhysicalDemand(spec.physicalDemand as PhysicalDemand)
-            if (spec.deleted) {
-                builder.deleted()
+        specs.collect { Map spec -> createSearchProject(org, now, spec) }
+    }
+
+    private Map createSearchProject(Organization defaultOrg, OffsetDateTime now, Map spec) {
+        def builder = dataBuilder.project()
+                .forOrg((spec.org ?: defaultOrg) as Organization)
+                .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
+                .withImageUrl(spec.imageUrl as String)
+                .withSlug(spec.slug as String)
+                .withMinAge(spec.minAge as Integer)
+                .withMaxGroupSize(spec.maxGroupSize as Integer)
+                .withPhysicalDemand(spec.physicalDemand as PhysicalDemand)
+        if (spec.deleted) {
+            builder.deleted()
+        }
+        (spec.contributions as List<Map> ?: []).each { Map contrib ->
+            builder.withContribution(
+                    contrib.type as ContributionType,
+                    (contrib.unit ?: AvailabilityUnit.SPOT) as AvailabilityUnit,
+                    contrib.title as String,
+                    contrib.description as String
+            )
+        }
+        Project project = builder.persist()
+        List sites = spec.sites ?: []
+        List locations = sites.collect { Map site -> createSearchSite(project, now, site) }
+        (spec.virtualShifts as List<Map> ?: []).each { Map vs ->
+            createSearchShift(project, null, vs, now)
+        }
+        [project: project, org: (spec.org ?: defaultOrg), locations: locations, sites: sites]
+    }
+
+    private Location createSearchSite(Project project, OffsetDateTime now, Map site) {
+        Location loc = dataBuilder.location()
+                .withName((site.name ?: "Site") as String)
+                .atPoint(site.lon as double, site.lat as double)
+                .persist()
+        dataBuilder.addProjectLocation(project, loc)
+        createSearchShift(project, loc, site, now)
+        loc
+    }
+
+    private void createSearchShift(Project project, Location loc, Map shiftSpec, OffsetDateTime now) {
+        boolean activeShift = shiftSpec.active != null ? shiftSpec.active : true
+        OffsetDateTime start = activeShift ? now.plusDays((shiftSpec.plusDays ?: 1) as long) : now.minusDays(1)
+        OffsetDateTime end = start.plusHours(2)
+        def shiftBuilder = dataBuilder.shift()
+                .forProject(project)
+                .withTimes(start, end)
+        if (loc != null) {
+            shiftBuilder.atLocation(loc)
+        } else {
+            shiftBuilder.asVirtual()
+        }
+        if (shiftSpec.containsKey("capacity")) {
+            shiftBuilder.withCapacity(shiftSpec.capacity as Integer)
+        }
+        def shift = shiftBuilder.persist()
+        createSearchSignups(shift.id(), (shiftSpec.signups as List<Map>) ?: [], now)
+    }
+
+    private void createSearchSignups(UUID shiftId, List<Map> signups, OffsetDateTime now) {
+        signups.each { Map signup ->
+            def user = dataBuilder.user().asStandardUser().persist()
+            if (signup.deletedUser) {
+                dataBuilder.trackUser(user.id())
+                userRepository.softDeleteById(user.id(), now.minusHours(1))
             }
-            (spec.contributions as List<Map> ?: []).each { Map contrib ->
-                builder.withContribution(
-                        contrib.type as ContributionType,
-                        (contrib.unit ?: AvailabilityUnit.SPOT) as AvailabilityUnit,
-                        contrib.title as String,
-                        contrib.description as String
-                )
-            }
-            Project project = builder.persist()
-            List sites = spec.sites ?: []
-            List locations = sites.collect { Map site ->
-                def loc = dataBuilder.location()
-                        .withName((site.name ?: "Site") as String)
-                        .atPoint(site.lon as double, site.lat as double)
-                        .persist()
-                dataBuilder.addProjectLocation(project, loc)
-                boolean activeShift = site.active != null ? site.active : true
-                OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
-                OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
-                def shiftBuilder = dataBuilder.shift()
-                        .forProject(project)
-                        .atLocation(loc)
-                        .withTimes(start, end)
-                if (site.containsKey("capacity")) {
-                    shiftBuilder.withCapacity(site.capacity as Integer)
-                }
-                def shift = shiftBuilder.persist()
-                (site.signups as List<Map> ?: []).each { Map signup ->
-                    def user = dataBuilder.user().asStandardUser().persist()
-                    if (signup.deletedUser) {
-                        dataBuilder.trackUser(user.id())
-                        userRepository.softDeleteById(user.id(), now.minusHours(1))
-                    }
-                    dataBuilder.addShiftSignup(shift.id(), user.id(), (signup.status ?: "REGISTERED") as String)
-                }
-                loc
-            }
-            (spec.virtualShifts as List<Map> ?: []).each { Map vs ->
-                boolean activeShift = vs.active != null ? vs.active : true
-                OffsetDateTime start = activeShift ? now.plusDays((vs.plusDays ?: 1) as long) : now.minusDays(1)
-                OffsetDateTime end = start.plusHours(2)
-                def shiftBuilder = dataBuilder.shift()
-                        .forProject(project)
-                        .asVirtual()
-                        .withTimes(start, end)
-                if (vs.containsKey("capacity")) {
-                    shiftBuilder.withCapacity(vs.capacity as Integer)
-                }
-                def shift = shiftBuilder.persist()
-                (vs.signups as List<Map> ?: []).each { Map signup ->
-                    def user = dataBuilder.user().asStandardUser().persist()
-                    dataBuilder.addShiftSignup(shift.id(), user.id(), (signup.status ?: "REGISTERED") as String)
-                }
-            }
-            [project: project, org: (spec.org ?: org), locations: locations, sites: sites]
+            dataBuilder.addShiftSignup(shiftId, user.id(), (signup.status ?: "REGISTERED") as String)
         }
     }
 
@@ -1307,10 +1311,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
         Page servicePage0 = projectService.searchByLocation(
                 spatialMappingService.toPoint(lon, lat),
                 2000.0d,
-                ContributionType.IN_PERSON,
-                null,
-                null,
-                null,
+                new ProjectSearchFilters(ContributionType.IN_PERSON, null, null, null),
                 false,
                 Pageable.from(0, 2)
         )
@@ -1742,14 +1743,11 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 ? projectService.searchByLocation(
                         spatialMappingService.toPoint(lon, lat),
                         5000.0d,
-                        null,
-                        null,
-                        null,
-                        null,
+                        new ProjectSearchFilters(null, null, null, null),
                         false,
                         requestedPageable
                 )
-                : projectService.searchRemote(null, null, null, null, requestedPageable)
+                : projectService.searchRemote(new ProjectSearchFilters(null, null, null, null), requestedPageable)
 
         then: "HTTP returns 200 OK with capped size and service normalizes pageable without sort"
         verifyAll {

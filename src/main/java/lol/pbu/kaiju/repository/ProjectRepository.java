@@ -180,8 +180,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                 WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
                   AND s.start_time >= NOW()
                   AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
-                  """ + SEARCH_FILTERS_WHERE + """
-            """)
+                  """ + SEARCH_FILTERS_WHERE)
     Page<ProjectSearchCardRow> searchByLocation(
             @TypeDef(type = DataType.OBJECT, converter = JtsPointConverter.class) Point point,
             double radiusMeters,
@@ -222,18 +221,17 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                     ORDER BY s.start_time ASC, s.id ASC
                     LIMIT 1
                 ) ns ON TRUE
-                WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                  """ + REMOTE_MATCH_WHERE + """
-                  """ + SEARCH_FILTERS_WHERE + """
+                WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE
+                + REMOTE_MATCH_WHERE
+                + SEARCH_FILTERS_WHERE + """
                 ORDER BY ns.start_time ASC NULLS LAST, p.created_at DESC, p.id ASC
             """, countQuery = """
                 SELECT COUNT(DISTINCT p.id)
                 FROM projects p
                 INNER JOIN organizations o ON p.organization_id = o.id
-                WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                  """ + REMOTE_MATCH_WHERE + """
-                  """ + SEARCH_FILTERS_WHERE + """
-            """)
+                WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE
+                + REMOTE_MATCH_WHERE
+                + SEARCH_FILTERS_WHERE)
     Page<ProjectSearchCardRow> searchRemote(
             @Nullable ContributionType contributionType,
             @Nullable Integer minAge,

@@ -39,6 +39,7 @@ import lol.pbu.kaiju.model.PhysicalDemand;
 import lol.pbu.kaiju.model.ProjectDetailView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
+import lol.pbu.kaiju.model.ProjectSearchFilters;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ProjectService;
 import lol.pbu.kaiju.service.SpatialMappingService;
@@ -284,10 +285,7 @@ public class ProjectController {
         return projectService.searchByLocation(
                 point,
                 radiusMeters,
-                contributionType,
-                minAge,
-                maxGroupSize,
-                physicalDemand,
+                new ProjectSearchFilters(contributionType, minAge, maxGroupSize, physicalDemand),
                 includeCoordinates,
                 pageable
         );
@@ -313,10 +311,7 @@ public class ProjectController {
             @Valid Pageable pageable
     ) {
         return projectService.searchRemote(
-                contributionType,
-                minAge,
-                maxGroupSize,
-                physicalDemand,
+                new ProjectSearchFilters(contributionType, minAge, maxGroupSize, physicalDemand),
                 pageable
         );
     }
