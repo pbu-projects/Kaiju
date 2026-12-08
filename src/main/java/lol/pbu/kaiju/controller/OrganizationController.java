@@ -104,7 +104,7 @@ public class OrganizationController {
             return Page.empty();
         }
 
-        Pageable effectivePageable = normalizePageable(pageable);
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         if (exact || isQuoted) {
             return organizationRepository.searchByNameExact(unquoted, effectivePageable);
         } else {
@@ -147,7 +147,7 @@ public class OrganizationController {
             @QueryValue @Positive @Max(500000) double radiusMeters,
             @Valid Pageable pageable
     ) {
-        Pageable effectivePageable = normalizePageable(pageable);
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Point point = spatialMappingService.toPoint(longitude, latitude);
         return organizationRepository.searchByLocation(point, radiusMeters, effectivePageable);
     }
@@ -165,19 +165,8 @@ public class OrganizationController {
             @QueryValue @NonNull UUID regionId,
             @Valid Pageable pageable
     ) {
-        Pageable effectivePageable = normalizePageable(pageable);
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         return organizationRepository.searchByRegion(regionId, effectivePageable);
-    }
-
-    private @NonNull Pageable normalizePageable(@Nullable Pageable pageable) {
-        if (pageable == null || pageable.isUnpaged()) {
-            return Pageable.from(0, PageRequests.DEFAULT_PAGE_SIZE);
-        }
-        int cappedSize = Math.min(pageable.getSize(), PageRequests.MAX_PAGE_SIZE);
-        if (!pageable.getSort().getOrderBy().isEmpty() || cappedSize != pageable.getSize()) {
-            return Pageable.from(pageable.getNumber(), cappedSize);
-        }
-        return pageable;
     }
 
     private static String escapeSqlLike(String term) {

@@ -918,6 +918,64 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Project"
+  /projects/remote:
+    get:
+      summary: Searches active remote or virtual projects from publicly visible verified
+        organizations.
+      description: Searches active remote or virtual projects from publicly visible
+        verified organizations.
+      operationId: searchRemote
+      parameters:
+      - name: contributionType
+        in: query
+        description: optional contribution type filter
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ContributionType"
+      - name: minAge
+        in: query
+        description: optional volunteer age matching projects with minAge \<= value
+          or unset
+        explode: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+          nullable: true
+      - name: maxGroupSize
+        in: query
+        description: optional group size matching projects with maxGroupSize \>= value
+          or unset
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+      - name: physicalDemand
+        in: query
+        description: optional physical demand filter
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+      - name: pageable
+        in: query
+        description: pagination information
+        required: true
+        explode: false
+        schema:
+          $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: a page of remote project search cards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page_ProjectSearchCard_"
   /projects/search-by-location:
     get:
       summary: Searches active projects by their closest location within a given radius.
@@ -956,6 +1014,42 @@ paths:
           exclusiveMinimum: true
           type: number
           format: double
+      - name: contributionType
+        in: query
+        description: optional contribution type filter
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ContributionType"
+      - name: minAge
+        in: query
+        description: optional volunteer age matching projects with minAge \<= value
+          or unset
+        explode: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+          nullable: true
+      - name: maxGroupSize
+        in: query
+        description: optional group size matching projects with maxGroupSize \>= value
+          or unset
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+      - name: physicalDemand
+        in: query
+        description: optional physical demand filter
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
       - name: includeCoordinates
         in: query
         description: whether to include location coordinates on each result
@@ -977,6 +1071,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_ProjectSearchCard_"
+  /projects/slug/{slug}:
+    get:
+      summary: Returns the full project detail view by case-insensitive slug.
+      description: Returns the full project detail view by case-insensitive slug.
+      operationId: getProjectDetailBySlug
+      parameters:
+      - name: slug
+        in: path
+        description: the project slug
+        required: true
+        schema:
+          type: string
+      - name: upcomingOnly
+        in: query
+        description: "when true, includes only shifts that have not yet ended (endTime\
+          \ \\>= now)"
+        explode: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          description: "the project detail view, or empty if not found or hidden"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDetailView"
   /projects/{id}:
     get:
       operationId: getProject
@@ -1033,6 +1154,36 @@ paths:
       responses:
         "200":
           description: deleteProject 200 response
+  /projects/{id}/detail:
+    get:
+      summary: "Returns the full project detail view by ID, including organization\
+        \ summary, contributions, locations, and schedules."
+      description: "Returns the full project detail view by ID, including organization\
+        \ summary, contributions, locations, and schedules."
+      operationId: getProjectDetail
+      parameters:
+      - name: id
+        in: path
+        description: the project ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: upcomingOnly
+        in: query
+        description: "when true, includes only shifts that have not yet ended (endTime\
+          \ \\>= now)"
+        explode: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          description: "the project detail view, or empty if not found or hidden"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDetailView"
   /projects/{id}/locations:
     get:
       summary: Returns location details grouped with their schedules for a project.
@@ -2806,6 +2957,20 @@ components:
         createdAt:
           type: string
           format: date-time
+    OrganizationSummary:
+      required:
+      - id
+      - name
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        websiteUrl:
+          type: string
+          nullable: true
     OrganizationUser:
       required:
       - id
@@ -3321,6 +3486,92 @@ components:
           type: string
           nullable: true
           x-size-message: Contribution description must be at most 2000 characters.
+    ProjectContributionView:
+      required:
+      - availabilityUnit
+      - contributionType
+      - id
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        contributionType:
+          $ref: "#/components/schemas/ContributionType"
+        availabilityUnit:
+          $ref: "#/components/schemas/AvailabilityUnit"
+        title:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+    ProjectDetailView:
+      required:
+      - canonicalPath
+      - contributions
+      - createdAt
+      - description
+      - id
+      - locations
+      - organization
+      - projectType
+      - status
+      - title
+      - virtualShifts
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        projectType:
+          $ref: "#/components/schemas/ProjectType"
+        status:
+          $ref: "#/components/schemas/ProjectStatus"
+        slug:
+          type: string
+          nullable: true
+        imageUrl:
+          type: string
+          nullable: true
+        canonicalPath:
+          type: string
+        organization:
+          $ref: "#/components/schemas/OrganizationSummary"
+        minAge:
+          type: integer
+          format: int32
+          nullable: true
+        maxGroupSize:
+          type: integer
+          format: int32
+          nullable: true
+        physicalDemand:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+        preparationNotes:
+          type: string
+          nullable: true
+        contributions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectContributionView"
+        locations:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocationScheduleView"
+        virtualShifts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocationShiftView"
+        createdAt:
+          type: string
+          format: date-time
     ProjectLocationRequest:
       required:
       - addressLine
@@ -3412,10 +3663,8 @@ components:
             $ref: "#/components/schemas/LocationShiftView"
     ProjectSearchCard:
       required:
-      - distanceMeters
-      - locationId
-      - locationName
-      - nextShiftStart
+      - contributions
+      - organization
       - projectId
       - projectTitle
       type: object
@@ -3425,17 +3674,53 @@ components:
           format: uuid
         projectTitle:
           type: string
+        slug:
+          type: string
+          nullable: true
+        imageUrl:
+          type: string
+          nullable: true
+        organization:
+          $ref: "#/components/schemas/OrganizationSummary"
         locationId:
           type: string
           format: uuid
+          nullable: true
         locationName:
           type: string
+          nullable: true
         nextShiftStart:
           type: string
           format: date-time
+          nullable: true
+        nextShiftCapacity:
+          type: integer
+          format: int32
+          nullable: true
+        remainingSpots:
+          type: integer
+          format: int32
+          nullable: true
+        minAge:
+          type: integer
+          format: int32
+          nullable: true
+        maxGroupSize:
+          type: integer
+          format: int32
+          nullable: true
+        physicalDemand:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PhysicalDemand"
+        contributions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectContributionView"
         distanceMeters:
           type: number
           format: double
+          nullable: true
         latitude:
           type: number
           format: double

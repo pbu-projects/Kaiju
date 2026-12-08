@@ -152,7 +152,7 @@ public class DefaultShiftService implements ShiftService {
                 .distinct()
                 .toList();
         return new ShiftViewBatchData(
-                fetchBookedCounts(capacityShiftIds),
+                getBookedCountsByShiftIds(capacityShiftIds),
                 fetchTagsByShiftId(allShiftIds),
                 fetchSlotsByShiftId(allShiftIds)
         );
@@ -173,13 +173,16 @@ public class DefaultShiftService implements ShiftService {
             return ShiftView.from(shift, null, shift.tags(), List.of());
         }
         Map<UUID, Long> bookedCounts = shift.capacity() != null
-                ? fetchBookedCounts(List.of(shift.id()))
+                ? getBookedCountsByShiftIds(List.of(shift.id()))
                 : Map.of();
         List<ShiftSlotView> slots = getShiftSlots(shift.id());
         return toShiftView(shift, bookedCounts, shift.tags(), slots);
     }
 
-    private Map<UUID, Long> fetchBookedCounts(List<UUID> shiftIds) {
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Map<UUID, Long> getBookedCountsByShiftIds(@NonNull List<UUID> shiftIds) {
         if (shiftIds.isEmpty()) {
             return Map.of();
         }
@@ -272,16 +275,17 @@ public class DefaultShiftService implements ShiftService {
         return ShiftView.from(shift, remaining, tags, slots);
     }
 
+    @Override
     @Nullable
-    private static Integer computeRemainingSpots(
+    public Integer computeRemainingSpots(
             @Nullable Integer capacity,
-            @Nullable UUID id,
-            Map<UUID, Long> bookedCounts
+            @Nullable UUID entityId,
+            @NonNull Map<UUID, Long> bookedCounts
     ) {
         if (capacity == null) {
             return null;
         }
-        long booked = id != null ? bookedCounts.getOrDefault(id, 0L) : 0L;
+        long booked = entityId != null ? bookedCounts.getOrDefault(entityId, 0L) : 0L;
         return (int) Math.max(0L, capacity - booked);
     }
 

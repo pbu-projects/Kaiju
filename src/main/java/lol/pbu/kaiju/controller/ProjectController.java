@@ -34,9 +34,11 @@ import lol.pbu.kaiju.dto.ProjectBoundaryRequest;
 import lol.pbu.kaiju.dto.ProjectContributionRequest;
 import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
+import lol.pbu.kaiju.model.ContributionType;
+import lol.pbu.kaiju.model.PhysicalDemand;
+import lol.pbu.kaiju.model.ProjectDetailView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
-import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ProjectService;
 import lol.pbu.kaiju.service.SpatialMappingService;
@@ -64,18 +66,15 @@ public class ProjectController {
     );
 
     private final ProjectService projectService;
-    private final ProjectRepository projectRepository;
     private final SpatialMappingService spatialMappingService;
     private final AuthorizationService authorizationService;
 
     public ProjectController(
             ProjectService projectService,
-            ProjectRepository projectRepository,
             SpatialMappingService spatialMappingService,
             AuthorizationService authorizationService
     ) {
         this.projectService = projectService;
-        this.projectRepository = projectRepository;
         this.spatialMappingService = spatialMappingService;
         this.authorizationService = authorizationService;
     }
@@ -130,6 +129,45 @@ public class ProjectController {
     ) {
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         return projectService.getProjectLocations(id, upcomingOnly, userId);
+    }
+
+    /**
+     * Returns the full project detail view by ID, including organization summary,
+     * contributions, locations, and schedules.
+     *
+     * @param id           the project ID
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime >= now)
+     * @param principal    optional caller identity
+     * @return the project detail view, or empty if not found or hidden
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/{id}/detail")
+    public Optional<ProjectDetailView> getProjectDetail(
+            @PathVariable UUID id,
+            @QueryValue(defaultValue = "false") boolean upcomingOnly,
+            @Nullable Principal principal
+    ) {
+        UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
+        return projectService.getProjectDetail(id, upcomingOnly, userId);
+    }
+
+    /**
+     * Returns the full project detail view by case-insensitive slug.
+     *
+     * @param slug         the project slug
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime >= now)
+     * @param principal    optional caller identity
+     * @return the project detail view, or empty if not found or hidden
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/slug/{slug}")
+    public Optional<ProjectDetailView> getProjectDetailBySlug(
+            @PathVariable String slug,
+            @QueryValue(defaultValue = "false") boolean upcomingOnly,
+            @Nullable Principal principal
+    ) {
+        UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
+        return projectService.getProjectDetailBySlug(slug, upcomingOnly, userId);
     }
 
     @Post
@@ -221,6 +259,10 @@ public class ProjectController {
      * @param longitude          the longitude of the search center
      * @param latitude           the latitude of the search center
      * @param radiusMeters       the search radius in meters
+     * @param contributionType   optional contribution type filter
+     * @param minAge             optional volunteer age matching projects with minAge &lt;= value or unset
+     * @param maxGroupSize       optional group size matching projects with maxGroupSize &gt;= value or unset
+     * @param physicalDemand     optional physical demand filter
      * @param includeCoordinates whether to include location coordinates on each result
      * @param pageable           pagination information
      * @return a page of project search cards sorted by distance
@@ -231,12 +273,52 @@ public class ProjectController {
             @QueryValue @Min(-180) @Max(180) double longitude,
             @QueryValue @Min(-90) @Max(90) double latitude,
             @QueryValue @Positive @Max(500000) double radiusMeters,
+            @QueryValue @Nullable ContributionType contributionType,
+            @QueryValue @Nullable @Min(0) Integer minAge,
+            @QueryValue @Nullable @Min(1) Integer maxGroupSize,
+            @QueryValue @Nullable PhysicalDemand physicalDemand,
             @QueryValue(defaultValue = "false") boolean includeCoordinates,
             @Valid Pageable pageable
     ) {
         Point point = spatialMappingService.toPoint(longitude, latitude);
-        Page<ProjectSearchCard> results = projectRepository.searchByLocation(point, radiusMeters, pageable);
-        return includeCoordinates ? results : results.map(ProjectSearchCard::withoutCoordinates);
+        return projectService.searchByLocation(
+                point,
+                radiusMeters,
+                contributionType,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                includeCoordinates,
+                pageable
+        );
+    }
+
+    /**
+     * Searches active remote or virtual projects from publicly visible verified organizations.
+     *
+     * @param contributionType optional contribution type filter
+     * @param minAge           optional volunteer age matching projects with minAge &lt;= value or unset
+     * @param maxGroupSize     optional group size matching projects with maxGroupSize &gt;= value or unset
+     * @param physicalDemand   optional physical demand filter
+     * @param pageable         pagination information
+     * @return a page of remote project search cards
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/remote")
+    public Page<ProjectSearchCard> searchRemote(
+            @QueryValue @Nullable ContributionType contributionType,
+            @QueryValue @Nullable @Min(0) Integer minAge,
+            @QueryValue @Nullable @Min(1) Integer maxGroupSize,
+            @QueryValue @Nullable PhysicalDemand physicalDemand,
+            @Valid Pageable pageable
+    ) {
+        return projectService.searchRemote(
+                contributionType,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                pageable
+        );
     }
 
     /**

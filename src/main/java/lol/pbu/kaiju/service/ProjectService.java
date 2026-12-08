@@ -2,10 +2,17 @@ package lol.pbu.kaiju.service;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.model.ContributionType;
+import lol.pbu.kaiju.model.PhysicalDemand;
+import lol.pbu.kaiju.model.ProjectDetailView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
+import lol.pbu.kaiju.model.ProjectSearchCard;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.locationtech.jts.geom.Point;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +36,41 @@ public interface ProjectService {
             @NonNull UUID id,
             boolean upcomingOnly,
             @Nullable UUID actorUserId
+    );
+
+    @NonNull
+    Optional<ProjectDetailView> getProjectDetail(
+            @NonNull UUID id,
+            boolean upcomingOnly,
+            @Nullable UUID actorUserId
+    );
+
+    @NonNull
+    Optional<ProjectDetailView> getProjectDetailBySlug(
+            @NonNull String slug,
+            boolean upcomingOnly,
+            @Nullable UUID actorUserId
+    );
+
+    @NonNull
+    Page<ProjectSearchCard> searchByLocation(
+            @NonNull Point point,
+            double radiusMeters,
+            @Nullable ContributionType contributionType,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            boolean includeCoordinates,
+            @NonNull Pageable pageable
+    );
+
+    @NonNull
+    Page<ProjectSearchCard> searchRemote(
+            @Nullable ContributionType contributionType,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            @NonNull Pageable pageable
     );
 
     @NonNull

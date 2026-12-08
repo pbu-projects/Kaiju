@@ -2,6 +2,8 @@ package lol.pbu.kaiju.service;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import io.micronaut.data.model.Sort;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
@@ -21,8 +23,15 @@ import lol.pbu.kaiju.model.AvailabilityUnit;
 import lol.pbu.kaiju.model.ContributionType;
 import lol.pbu.kaiju.model.LocationScheduleView;
 import lol.pbu.kaiju.model.LocationShiftView;
+import lol.pbu.kaiju.model.OrganizationSummary;
+import lol.pbu.kaiju.model.PhysicalDemand;
+import lol.pbu.kaiju.model.ProjectContributionRow;
+import lol.pbu.kaiju.model.ProjectContributionView;
+import lol.pbu.kaiju.model.ProjectDetailView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectPageRow;
+import lol.pbu.kaiju.model.ProjectSearchCard;
+import lol.pbu.kaiju.model.ProjectSearchCardRow;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
@@ -41,6 +50,7 @@ import io.micronaut.transaction.annotation.Transactional;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.Point;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.PSQLState;
 
@@ -67,6 +77,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -180,7 +191,45 @@ public class DefaultProjectService implements ProjectService {
             boolean upcomingOnly,
             @Nullable UUID actorUserId
     ) {
-        Optional<Project> projectOpt = projectRepository.findByIdAndDeletedAtIsNull(id);
+        return findVisibleProject(() -> projectRepository.findByIdAndDeletedAtIsNull(id), actorUserId)
+                .map(project -> buildProjectLocationsView(project, upcomingOnly));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Optional<ProjectDetailView> getProjectDetail(
+            @NonNull UUID id,
+            boolean upcomingOnly,
+            @Nullable UUID actorUserId
+    ) {
+        return findVisibleProject(() -> projectRepository.findByIdAndDeletedAtIsNull(id), actorUserId)
+                .map(project -> toProjectDetailView(project, upcomingOnly));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Optional<ProjectDetailView> getProjectDetailBySlug(
+            @NonNull String slug,
+            boolean upcomingOnly,
+            @Nullable UUID actorUserId
+    ) {
+        String normalizedSlug = Location.normalizeText(slug);
+        if (normalizedSlug == null) {
+            return Optional.empty();
+        }
+        return findVisibleProject(
+                () -> projectRepository.findBySlugIgnoreCaseAndDeletedAtIsNull(normalizedSlug),
+                actorUserId
+        ).map(project -> toProjectDetailView(project, upcomingOnly));
+    }
+
+    private Optional<Project> findVisibleProject(
+            Supplier<Optional<Project>> projectLookup,
+            @Nullable UUID actorUserId
+    ) {
+        Optional<Project> projectOpt = projectLookup.get();
         if (projectOpt.isEmpty()) {
             return Optional.empty();
         }
@@ -191,10 +240,18 @@ public class DefaultProjectService implements ProjectService {
             }
             throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
         }
+        return projectOpt;
+    }
 
+    private ProjectDetailView toProjectDetailView(Project project, boolean upcomingOnly) {
+        ProjectLocationsView locationsView = buildProjectLocationsView(project, upcomingOnly);
+        return ProjectDetailView.from(project, locationsView);
+    }
+
+    private ProjectLocationsView buildProjectLocationsView(Project project, boolean upcomingOnly) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         Sort shiftSort = Sort.of(Sort.Order.asc("startTime"), Sort.Order.asc("id"));
-        List<Shift> projectShifts = shiftRepository.findByProjectIdAndProjectDeletedAtIsNull(id, shiftSort)
+        List<Shift> projectShifts = shiftRepository.findByProjectIdAndProjectDeletedAtIsNull(project.id(), shiftSort)
                 .stream()
                 .filter(shift -> !upcomingOnly || (shift.endTime() != null && !shift.endTime().isBefore(now)))
                 .toList();
@@ -237,7 +294,138 @@ public class DefaultProjectService implements ProjectService {
                 ))
                 .toList();
 
-        return Optional.of(new ProjectLocationsView(project.id(), locations, virtualShifts));
+        return new ProjectLocationsView(project.id(), locations, virtualShifts);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<ProjectSearchCard> searchByLocation(
+            @NonNull Point point,
+            double radiusMeters,
+            @Nullable ContributionType contributionType,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            boolean includeCoordinates,
+            @NonNull Pageable pageable
+    ) {
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
+        Page<ProjectSearchCardRow> rows = projectRepository.searchByLocation(
+                point,
+                radiusMeters,
+                contributionType,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                effectivePageable
+        );
+        return enrichSearchCards(rows, includeCoordinates);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<ProjectSearchCard> searchRemote(
+            @Nullable ContributionType contributionType,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            @NonNull Pageable pageable
+    ) {
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
+        Page<ProjectSearchCardRow> rows = projectRepository.searchRemote(
+                contributionType,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                effectivePageable
+        );
+        return enrichSearchCards(rows, false);
+    }
+
+    private Page<ProjectSearchCard> enrichSearchCards(
+            Page<ProjectSearchCardRow> rows,
+            boolean includeCoordinates
+    ) {
+        if (rows.isEmpty()) {
+            return Page.of(List.of(), rows.getPageable(), rows.hasTotalSize() ? rows.getTotalSize() : null);
+        }
+        List<ProjectSearchCardRow> content = rows.getContent();
+        List<UUID> projectIds = content.stream()
+                .map(ProjectSearchCardRow::projectId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        List<UUID> capacityShiftIds = content.stream()
+                .filter(row -> row.nextShiftId() != null && row.nextShiftCapacity() != null)
+                .map(ProjectSearchCardRow::nextShiftId)
+                .distinct()
+                .toList();
+
+        Map<UUID, Long> bookedCountsByShiftId = shiftService.getBookedCountsByShiftIds(capacityShiftIds);
+        Map<UUID, List<ProjectContributionView>> contributionsByProjectId = fetchContributionsByProjectId(projectIds);
+
+        return rows.map(row -> toProjectSearchCard(
+                row,
+                bookedCountsByShiftId,
+                contributionsByProjectId,
+                includeCoordinates
+        ));
+    }
+
+    private Map<UUID, List<ProjectContributionView>> fetchContributionsByProjectId(List<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ProjectContributionRow> contributions = projectContributionRepository.findByProjectIdIn(projectIds);
+        if (contributions == null || contributions.isEmpty()) {
+            return Map.of();
+        }
+        return contributions.stream()
+                .filter(contribution -> contribution.projectId() != null)
+                .collect(Collectors.groupingBy(
+                        ProjectContributionRow::projectId,
+                        LinkedHashMap::new,
+                        Collectors.mapping(ProjectContributionRow::toView, Collectors.toList())
+                ));
+    }
+
+    private ProjectSearchCard toProjectSearchCard(
+            ProjectSearchCardRow row,
+            Map<UUID, Long> bookedCountsByShiftId,
+            Map<UUID, List<ProjectContributionView>> contributionsByProjectId,
+            boolean includeCoordinates
+    ) {
+        Integer remainingSpots = row.nextShiftId() != null
+                ? shiftService.computeRemainingSpots(row.nextShiftCapacity(), row.nextShiftId(), bookedCountsByShiftId)
+                : null;
+        OrganizationSummary organization = new OrganizationSummary(
+                row.organizationId(),
+                row.organizationName(),
+                row.organizationWebsiteUrl()
+        );
+        List<ProjectContributionView> contributions = contributionsByProjectId.getOrDefault(row.projectId(), List.of());
+        ProjectSearchCard card = new ProjectSearchCard(
+                row.projectId(),
+                row.projectTitle(),
+                row.slug(),
+                row.imageUrl(),
+                organization,
+                row.locationId(),
+                row.locationName(),
+                row.nextShiftStart(),
+                row.nextShiftCapacity(),
+                remainingSpots,
+                row.minAge(),
+                row.maxGroupSize(),
+                row.physicalDemand(),
+                contributions,
+                row.distanceMeters(),
+                row.latitude(),
+                row.longitude()
+        );
+        return includeCoordinates ? card : card.withoutCoordinates();
     }
 
     // Kept non-transactional so a SQLState 23505 slug race retries in a fresh transaction (25P02).

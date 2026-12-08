@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.util;
 
+import io.micronaut.core.annotation.NonNull;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
@@ -60,6 +61,18 @@ public final class PageRequests {
                     throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field: " + property);
                 });
         return resolved;
+    }
+
+    @NonNull
+    public static Pageable normalizePageable(@Nullable Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return Pageable.from(0, DEFAULT_PAGE_SIZE);
+        }
+        int cappedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
+        if (!pageable.getSort().getOrderBy().isEmpty() || cappedSize != pageable.getSize()) {
+            return Pageable.from(pageable.getNumber(), cappedSize);
+        }
+        return pageable;
     }
 
     /**

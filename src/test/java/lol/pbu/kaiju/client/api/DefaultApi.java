@@ -18,6 +18,7 @@ import io.micronaut.core.convert.format.Format;
 import lol.pbu.kaiju.client.model.AdministrativeRegion;
 import lol.pbu.kaiju.client.model.AdministrativeRegionAuditLog;
 import lol.pbu.kaiju.client.model.Boundary;
+import lol.pbu.kaiju.client.model.ContributionType;
 import lol.pbu.kaiju.client.model.CreateAdministrativeRegionRequest;
 import lol.pbu.kaiju.client.model.CreateBoundaryRequest;
 import lol.pbu.kaiju.client.model.CreateLocationRequest;
@@ -52,8 +53,10 @@ import lol.pbu.kaiju.client.model.OrganizationUser;
 import lol.pbu.kaiju.client.model.PageOrganization;
 import lol.pbu.kaiju.client.model.PageProjectSearchCard;
 import lol.pbu.kaiju.client.model.Pageable;
+import lol.pbu.kaiju.client.model.PhysicalDemand;
 import lol.pbu.kaiju.client.model.Project;
 import lol.pbu.kaiju.client.model.ProjectAuditLog;
+import lol.pbu.kaiju.client.model.ProjectDetailView;
 import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.Shift;
@@ -587,6 +590,36 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Returns the full project detail view by ID, including organization summary, contributions, locations, and schedules.}
+     * Returns the full project detail view by ID, including organization summary, contributions, locations, and schedules.
+     *
+     * @param id the project ID (required)
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime \\>= now) (optional, default to false)
+     *
+     * @return the project detail view, or empty if not found or hidden (status code 200)
+     */
+    @Get("/projects/{id}/detail")
+    ProjectDetailView getProjectDetail(
+        @PathVariable("id") @NotNull UUID id,
+        @QueryValue(value = "upcomingOnly", defaultValue = "false") @Nullable Boolean upcomingOnly
+    );
+
+    /**
+     * {@summary Returns the full project detail view by case-insensitive slug.}
+     * Returns the full project detail view by case-insensitive slug.
+     *
+     * @param slug the project slug (required)
+     * @param upcomingOnly when true, includes only shifts that have not yet ended (endTime \\>= now) (optional, default to false)
+     *
+     * @return the project detail view, or empty if not found or hidden (status code 200)
+     */
+    @Get("/projects/slug/{slug}")
+    ProjectDetailView getProjectDetailBySlug(
+        @PathVariable("slug") @NotNull String slug,
+        @QueryValue(value = "upcomingOnly", defaultValue = "false") @Nullable Boolean upcomingOnly
+    );
+
+    /**
      * {@summary Returns location details grouped with their schedules for a project.}
      * Returns location details grouped with their schedules for a project.
      *
@@ -774,6 +807,10 @@ public interface DefaultApi {
      * @param latitude the latitude of the search center (required)
      * @param radiusMeters the search radius in meters (required)
      * @param pageable pagination information (required)
+     * @param contributionType optional contribution type filter (optional)
+     * @param minAge optional volunteer age matching projects with minAge \\<= value or unset (optional)
+     * @param maxGroupSize optional group size matching projects with maxGroupSize \\>= value or unset (optional)
+     * @param physicalDemand optional physical demand filter (optional)
      * @param includeCoordinates whether to include location coordinates on each result (optional, default to false)
      *
      * @return a page of project search cards sorted by distance (status code 200)
@@ -784,6 +821,10 @@ public interface DefaultApi {
         @QueryValue("latitude") @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
         @QueryValue("radiusMeters") @NotNull @DecimalMin(value = "0", inclusive = false) @DecimalMax("500000") Double radiusMeters,
         @QueryValue("pageable") @NotNull @Valid Pageable pageable,
+        @QueryValue("contributionType") @Nullable ContributionType contributionType,
+        @QueryValue("minAge") @Nullable @Min(0) Integer minAge,
+        @QueryValue("maxGroupSize") @Nullable @Min(1) Integer maxGroupSize,
+        @QueryValue("physicalDemand") @Nullable PhysicalDemand physicalDemand,
         @QueryValue(value = "includeCoordinates", defaultValue = "false") @Nullable Boolean includeCoordinates
     );
 
@@ -817,6 +858,27 @@ public interface DefaultApi {
     PageOrganization searchByRegion(
         @QueryValue("regionId") @NotNull UUID regionId,
         @QueryValue("pageable") @NotNull @Valid Pageable pageable
+    );
+
+    /**
+     * {@summary Searches active remote or virtual projects from publicly visible verified organizations.}
+     * Searches active remote or virtual projects from publicly visible verified organizations.
+     *
+     * @param pageable pagination information (required)
+     * @param contributionType optional contribution type filter (optional)
+     * @param minAge optional volunteer age matching projects with minAge \\<= value or unset (optional)
+     * @param maxGroupSize optional group size matching projects with maxGroupSize \\>= value or unset (optional)
+     * @param physicalDemand optional physical demand filter (optional)
+     *
+     * @return a page of remote project search cards (status code 200)
+     */
+    @Get("/projects/remote")
+    PageProjectSearchCard searchRemote(
+        @QueryValue("pageable") @NotNull @Valid Pageable pageable,
+        @QueryValue("contributionType") @Nullable ContributionType contributionType,
+        @QueryValue("minAge") @Nullable @Min(0) Integer minAge,
+        @QueryValue("maxGroupSize") @Nullable @Min(1) Integer maxGroupSize,
+        @QueryValue("physicalDemand") @Nullable PhysicalDemand physicalDemand
     );
 
     /**

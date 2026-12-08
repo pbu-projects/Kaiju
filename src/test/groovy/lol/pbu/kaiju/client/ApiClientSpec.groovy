@@ -25,15 +25,21 @@ import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
+import lol.pbu.kaiju.client.model.PageProjectSearchCard
+import lol.pbu.kaiju.client.model.Pageable
+import lol.pbu.kaiju.client.model.PageableMode
 import lol.pbu.kaiju.client.model.PhysicalDemand
 import lol.pbu.kaiju.client.model.Project
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
 import lol.pbu.kaiju.client.model.ProjectContributionRequest
+import lol.pbu.kaiju.client.model.ProjectDetailView
 import lol.pbu.kaiju.client.model.ProjectLocationsView
+import lol.pbu.kaiju.client.model.ProjectSearchCard
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
 import lol.pbu.kaiju.client.model.ShiftSlotView
+import lol.pbu.kaiju.client.model.Sort
 import lol.pbu.kaiju.client.model.UpdateProjectRequest
 import lol.pbu.kaiju.client.model.UpdateShiftSlotRequest
 import lol.pbu.kaiju.client.model.UpdateUserRoleRequest
@@ -43,8 +49,12 @@ import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.AvailabilityUnit as DomainAvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType as DomainContributionType
+import lol.pbu.kaiju.model.PhysicalDemand as DomainPhysicalDemand
 import lol.pbu.kaiju.model.ProjectStatus as DomainProjectStatus
 
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
@@ -596,5 +606,286 @@ class ApiClientSpec extends BaseControllerSpec {
 
         then: "slot list is now empty"
         defaultApi.getShiftSlots(shift.id()).isEmpty()
+    }
+
+    def "can search projects by location with filters and enriched card fields via DefaultApi"() {
+        given: "a verified public org with matching and non-matching active projects near Denver"
+        clientAuthFilter.clear()
+        String suffix = UUID.randomUUID().toString().take(8)
+        double lon = -104.9903d
+        double lat = 39.7392d
+        def org = dataBuilder.organization()
+                .withName("Client Search Org ${suffix}")
+                .withWebsiteUrl("https://search-${suffix}.example.org")
+                .asPublic()
+                .verified()
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Civic Center Park ${suffix}")
+                .withAddress("101 W 14th Ave", "Denver", "CO", "80204", "US")
+                .atPoint(lon, lat)
+                .persist()
+        def volunteer = dataBuilder.user().asVolunteer().persist()
+
+        String slug = "park-cleanup-${suffix}"
+        String imageUrl = "https://example.org/park-${suffix}.png"
+        def matchingProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Park Cleanup ${suffix}")
+                .withDescription("Help clean up trails and flower beds in the park.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withSlug(slug)
+                .withImageUrl(imageUrl)
+                .withMinAge(14)
+                .withMaxGroupSize(6)
+                .withPhysicalDemand(DomainPhysicalDemand.MODERATE)
+                .withContribution(DomainContributionType.IN_PERSON, DomainAvailabilityUnit.SPOT, "Grounds Crew", "Pick up litter")
+                .atLocation(loc)
+                .persist()
+        def upcomingStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).withNano(0)
+        def shift = dataBuilder.shift()
+                .forProject(matchingProject)
+                .atLocation(loc)
+                .withTimes(upcomingStart, upcomingStart.plusHours(3))
+                .withCapacity(5)
+                .persist()
+        dataBuilder.addShiftSignup(shift, volunteer)
+
+        dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Heavy Lift ${suffix}")
+                .withDescription("Heavy construction project that should be filtered out.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withMinAge(21)
+                .withMaxGroupSize(2)
+                .withPhysicalDemand(DomainPhysicalDemand.HIGH)
+                .withContribution(DomainContributionType.EVENT_SUPPORT, DomainAvailabilityUnit.SPOT, "Setup", null)
+                .atLocation(loc)
+                .persist()
+
+        Pageable pageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
+
+        when: "searching by location with filters and coordinates enabled"
+        PageProjectSearchCard page = defaultApi.searchByLocation1(
+                lon,
+                lat,
+                5000.0d,
+                pageable,
+                ContributionType.IN_PERSON,
+                16,
+                4,
+                PhysicalDemand.MODERATE,
+                true
+        )
+
+        then: "only the matching project is returned with all enriched card fields"
+        ProjectSearchCard card = page?.content?.find { it.projectId == matchingProject.id() }
+        verifyAll {
+            page != null
+            page.content.size() == 1
+            card != null
+            card.projectId == matchingProject.id()
+            card.projectTitle == "Park Cleanup ${suffix}"
+            card.slug == slug
+            card.imageUrl == imageUrl
+            card.organization != null
+            card.organization.id == org.id()
+            card.organization.name == org.name()
+            card.organization.websiteUrl == "https://search-${suffix}.example.org"
+            card.contributions.size() == 1
+            card.contributions[0].contributionType == ContributionType.IN_PERSON
+            card.contributions[0].availabilityUnit == AvailabilityUnit.SPOT
+            card.contributions[0].title == "Grounds Crew"
+            card.contributions[0].description == "Pick up litter"
+            card.minAge == 14
+            card.maxGroupSize == 6
+            card.physicalDemand == PhysicalDemand.MODERATE
+            card.locationId == loc.id()
+            card.locationName == loc.name()
+            card.nextShiftStart != null
+            card.nextShiftCapacity == 5
+            card.remainingSpots == 4
+            card.distanceMeters != null
+            card.latitude != null
+            card.longitude != null
+        }
+    }
+
+    def "can search remote projects with filters via DefaultApi"() {
+        given: "a remote project, a virtual-shift project, and a local-only project"
+        clientAuthFilter.clear()
+        String suffix = UUID.randomUUID().toString().take(8)
+        def org = dataBuilder.organization()
+                .withName("Client Remote Org ${suffix}")
+                .withWebsiteUrl("https://remote-${suffix}.example.org")
+                .asPublic()
+                .verified()
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Local Only Site ${suffix}")
+                .withAddress("200 Main St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def volunteer = dataBuilder.user().asVolunteer().persist()
+
+        String remoteSlug = "remote-support-${suffix}"
+        String remoteImage = "https://example.org/remote-${suffix}.png"
+        def remoteProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Remote Support ${suffix}")
+                .withDescription("Provide remote phone outreach from anywhere.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withSlug(remoteSlug)
+                .withImageUrl(remoteImage)
+                .withMinAge(16)
+                .withMaxGroupSize(8)
+                .withPhysicalDemand(DomainPhysicalDemand.LOW)
+                .withContribution(DomainContributionType.REMOTE, DomainAvailabilityUnit.HOURS, "Phone Outreach", "Call volunteers")
+                .persist()
+        def virtualStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0)
+        def virtualShift = dataBuilder.shift()
+                .forProject(remoteProject)
+                .asVirtual()
+                .withTimes(virtualStart, virtualStart.plusHours(2))
+                .withCapacity(6)
+                .persist()
+        dataBuilder.addShiftSignup(virtualShift, volunteer)
+
+        def localOnly = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Local Only ${suffix}")
+                .withDescription("In-person local project that should not appear in remote search.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withMinAge(12)
+                .withMaxGroupSize(10)
+                .withPhysicalDemand(DomainPhysicalDemand.LOW)
+                .withContribution(DomainContributionType.IN_PERSON, DomainAvailabilityUnit.SPOT, "Trail Work", null)
+                .atLocation(loc)
+                .persist()
+
+        Pageable pageable = new Pageable([], 0, 50, PageableMode.OFFSET, new Sort([]))
+
+        when: "searching remote projects with filters"
+        PageProjectSearchCard page = defaultApi.searchRemote(
+                pageable,
+                ContributionType.REMOTE,
+                18,
+                5,
+                PhysicalDemand.LOW
+        )
+
+        then: "remote project is returned with enriched card fields and local-only is excluded"
+        ProjectSearchCard card = page?.content?.find { it.projectId == remoteProject.id() }
+        verifyAll {
+            page != null
+            card != null
+            !page.content.any { it.projectId == localOnly.id() }
+            card.projectTitle == "Remote Support ${suffix}"
+            card.slug == remoteSlug
+            card.imageUrl == remoteImage
+            card.locationId == null
+            card.locationName == null
+            card.organization.id == org.id()
+            card.organization.name == org.name()
+            card.contributions.size() == 1
+            card.contributions[0].contributionType == ContributionType.REMOTE
+            card.minAge == 16
+            card.maxGroupSize == 8
+            card.physicalDemand == PhysicalDemand.LOW
+            card.nextShiftCapacity == 6
+            card.remainingSpots == 5
+        }
+    }
+
+    def "can fetch project detail by id and by slug anonymously via DefaultApi"() {
+        given: "an active project with slug, org, contributions, physical location shift, and virtual shift"
+        clientAuthFilter.clear()
+        String suffix = UUID.randomUUID().toString().take(8)
+        def org = dataBuilder.organization()
+                .withName("Client Detail Org ${suffix}")
+                .withWebsiteUrl("https://detail-${suffix}.example.org")
+                .asPublic()
+                .verified()
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Detail Hub ${suffix}")
+                .withAddress("450 Civic Plaza", "Denver", "CO", "80203", "US")
+                .atPoint(-104.985d, 39.735d)
+                .withAccessibilityNotes("Step-free entry")
+                .persist()
+        def volunteer = dataBuilder.user().asVolunteer().persist()
+
+        String slug = "community-hub-${suffix}"
+        String imageUrl = "https://example.org/hub-${suffix}.png"
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Community Hub ${suffix}")
+                .withDescription("Coordinate both on-site supply sorting and virtual hotline support.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withSlug(slug)
+                .withImageUrl(imageUrl)
+                .withMinAge(15)
+                .withMaxGroupSize(10)
+                .withPhysicalDemand(DomainPhysicalDemand.LOW)
+                .withPreparationNotes("Bring water bottle.")
+                .withContribution(DomainContributionType.IN_PERSON, DomainAvailabilityUnit.SPOT, "Supply Sorter", null)
+                .withContribution(DomainContributionType.REMOTE, DomainAvailabilityUnit.HOURS, "Hotline", null)
+                .atLocation(loc)
+                .persist()
+
+        def futureStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(4).withNano(0)
+        def physicalShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(loc)
+                .withTimes(futureStart, futureStart.plusHours(2))
+                .withCapacity(8)
+                .persist()
+        def virtualShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimes(futureStart.plusDays(1), futureStart.plusDays(1).plusHours(2))
+                .withCapacity(5)
+                .persist()
+        dataBuilder.addShiftSignup(physicalShift, volunteer)
+
+        when: "fetching project detail by id and by uppercase slug"
+        ProjectDetailView byId = defaultApi.getProjectDetail(project.id(), false)
+        ProjectDetailView bySlug = defaultApi.getProjectDetailBySlug(slug.toUpperCase(), false)
+
+        then: "both responses return full ProjectDetailView fields"
+        [byId, bySlug].each { ProjectDetailView detail ->
+            verifyAll(detail) {
+                it != null
+                id == project.id()
+                title == "Community Hub ${suffix}"
+                description == "Coordinate both on-site supply sorting and virtual hotline support."
+                projectType == ProjectType.STANDARD
+                status == ProjectStatus.ACTIVE
+                it.slug == slug
+                it.imageUrl == imageUrl
+                canonicalPath == "/projects/${project.id()}/${slug}"
+                organization != null
+                organization.id == org.id()
+                organization.name == org.name()
+                organization.websiteUrl == "https://detail-${suffix}.example.org"
+                minAge == 15
+                maxGroupSize == 10
+                physicalDemand == PhysicalDemand.LOW
+                preparationNotes == "Bring water bottle."
+                contributions.size() == 2
+                contributions.collect { it.contributionType } as Set == [ContributionType.IN_PERSON, ContributionType.REMOTE] as Set
+                locations.size() == 1
+                locations[0].id == loc.id()
+                locations[0].accessibilityNotes == "Step-free entry"
+                locations[0].shifts.size() == 1
+                locations[0].shifts[0].id == physicalShift.id()
+                locations[0].shifts[0].remainingSpots == 7
+                virtualShifts.size() == 1
+                virtualShifts[0].id == virtualShift.id()
+                virtualShifts[0].isVirtual
+                virtualShifts[0].remainingSpots == 5
+                createdAt != null
+            }
+        }
     }
 }

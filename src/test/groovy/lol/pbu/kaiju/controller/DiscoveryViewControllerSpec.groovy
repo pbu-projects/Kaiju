@@ -20,7 +20,10 @@ import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.FeaturedProjectView
+import lol.pbu.kaiju.model.PhysicalDemand
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.VerificationStatus
@@ -433,6 +436,7 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .persist()
         Organization org = dataBuilder.organization()
                 .withName("Western Slope Discovery Org ${suffix}")
+                .withWebsiteUrl("https://western-slope-${suffix}.example.org")
                 .asPublic()
                 .verified()
                 .persist()
@@ -444,6 +448,12 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .withDescription("Help assemble weekend food boxes for families ${suffix}.")
                 .withType(ProjectType.STANDARD)
                 .withStatus(ProjectStatus.ACTIVE)
+                .withImageUrl("https://cdn.example.org/discovery-${suffix}.png")
+                .withSlug("discovery-search-${suffix}")
+                .withMinAge(10)
+                .withMaxGroupSize(6)
+                .withPhysicalDemand(PhysicalDemand.MODERATE)
+                .withContribution(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "Box Packer", "Pack weekly grocery boxes")
                 .persist()
         Tag tag = dataBuilder.tag()
                 .withName("Weekend Aid ${suffix}")
@@ -452,8 +462,11 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
                 .forProject(project)
                 .atLocation(location)
                 .withStartTime(OffsetDateTime.now(ZoneOffset.UTC).plusDays(3))
+                .withCapacity(12)
                 .withTag(tag)
                 .persist()
+        def signedUpVolunteer = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.addShiftSignup(shift, signedUpVolunteer)
 
         when: "querying spatial search and project detail endpoints used by the discovery page"
         String searchUri = UriBuilder.of("/projects/search-by-location")
@@ -476,9 +489,23 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             !cards.isEmpty()
             matchingCard != null
             matchingCard.projectTitle == project.title()
+            matchingCard.slug == "discovery-search-${suffix}"
+            matchingCard.imageUrl == "https://cdn.example.org/discovery-${suffix}.png"
+            matchingCard.organization?.id == org.id().toString()
+            matchingCard.organization?.name == org.name()
+            matchingCard.organization?.websiteUrl == org.websiteUrl()
             matchingCard.locationId == location.id().toString()
             matchingCard.locationName == location.name()
             matchingCard.nextShiftStart != null
+            matchingCard.nextShiftCapacity == 12
+            matchingCard.remainingSpots == 11
+            matchingCard.minAge == 10
+            matchingCard.maxGroupSize == 6
+            matchingCard.physicalDemand == "MODERATE"
+            (matchingCard.contributions as List<Map>)?.size() == 1
+            matchingCard.contributions[0].contributionType == "IN_PERSON"
+            matchingCard.contributions[0].availabilityUnit == "SPOT"
+            matchingCard.contributions[0].title == "Box Packer"
 
             detailResponse.status == HttpStatus.OK
             detail != null
@@ -619,9 +646,14 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
             !searchCards.isEmpty()
             matchingCard != null
             matchingCard.projectTitle == project.title()
+            matchingCard.organization?.id == org.id().toString()
+            matchingCard.organization?.name == org.name()
             matchingCard.locationId == location.id().toString()
             matchingCard.locationName == location.name()
             matchingCard.nextShiftStart != null
+            matchingCard.nextShiftCapacity == shift.capacity()
+            matchingCard.remainingSpots == shift.capacity()
+            matchingCard.contributions != null
 
             detailResponse.status == HttpStatus.OK
             detail != null

@@ -23,6 +23,7 @@ import lol.pbu.kaiju.dto.CreateShiftRequest
 import lol.pbu.kaiju.dto.IngestBoundaryRequest
 import lol.pbu.kaiju.dto.UpdateOrganizationRequest
 import lol.pbu.kaiju.dto.UpdateShiftRequest
+import lol.pbu.kaiju.model.ProjectDetailView
 import lol.pbu.kaiju.serde.JtsGeometrySerde
 import lol.pbu.kaiju.service.AdministrativeRegionService
 import lol.pbu.kaiju.service.BoundaryIngestionService
@@ -163,6 +164,48 @@ class SpatialAndInputValidationSpec extends Specification {
             status == HttpStatus.BAD_REQUEST
             message == "Unsupported sort field: organization.name"
         }
+    }
+
+    @Unroll
+    def "normalizePageable normalizes #scenario pageable and strips client sort"(
+            String scenario,
+            Pageable input,
+            int expectedPage,
+            int expectedSize
+    ) {
+        when:
+        Pageable normalized = PageRequests.normalizePageable(input)
+
+        then:
+        verifyAll(normalized) {
+            number == expectedPage
+            size == expectedSize
+            sort.orderBy.isEmpty()
+        }
+
+        where:
+        scenario           | input                                                      | expectedPage | expectedSize
+        "null"             | null                                                       | 0            | PageRequests.DEFAULT_PAGE_SIZE
+        "unpaged"          | Pageable.unpaged()                                         | 0            | PageRequests.DEFAULT_PAGE_SIZE
+        "oversized"        | Pageable.from(2, 500)                                      | 2            | PageRequests.MAX_PAGE_SIZE
+        "sorted valid"     | Pageable.from(1, 25, Sort.of(Sort.Order.asc("title")))     | 1            | 25
+        "unsorted valid"   | Pageable.from(3, 15)                                       | 3            | 15
+    }
+
+    @Unroll
+    def "canonicalPathFor formats #scenario slug"(String scenario, String slug, String expectedSuffix) {
+        given:
+        UUID id = UUID.fromString("11111111-1111-1111-1111-111111111111")
+
+        expect:
+        ProjectDetailView.canonicalPathFor(id, slug) == "/projects/${id}${expectedSuffix}"
+
+        where:
+        scenario          | slug            | expectedSuffix
+        "null"            | null            | ""
+        "blank"           | "   "           | ""
+        "trimmed"         | "  river-clean  " | "/river-clean"
+        "clean"           | "river-clean"   | "/river-clean"
     }
 
     def "hydrateCursoredPage short-circuits empty pages and all-null ID rows without calling batchLoader"() {

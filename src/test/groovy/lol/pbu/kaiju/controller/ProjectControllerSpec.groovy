@@ -2,6 +2,8 @@ package lol.pbu.kaiju.controller
 
 import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Page
+import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
@@ -23,6 +25,7 @@ import lol.pbu.kaiju.model.AuditAction
 import lol.pbu.kaiju.model.AvailabilityUnit
 import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.PhysicalDemand
+import lol.pbu.kaiju.model.ProjectDetailView
 import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
@@ -34,6 +37,7 @@ import lol.pbu.kaiju.repository.ProjectAuditLogRepository
 import lol.pbu.kaiju.repository.ProjectRepository
 import lol.pbu.kaiju.repository.UserRepository
 import lol.pbu.kaiju.service.ProjectService
+import lol.pbu.kaiju.service.SpatialMappingService
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
 import spock.lang.Shared
@@ -78,6 +82,9 @@ class ProjectControllerSpec extends BaseControllerSpec {
 
     @Inject
     BoundaryRepository boundaryRepository
+
+    @Inject
+    SpatialMappingService spatialMappingService
 
     @Shared
     Faker faker = new Faker()
@@ -919,17 +926,35 @@ class ProjectControllerSpec extends BaseControllerSpec {
     private List<Map> createSearchProjects(Map shared = [:], List<Map> specs) {
         Organization org = (shared.org ?: dataBuilder.organization()
                 .withName("Search Org ${faker.number().digits(5)}")
+                .withWebsiteUrl("https://search-org.example.org")
                 .asPublic()
+                .verified()
                 .persist()) as Organization
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
         specs.collect { Map spec ->
-            Project project = dataBuilder.project()
-                    .forOrg(org)
+            def builder = dataBuilder.project()
+                    .forOrg((spec.org ?: org) as Organization)
                     .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
                     .withDescription("Description with at least twenty characters here.")
                     .withType(STANDARD)
                     .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
-                    .persist()
+                    .withImageUrl(spec.imageUrl as String)
+                    .withSlug(spec.slug as String)
+                    .withMinAge(spec.minAge as Integer)
+                    .withMaxGroupSize(spec.maxGroupSize as Integer)
+                    .withPhysicalDemand(spec.physicalDemand as PhysicalDemand)
+            if (spec.deleted) {
+                builder.deleted()
+            }
+            (spec.contributions as List<Map> ?: []).each { Map contrib ->
+                builder.withContribution(
+                        contrib.type as ContributionType,
+                        (contrib.unit ?: AvailabilityUnit.SPOT) as AvailabilityUnit,
+                        contrib.title as String,
+                        contrib.description as String
+                )
+            }
+            Project project = builder.persist()
             List sites = spec.sites ?: []
             List locations = sites.collect { Map site ->
                 def loc = dataBuilder.location()
@@ -940,11 +965,65 @@ class ProjectControllerSpec extends BaseControllerSpec {
                 boolean activeShift = site.active != null ? site.active : true
                 OffsetDateTime start = activeShift ? now.plusDays(1) : now.minusDays(1)
                 OffsetDateTime end = activeShift ? now.plusDays(1).plusHours(2) : now.minusHours(22)
-                dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, end).persist()
+                def shiftBuilder = dataBuilder.shift()
+                        .forProject(project)
+                        .atLocation(loc)
+                        .withTimes(start, end)
+                if (site.containsKey("capacity")) {
+                    shiftBuilder.withCapacity(site.capacity as Integer)
+                }
+                def shift = shiftBuilder.persist()
+                (site.signups as List<Map> ?: []).each { Map signup ->
+                    def user = dataBuilder.user().asStandardUser().persist()
+                    if (signup.deletedUser) {
+                        dataBuilder.trackUser(user.id())
+                        userRepository.softDeleteById(user.id(), now.minusHours(1))
+                    }
+                    dataBuilder.addShiftSignup(shift.id(), user.id(), (signup.status ?: "REGISTERED") as String)
+                }
                 loc
             }
-            [project: project, locations: locations, sites: sites]
+            (spec.virtualShifts as List<Map> ?: []).each { Map vs ->
+                boolean activeShift = vs.active != null ? vs.active : true
+                OffsetDateTime start = activeShift ? now.plusDays((vs.plusDays ?: 1) as long) : now.minusDays(1)
+                OffsetDateTime end = start.plusHours(2)
+                def shiftBuilder = dataBuilder.shift()
+                        .forProject(project)
+                        .asVirtual()
+                        .withTimes(start, end)
+                if (vs.containsKey("capacity")) {
+                    shiftBuilder.withCapacity(vs.capacity as Integer)
+                }
+                def shift = shiftBuilder.persist()
+                (vs.signups as List<Map> ?: []).each { Map signup ->
+                    def user = dataBuilder.user().asStandardUser().persist()
+                    dataBuilder.addShiftSignup(shift.id(), user.id(), (signup.status ?: "REGISTERED") as String)
+                }
+            }
+            [project: project, org: (spec.org ?: org), locations: locations, sites: sites]
         }
+    }
+
+    private static UriBuilder appendSearchFilters(UriBuilder builder, Map params) {
+        if (params.page != null) {
+            builder.queryParam("page", params.page)
+        }
+        if (params.contributionType != null) {
+            builder.queryParam("contributionType", params.contributionType)
+        }
+        if (params.minAge != null) {
+            builder.queryParam("minAge", params.minAge)
+        }
+        if (params.maxGroupSize != null) {
+            builder.queryParam("maxGroupSize", params.maxGroupSize)
+        }
+        if (params.physicalDemand != null) {
+            builder.queryParam("physicalDemand", params.physicalDemand)
+        }
+        if (params.sort != null) {
+            builder.queryParam("sort", params.sort)
+        }
+        return builder
     }
 
     private def searchProjectsByLocation(Map params = [:]) {
@@ -956,6 +1035,15 @@ class ProjectControllerSpec extends BaseControllerSpec {
         if (params.includeCoordinates != null) {
             builder.queryParam("includeCoordinates", params.includeCoordinates)
         }
+        appendSearchFilters(builder, params)
+        def request = HttpRequest.GET(builder.build().toString())
+        client.exchange(params.asAdmin ? asGlobalAdmin(request) : request, Map)
+    }
+
+    private def searchRemoteProjects(Map params = [:]) {
+        def builder = UriBuilder.of("/projects/remote")
+                .queryParam("size", params.size != null ? params.size : 100)
+        appendSearchFilters(builder, params)
         def request = HttpRequest.GET(builder.build().toString())
         client.exchange(params.asAdmin ? asGlobalAdmin(request) : request, Map)
     }
@@ -1092,6 +1180,591 @@ class ProjectControllerSpec extends BaseControllerSpec {
             response.status == HttpStatus.OK
             content.isEmpty()
         }
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | filters by #scenario"(
+            String scenario,
+            Map filterParams,
+            List<String> expectedKeys
+    ) {
+        given: "four active projects at an isolated coordinate with distinct constraints and contributions"
+        double lon = -107.8123d
+        double lat = 37.9375d
+        def (familyFriendly, youthExact, heavyGroup, unrestricted) = createSearchProjects([
+                [
+                        title         : "Family Friendly",
+                        minAge        : 8,
+                        maxGroupSize  : 10,
+                        physicalDemand: PhysicalDemand.LOW,
+                        contributions : [
+                                [type: ContributionType.IN_PERSON, title: "Greeter"],
+                                [type: ContributionType.DONATION, unit: AvailabilityUnit.ITEM, title: "Blankets"]
+                        ],
+                        sites         : [[name: "Site 1", lon: lon, lat: lat]]
+                ],
+                [
+                        title         : "Youth Exact",
+                        minAge        : 16,
+                        maxGroupSize  : 4,
+                        physicalDemand: PhysicalDemand.MODERATE,
+                        contributions : [
+                                [type: ContributionType.SKILL_BASED, unit: AvailabilityUnit.HOURS, title: "Tutor"]
+                        ],
+                        sites         : [[name: "Site 2", lon: lon, lat: lat + 0.001d]]
+                ],
+                [
+                        title         : "Heavy Group",
+                        minAge        : 18,
+                        maxGroupSize  : 12,
+                        physicalDemand: PhysicalDemand.HIGH,
+                        contributions : [
+                                [type: ContributionType.GROUP_PROJECT, title: "Trail Crew"]
+                        ],
+                        sites         : [[name: "Site 3", lon: lon, lat: lat + 0.002d]]
+                ],
+                [
+                        title         : "Unrestricted",
+                        minAge        : null,
+                        maxGroupSize  : null,
+                        physicalDemand: null,
+                        contributions : [
+                                [type: ContributionType.EVENT_SUPPORT, title: "Check-in"]
+                        ],
+                        sites         : [[name: "Site 4", lon: lon, lat: lat + 0.003d]]
+                ]
+        ])
+        Map byKey = [
+                familyFriendly: familyFriendly.project.id().toString(),
+                youthExact    : youthExact.project.id().toString(),
+                heavyGroup    : heavyGroup.project.id().toString(),
+                unrestricted  : unrestricted.project.id().toString()
+        ]
+        Set seededIds = byKey.values() as Set
+
+        when: "searching with #scenario"
+        def response = searchProjectsByLocation([lon: lon, lat: lat, radiusMeters: 2000.0d] + filterParams)
+        List matching = (response.body().content as List).findAll { (it.projectId as String) in seededIds }
+
+        then: "only the expected projects match"
+        verifyAll {
+            response.status == HttpStatus.OK
+            matching.collect { it.projectId as String } == expectedKeys.collect { byKey[it] }
+        }
+
+        where:
+        scenario                                | filterParams                                                                                                                    | expectedKeys
+        "contributionType IN_PERSON"            | [contributionType: "IN_PERSON"]                                                                                                 | ["familyFriendly"]
+        "contributionType DONATION"             | [contributionType: "DONATION"]                                                                                                  | ["familyFriendly"]
+        "contributionType SKILL_BASED"          | [contributionType: "SKILL_BASED"]                                                                                               | ["youthExact"]
+        "contributionType GROUP_PROJECT"        | [contributionType: "GROUP_PROJECT"]                                                                                             | ["heavyGroup"]
+        "minAge exact boundary 16"              | [minAge: 16]                                                                                                                    | ["familyFriendly", "youthExact", "unrestricted"]
+        "minAge below 16 (15)"                  | [minAge: 15]                                                                                                                    | ["familyFriendly", "unrestricted"]
+        "minAge below all limits (7)"           | [minAge: 7]                                                                                                                     | ["unrestricted"]
+        "maxGroupSize exact boundary 4"         | [maxGroupSize: 4]                                                                                                               | ["familyFriendly", "youthExact", "heavyGroup", "unrestricted"]
+        "maxGroupSize above 4 (5)"              | [maxGroupSize: 5]                                                                                                               | ["familyFriendly", "heavyGroup", "unrestricted"]
+        "maxGroupSize above 10 (11)"            | [maxGroupSize: 11]                                                                                                              | ["heavyGroup", "unrestricted"]
+        "physicalDemand LOW"                    | [physicalDemand: "LOW"]                                                                                                         | ["familyFriendly"]
+        "physicalDemand MODERATE"               | [physicalDemand: "MODERATE"]                                                                                                    | ["youthExact"]
+        "combined filters matching one project" | [contributionType: "IN_PERSON", minAge: 12, maxGroupSize: 6, physicalDemand: "LOW"]                                             | ["familyFriendly"]
+        "combined filters matching none"        | [contributionType: "IN_PERSON", minAge: 12, maxGroupSize: 6, physicalDemand: "HIGH"]                                            | []
+    }
+
+    def "SEARCH BY LOCATION | projects with multiple contributions appear once with accurate totalSize and totalPages"() {
+        given: "three active projects with multiple contributions at an isolated coordinate"
+        double lon = -107.6098d
+        double lat = 37.9080d
+        def (p1, p2, p3) = createSearchProjects([
+                [
+                        title        : "Multi Contrib 1",
+                        contributions: [
+                                [type: ContributionType.IN_PERSON, title: "Shift Lead"],
+                                [type: ContributionType.DONATION, unit: AvailabilityUnit.ITEM, title: "Tools"],
+                                [type: ContributionType.GROUP_PROJECT, title: "Team Build"]
+                        ],
+                        sites        : [[name: "MC Site 1", lon: lon, lat: lat]]
+                ],
+                [
+                        title        : "Multi Contrib 2",
+                        contributions: [
+                                [type: ContributionType.IN_PERSON, title: "Helper"],
+                                [type: ContributionType.SKILL_BASED, unit: AvailabilityUnit.HOURS, title: "Design"]
+                        ],
+                        sites        : [[name: "MC Site 2", lon: lon, lat: lat + 0.001d]]
+                ],
+                [
+                        title        : "Multi Contrib 3",
+                        contributions: [
+                                [type: ContributionType.IN_PERSON, title: "Packer"]
+                        ],
+                        sites        : [[name: "MC Site 3", lon: lon, lat: lat + 0.002d]]
+                ]
+        ])
+
+        when: "paging through matching results with size 2"
+        def page0 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, contributionType: "IN_PERSON", size: 2, page: 0)
+        def page1 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, contributionType: "IN_PERSON", size: 2, page: 1)
+        Page servicePage0 = projectService.searchByLocation(
+                spatialMappingService.toPoint(lon, lat),
+                2000.0d,
+                ContributionType.IN_PERSON,
+                null,
+                null,
+                null,
+                false,
+                Pageable.from(0, 2)
+        )
+
+        then: "each project appears once and totalSize and totalPages are exact"
+        List page0Cards = page0.body().content as List
+        List page1Cards = page1.body().content as List
+        List allIds = (page0Cards + page1Cards).collect { it.projectId as String }
+        verifyAll {
+            page0.status == HttpStatus.OK
+            page1.status == HttpStatus.OK
+            page0.body().totalSize == 3
+            page1.body().totalSize == 3
+            servicePage0.totalSize == 3
+            servicePage0.totalPages == 2
+            page0Cards.size() == 2
+            page1Cards.size() == 1
+            allIds == [p1.project.id().toString(), p2.project.id().toString(), p3.project.id().toString()]
+            (page0Cards[0].contributions as List).size() == 3
+            (page0Cards[1].contributions as List).size() == 2
+            (page1Cards[0].contributions as List).size() == 1
+        }
+    }
+
+    @Unroll
+    def "SEARCH | rejects invalid filter values on #endpoint for #scenario"(
+            String endpoint,
+            String scenario,
+            Map filterParams
+    ) {
+        when: "calling #endpoint with invalid #scenario"
+        if (endpoint == "/projects/search-by-location") {
+            searchProjectsByLocation([lon: -104.9903d, lat: 39.7392d, radiusMeters: 1000.0d] + filterParams)
+        } else {
+            searchRemoteProjects(filterParams)
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        endpoint                      | scenario                    | filterParams
+        "/projects/search-by-location" | "invalid contributionType"  | [contributionType: "NOT_A_TYPE"]
+        "/projects/search-by-location" | "invalid physicalDemand"    | [physicalDemand: "EXTREME"]
+        "/projects/search-by-location" | "negative minAge"           | [minAge: -1]
+        "/projects/search-by-location" | "zero maxGroupSize"         | [maxGroupSize: 0]
+        "/projects/search-by-location" | "negative maxGroupSize"     | [maxGroupSize: -2]
+        "/projects/remote"             | "invalid contributionType"  | [contributionType: "NOT_A_TYPE"]
+        "/projects/remote"             | "invalid physicalDemand"    | [physicalDemand: "EXTREME"]
+        "/projects/remote"             | "negative minAge"           | [minAge: -1]
+        "/projects/remote"             | "zero maxGroupSize"         | [maxGroupSize: 0]
+        "/projects/remote"             | "negative maxGroupSize"     | [maxGroupSize: -2]
+    }
+
+    def "SEARCH BY LOCATION | returns enriched card fields including org summary, imageUrl, slug, constraints, contributions, and remainingSpots"() {
+        given: "active projects with capacity, signups, unlimited capacity, and contributions"
+        double lon = -107.3728d
+        double lat = 37.9975d
+        String suffix = UUID.randomUUID().toString().take(8)
+        def org = dataBuilder.organization()
+                .withName("Enriched Org ${suffix}")
+                .withWebsiteUrl("https://enriched-${suffix}.example.org")
+                .asPublic()
+                .verified()
+                .persist()
+        def (cappedProj, fullProj, unlimitedProj) = createSearchProjects([org: org], [
+                [
+                        title         : "Capped Enriched ${suffix}",
+                        slug          : "capped-enriched-${suffix}",
+                        imageUrl      : "https://cdn.example.org/capped-${suffix}.png",
+                        minAge        : 14,
+                        maxGroupSize  : 8,
+                        physicalDemand: PhysicalDemand.MODERATE,
+                        contributions : [
+                                [type: ContributionType.IN_PERSON, unit: AvailabilityUnit.SPOT, title: "Food Sorter", description: "Sort pantry items"]
+                        ],
+                        sites         : [[
+                                name    : "Capped Hub",
+                                lon     : lon,
+                                lat     : lat,
+                                capacity: 5,
+                                signups : [
+                                        [status: "REGISTERED"],
+                                        [status: "ATTENDED"],
+                                        [status: "CANCELLED"],
+                                        [status: "REGISTERED", deletedUser: true]
+                                ]
+                        ]]
+                ],
+                [
+                        title        : "Full Enriched ${suffix}",
+                        slug         : "full-enriched-${suffix}",
+                        contributions: [],
+                        sites        : [[
+                                name    : "Full Hub",
+                                lon     : lon,
+                                lat     : lat + 0.001d,
+                                capacity: 1,
+                                signups : [
+                                        [status: "REGISTERED"],
+                                        [status: "ATTENDED"]
+                                ]
+                        ]]
+                ],
+                [
+                        title: "Unlimited Enriched ${suffix}",
+                        slug : "unlimited-enriched-${suffix}",
+                        sites: [[
+                                name    : "Unlimited Hub",
+                                lon     : lon,
+                                lat     : lat + 0.002d,
+                                capacity: null
+                        ]]
+                ]
+        ])
+
+        when: "searching by location"
+        def response = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, includeCoordinates: false)
+        List cards = response.body().content as List
+        Map cappedCard = cards.find { it.projectId == cappedProj.project.id().toString() }
+        Map fullCard = cards.find { it.projectId == fullProj.project.id().toString() }
+        Map unlimitedCard = cards.find { it.projectId == unlimitedProj.project.id().toString() }
+
+        then: "all enriched card fields and remainingSpots calculations are accurate"
+        verifyAll {
+            response.status == HttpStatus.OK
+            cappedCard != null
+            cappedCard.projectTitle == "Capped Enriched ${suffix}"
+            cappedCard.slug == "capped-enriched-${suffix}"
+            cappedCard.imageUrl == "https://cdn.example.org/capped-${suffix}.png"
+            cappedCard.organization?.id == org.id().toString()
+            cappedCard.organization?.name == org.name()
+            cappedCard.organization?.websiteUrl == org.websiteUrl()
+            cappedCard.locationId == cappedProj.locations[0].id().toString()
+            cappedCard.locationName == "Capped Hub"
+            cappedCard.nextShiftStart != null
+            cappedCard.nextShiftCapacity == 5
+            cappedCard.remainingSpots == 3
+            cappedCard.minAge == 14
+            cappedCard.maxGroupSize == 8
+            cappedCard.physicalDemand == "MODERATE"
+            (cappedCard.contributions as List).size() == 1
+            cappedCard.contributions[0].id != null
+            cappedCard.contributions[0].contributionType == "IN_PERSON"
+            cappedCard.contributions[0].availabilityUnit == "SPOT"
+            cappedCard.contributions[0].title == "Food Sorter"
+            cappedCard.contributions[0].description == "Sort pantry items"
+
+            fullCard != null
+            fullCard.nextShiftCapacity == 1
+            fullCard.remainingSpots == 0
+            fullCard.containsKey("contributions")
+            (fullCard.contributions as List).isEmpty()
+
+            unlimitedCard != null
+            unlimitedCard.nextShiftCapacity == null
+            unlimitedCard.remainingSpots == null
+        }
+    }
+
+    @Unroll
+    def "SEARCH | hides non-active, deleted, and restricted-org projects from #endpoint even when matching filters"(String endpoint) {
+        given: "one visible active project and hidden projects covering non-active statuses, soft delete, and restricted org states"
+        double lon = -107.1234d
+        double lat = 37.8123d
+        def visibleOrg = dataBuilder.organization().withName("Visible Search Org").asPublic().verified().persist()
+        def restrictedOrgs = ["private", "unverified", "pending_review", "suspended", "revoked", "expired"].collectEntries { mode ->
+            [(mode): dataBuilder.organization().withName("Restricted ${mode} Org").withRestrictedMode(mode).persist()]
+        }
+        Map baseAttrs = [
+                minAge        : 10,
+                maxGroupSize  : 10,
+                physicalDemand: PhysicalDemand.LOW,
+                contributions : [[type: ContributionType.REMOTE, title: "Remote Helper"]]
+        ]
+        List specs = [
+                baseAttrs + [title: "Visible Project", org: visibleOrg, status: ACTIVE, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]],
+                baseAttrs + [title: "Draft Project", org: visibleOrg, status: DRAFT, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]],
+                baseAttrs + [title: "Pending Project", org: visibleOrg, status: PENDING, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]],
+                baseAttrs + [title: "Flagged Project", org: visibleOrg, status: ProjectStatus.FLAGGED, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]],
+                baseAttrs + [title: "Rejected Project", org: visibleOrg, status: ProjectStatus.REJECTED, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]],
+                baseAttrs + [title: "Deleted Project", org: visibleOrg, status: ACTIVE, deleted: true, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]]
+        ] + restrictedOrgs.collect { mode, restrictedOrg ->
+            baseAttrs + [title: "Hidden ${mode} Org Project", org: restrictedOrg, status: ACTIVE, sites: [[lon: lon, lat: lat]], virtualShifts: [[plusDays: 1]]]
+        }
+        List created = createSearchProjects(specs)
+        String visibleId = created[0].project.id().toString()
+        Set hiddenIds = created.drop(1).collect { it.project.id().toString() } as Set
+
+        when: "querying #endpoint with matching filters"
+        Map filterParams = [
+                contributionType: "REMOTE",
+                minAge          : 18,
+                maxGroupSize    : 2,
+                physicalDemand  : "LOW"
+        ]
+        def response = endpoint == "/projects/search-by-location"
+                ? searchProjectsByLocation([lon: lon, lat: lat, radiusMeters: 2000.0d] + filterParams)
+                : searchRemoteProjects(filterParams)
+        List cards = response.body().content as List
+        List returnedIds = cards.collect { it.projectId as String }
+
+        then: "only the visible active project from the public verified org is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            returnedIds.contains(visibleId)
+            returnedIds.every { !(it in hiddenIds) }
+            endpoint != "/projects/search-by-location" || response.body().totalSize == 1
+        }
+
+        where:
+        endpoint << ["/projects/search-by-location", "/projects/remote"]
+    }
+
+    def "READ | public listing search returns enriched fields while hiding non-active and deleted projects"() {
+        given: "an active project and non-active or soft-deleted projects sharing the same title"
+        String suffix = UUID.randomUUID().toString().take(8)
+        String sharedTitle = "Public Enriched Listing ${suffix}"
+        def org = dataBuilder.organization().withName("Public Listing Org ${suffix}").asPublic().verified().persist()
+        def activeProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(sharedTitle)
+                .withDescription("Active project description with at least twenty chars.")
+                .withStatus(ACTIVE)
+                .withImageUrl("https://cdn.example.org/listing-${suffix}.png")
+                .withSlug("listing-${suffix}")
+                .withMinAge(12)
+                .withMaxGroupSize(6)
+                .withPhysicalDemand(PhysicalDemand.LOW)
+                .withContribution(ContributionType.DONATION, AvailabilityUnit.ITEM, "Winter Coats", "Clean coats")
+                .persist()
+        [DRAFT, PENDING, ProjectStatus.FLAGGED, ProjectStatus.REJECTED].each { hiddenStatus ->
+            dataBuilder.project()
+                    .forOrg(org)
+                    .withTitle(sharedTitle)
+                    .withDescription("Hidden status project description with at least twenty chars.")
+                    .withStatus(hiddenStatus)
+                    .persist()
+        }
+        dataBuilder.project()
+                .forOrg(org)
+                .withTitle(sharedTitle)
+                .withDescription("Soft deleted project description with at least twenty chars.")
+                .withStatus(ACTIVE)
+                .deleted()
+                .persist()
+
+        when: "an anonymous visitor searches GET /projects by title"
+        String uri = UriBuilder.of("/projects").queryParam("title", sharedTitle).build().toString()
+        def response = client.exchange(HttpRequest.GET(uri), Map)
+        List content = response.body().content as List
+
+        then: "only the active non-deleted project is returned with enriched fields"
+        verifyAll {
+            response.status == HttpStatus.OK
+            content.size() == 1
+            content[0].id == activeProject.id().toString()
+            content[0].imageUrl == "https://cdn.example.org/listing-${suffix}.png"
+            content[0].slug == "listing-${suffix}"
+            content[0].minAge == 12
+            content[0].maxGroupSize == 6
+            content[0].physicalDemand == "LOW"
+            (content[0].contributions as List).size() == 1
+            content[0].contributions[0].contributionType == "DONATION"
+            content[0].contributions[0].availabilityUnit == "ITEM"
+            content[0].contributions[0].title == "Winter Coats"
+        }
+    }
+
+    def "SEARCH REMOTE | returns remote and virtual projects without inflating local radius counts and respects filters"() {
+        given: "remote-only, virtual-shift, hybrid, expired-virtual, and local-only projects"
+        double lon = -107.8801d
+        double lat = 37.2753d
+        def baselineRemoteTotal = searchRemoteProjects(size: 1).body().totalSize as long
+        def (remoteContribOnly, virtualShiftOnly, hybridProj, hybridPhysicalOnly, pastVirtualOnly, localOnly) = createSearchProjects([
+                [
+                        title         : "Remote Contrib Only",
+                        minAge        : 12,
+                        maxGroupSize  : 8,
+                        physicalDemand: PhysicalDemand.LOW,
+                        contributions : [[type: ContributionType.REMOTE, unit: AvailabilityUnit.HOURS, title: "Phone Outreach"]]
+                ],
+                [
+                        title         : "Virtual Shift Only",
+                        minAge        : 16,
+                        maxGroupSize  : 4,
+                        physicalDemand: PhysicalDemand.MODERATE,
+                        contributions : [[type: ContributionType.SKILL_BASED, unit: AvailabilityUnit.HOURS, title: "Mentoring"]],
+                        virtualShifts : [[plusDays: 2, capacity: 6, signups: [[status: "REGISTERED"]]]]
+                ],
+                [
+                        title         : "Hybrid Project",
+                        minAge        : 18,
+                        maxGroupSize  : 10,
+                        physicalDemand: PhysicalDemand.LOW,
+                        contributions : [
+                                [type: ContributionType.IN_PERSON, title: "Warehouse"],
+                                [type: ContributionType.REMOTE, title: "Dispatch"]
+                        ],
+                        sites         : [[name: "Durango Site", lon: lon, lat: lat, capacity: 10]],
+                        virtualShifts : [[plusDays: 3, capacity: 4]]
+                ],
+                [
+                        title        : "Hybrid Physical Only",
+                        contributions: [
+                                [type: ContributionType.IN_PERSON, title: "Warehouse"],
+                                [type: ContributionType.REMOTE, title: "Dispatch"]
+                        ],
+                        sites        : [[name: "Durango Physical Only Site", lon: lon, lat: lat + 0.002d, capacity: 12]]
+                ],
+                [
+                        title        : "Past Virtual Only",
+                        contributions: [[type: ContributionType.IN_PERSON, title: "Past"]],
+                        virtualShifts: [[active: false]]
+                ],
+                [
+                        title         : "Local Physical Only",
+                        minAge        : 12,
+                        maxGroupSize  : 8,
+                        physicalDemand: PhysicalDemand.LOW,
+                        contributions : [[type: ContributionType.IN_PERSON, title: "Trail Crew"]],
+                        sites         : [[name: "Local Site", lon: lon, lat: lat + 0.001d, capacity: 8]]
+                ]
+        ])
+        Set seededIds = [
+                remoteContribOnly,
+                virtualShiftOnly,
+                hybridProj,
+                hybridPhysicalOnly,
+                pastVirtualOnly,
+                localOnly
+        ].collect { it.project.id().toString() } as Set
+
+        when: "querying /projects/remote and /projects/search-by-location"
+        def remoteAll = searchRemoteProjects(size: 100)
+        def remoteLowFiltered = searchRemoteProjects(contributionType: "REMOTE", minAge: 18, maxGroupSize: 5, physicalDemand: "LOW")
+        def remoteVirtualFiltered = searchRemoteProjects(contributionType: "SKILL_BASED", minAge: 16, maxGroupSize: 4, physicalDemand: "MODERATE")
+        def localResponse = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d)
+
+        List remoteAllSeeded = (remoteAll.body().content as List).findAll { (it.projectId as String) in seededIds }
+        Map remoteOnlyCard = remoteAllSeeded.find { it.projectId == remoteContribOnly.project.id().toString() }
+        Map virtualCard = remoteAllSeeded.find { it.projectId == virtualShiftOnly.project.id().toString() }
+        Map hybridRemoteCard = remoteAllSeeded.find { it.projectId == hybridProj.project.id().toString() }
+        Map hybridPhysicalOnlyCard = remoteAllSeeded.find { it.projectId == hybridPhysicalOnly.project.id().toString() }
+        List localIds = (localResponse.body().content as List).collect { it.projectId as String }
+
+        then: "remote projects match /projects/remote with enriched fields and never inflate local radius counts"
+        verifyAll {
+            remoteAll.status == HttpStatus.OK
+            remoteAll.body().totalSize == baselineRemoteTotal + 4
+            remoteAllSeeded.collect { it.projectId as String } as Set == [
+                    remoteContribOnly.project.id().toString(),
+                    virtualShiftOnly.project.id().toString(),
+                    hybridProj.project.id().toString(),
+                    hybridPhysicalOnly.project.id().toString()
+            ] as Set
+
+            remoteOnlyCard != null
+            remoteOnlyCard.locationId == null
+            remoteOnlyCard.locationName == null
+            remoteOnlyCard.nextShiftStart == null
+            remoteOnlyCard.nextShiftCapacity == null
+            remoteOnlyCard.remainingSpots == null
+            !remoteOnlyCard.containsKey("distanceMeters")
+            !remoteOnlyCard.containsKey("latitude")
+            !remoteOnlyCard.containsKey("longitude")
+
+            virtualCard != null
+            virtualCard.nextShiftStart != null
+            virtualCard.nextShiftCapacity == 6
+            virtualCard.remainingSpots == 5
+
+            hybridRemoteCard != null
+            hybridRemoteCard.nextShiftCapacity == 4
+            hybridRemoteCard.remainingSpots == 4
+
+            hybridPhysicalOnlyCard != null
+            hybridPhysicalOnlyCard.locationId == null
+            hybridPhysicalOnlyCard.locationName == null
+            hybridPhysicalOnlyCard.nextShiftStart == null
+            hybridPhysicalOnlyCard.nextShiftCapacity == null
+            hybridPhysicalOnlyCard.remainingSpots == null
+
+            (remoteLowFiltered.body().content as List).findAll { (it.projectId as String) in seededIds }
+                    .collect { it.projectId as String } as Set == [
+                    remoteContribOnly.project.id().toString(),
+                    hybridProj.project.id().toString()
+            ] as Set
+            (remoteVirtualFiltered.body().content as List).findAll { (it.projectId as String) in seededIds }
+                    .collect { it.projectId as String } == [virtualShiftOnly.project.id().toString()]
+
+            localResponse.status == HttpStatus.OK
+            localResponse.body().totalSize == 3
+            localIds == [
+                    hybridProj.project.id().toString(),
+                    localOnly.project.id().toString(),
+                    hybridPhysicalOnly.project.id().toString()
+            ]
+        }
+    }
+
+    @Unroll
+    def "SEARCH | #endpoint accepts client sort without crashing and normalizes #caseName pageable"(
+            String endpoint,
+            String caseName,
+            Pageable requestedPageable,
+            int expectedSize
+    ) {
+        given: "an active remote and local project"
+        double lon = -104.9903d
+        double lat = 39.7392d
+        createSearchProjects([
+                [
+                        title        : "Normalized Search Project",
+                        contributions: [[type: ContributionType.REMOTE, title: "Dispatch"]],
+                        sites        : [[name: "Denver Site", lon: lon, lat: lat, capacity: 5]],
+                        virtualShifts: [[plusDays: 1, capacity: 5]]
+                ]
+        ])
+
+        when: "querying #endpoint via HTTP with sort=title,asc and oversized size=500"
+        def httpResp = endpoint == "/projects/search-by-location"
+                ? searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 5000.0d, sort: "title,asc", size: 500)
+                : searchRemoteProjects(sort: "title,asc", size: 500)
+
+        and: "calling the service method directly with #caseName pageable"
+        Page servicePage = endpoint == "/projects/search-by-location"
+                ? projectService.searchByLocation(
+                        spatialMappingService.toPoint(lon, lat),
+                        5000.0d,
+                        null,
+                        null,
+                        null,
+                        null,
+                        false,
+                        requestedPageable
+                )
+                : projectService.searchRemote(null, null, null, null, requestedPageable)
+
+        then: "HTTP returns 200 OK with capped size and service normalizes pageable without sort"
+        verifyAll {
+            httpResp.status == HttpStatus.OK
+            httpResp.body().pageable.size == 100
+            servicePage.pageable.size == expectedSize
+            servicePage.pageable.sort.orderBy.isEmpty()
+        }
+
+        where:
+        endpoint                      | caseName            | requestedPageable                                             | expectedSize
+        "/projects/search-by-location" | "unpaged"           | Pageable.unpaged()                                            | 20
+        "/projects/search-by-location" | "oversized sorted"  | Pageable.from(0, 500, Sort.of(Sort.Order.asc("title")))       | 100
+        "/projects/remote"             | "unpaged"           | Pageable.unpaged()                                            | 20
+        "/projects/remote"             | "oversized sorted"  | Pageable.from(0, 500, Sort.of(Sort.Order.asc("title")))       | 100
     }
 
     /********** APPROVE Tests **********/
@@ -3967,5 +4640,358 @@ class ProjectControllerSpec extends BaseControllerSpec {
         "null contribution item"             | [contributions: [null]]
         "duplicate contribution type+title"  | [contributions: [[contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"], [contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"]]]
         "duplicate untitled contributions"   | [contributions: [[contributionType: "IN_PERSON", availabilityUnit: "SPOT", title: null], [contributionType: "IN_PERSON", availabilityUnit: "HOURS", title: ""]]]
+    }
+
+    /********** DETAIL & SLUG LOOKUP Tests (Issue #207) **********/
+
+    def "DETAIL | anonymous GET /projects/{id}/detail returns enriched view and filters upcomingOnly"() {
+        given: "a public verified org with an active project, contributions, physical locations, shifts, slots, and virtual shifts"
+        String suffix = UUID.randomUUID().toString().take(8)
+        def org = dataBuilder.organization()
+                .withName("Detail Kitchen Org ${suffix}")
+                .withWebsiteUrl("https://detail-org-${suffix}.example.org")
+                .asPublic()
+                .verified()
+                .persist()
+        def alphaLoc = dataBuilder.location()
+                .withName("Alpha Pantry")
+                .withAddress("100 Alpha Way", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withAccessibilityNotes("Ground floor ramp access.")
+                .persist()
+        def betaLoc = dataBuilder.location()
+                .withName("Beta Storage")
+                .withAddress("200 Beta Way", "Denver", "CO", "80203", "US")
+                .atPoint(-104.9850d, 39.7410d)
+                .persist()
+        String expectedSlug = "community-pantry-${suffix}"
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Community Pantry ${suffix}")
+                .withDescription("Weekly pantry sorting, fresh produce packing, and remote dispatch.")
+                .withStatus(ACTIVE)
+                .withSlug(expectedSlug)
+                .withImageUrl("https://cdn.example.org/pantry-${suffix}.jpg")
+                .withMinAge(14)
+                .withMaxGroupSize(12)
+                .withPhysicalDemand(PhysicalDemand.MODERATE)
+                .withPreparationNotes("Wear closed-toe shoes.")
+                .withContribution(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "Box Packer", "Sort and pack produce boxes")
+                .withContribution(ContributionType.DONATION, AvailabilityUnit.ITEM, "Reusable Bags", "Clean tote bags")
+                .atLocation(betaLoc)
+                .atLocation(alphaLoc)
+                .persist()
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        def pastPhysicalShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(alphaLoc)
+                .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2))
+                .withCapacity(6)
+                .persist()
+        def futurePhysicalShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(alphaLoc)
+                .withTimes(now.plusDays(2), now.plusDays(2).plusHours(3))
+                .withCapacity(4)
+                .persist()
+        def slotOneId = dataBuilder.addShiftSlot(
+                futurePhysicalShift.id(),
+                now.plusDays(2),
+                now.plusDays(2).plusHours(1),
+                "Morning Slot",
+                3,
+                ContributionType.IN_PERSON
+        )
+        def slotTwoId = dataBuilder.addShiftSlot(
+                futurePhysicalShift.id(),
+                now.plusDays(2).plusHours(1),
+                now.plusDays(2).plusHours(3),
+                "Open Slot",
+                null,
+                ContributionType.IN_PERSON
+        )
+        dataBuilder.addShiftSignup(futurePhysicalShift, dataBuilder.user().asStandardUser().persist(), "REGISTERED", slotOneId)
+        dataBuilder.addShiftSignup(futurePhysicalShift, dataBuilder.user().asStandardUser().persist(), "ATTENDED")
+        dataBuilder.addShiftSignup(futurePhysicalShift, dataBuilder.user().asStandardUser().persist(), "CANCELLED", slotOneId)
+
+        def pastVirtualShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimes(now.minusDays(1), now.minusDays(1).plusHours(2))
+                .withCapacity(10)
+                .persist()
+        def futureVirtualShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimes(now.plusDays(3), now.plusDays(3).plusHours(2))
+                .withCapacity(8)
+                .persist()
+
+        when: "requesting GET /projects/{id}/detail with and without upcomingOnly"
+        def allResp = client.exchange(HttpRequest.GET("/projects/${project.id()}/detail"), ProjectDetailView)
+        def upcomingResp = client.exchange(HttpRequest.GET("/projects/${project.id()}/detail?upcomingOnly=true"), ProjectDetailView)
+
+        then: "full detail view is returned and upcomingOnly filters ended shifts"
+        verifyAll(allResp.body()) {
+            allResp.status == HttpStatus.OK
+            id() == project.id()
+            title() == project.title()
+            description() == project.description()
+            projectType() == STANDARD
+            status() == ACTIVE
+            slug() == expectedSlug
+            imageUrl() == "https://cdn.example.org/pantry-${suffix}.jpg"
+            canonicalPath() == "/projects/${project.id()}/${expectedSlug}"
+            organization() != null
+            organization().id() == org.id()
+            organization().name() == org.name()
+            organization().websiteUrl() == "https://detail-org-${suffix}.example.org"
+            minAge() == 14
+            maxGroupSize() == 12
+            physicalDemand() == PhysicalDemand.MODERATE
+            preparationNotes() == "Wear closed-toe shoes."
+            createdAt() != null
+            contributions().size() == 2
+            contributions()*.contributionType() as Set == [ContributionType.IN_PERSON, ContributionType.DONATION] as Set
+            contributions()*.title() as Set == ["Box Packer", "Reusable Bags"] as Set
+            locations().size() == 2
+            locations()[0].id() == alphaLoc.id()
+            locations()[0].name() == "Alpha Pantry"
+            locations()[0].accessibilityNotes() == "Ground floor ramp access."
+            locations()[0].shifts()*.id() == [pastPhysicalShift.id(), futurePhysicalShift.id()]
+            locations()[0].shifts()[1].remainingSpots() == 2
+            locations()[0].shifts()[1].slots().size() == 2
+            locations()[0].shifts()[1].slots()*.id() == [slotOneId, slotTwoId]
+            locations()[0].shifts()[1].slots()[0].remainingSpots() == 2
+            locations()[0].shifts()[1].slots()[1].remainingSpots() == null
+            locations()[1].id() == betaLoc.id()
+            locations()[1].shifts().isEmpty()
+            virtualShifts()*.id() == [pastVirtualShift.id(), futureVirtualShift.id()]
+        }
+        verifyAll(upcomingResp.body()) {
+            upcomingResp.status == HttpStatus.OK
+            locations()[0].shifts()*.id() == [futurePhysicalShift.id()]
+            virtualShifts()*.id() == [futureVirtualShift.id()]
+        }
+    }
+
+    def "DETAIL | anonymous GET /projects/{id}/detail omits slug from canonicalPath when slug is null"() {
+        given: "an active project with no slug, contributions, or locations"
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Slugless Detail ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Active project without a slug for canonicalPath verification.")
+                .withStatus(ACTIVE)
+                .withSlug(null)
+                .persist()
+
+        when: "an anonymous visitor requests GET /projects/{id}/detail"
+        def response = client.exchange(HttpRequest.GET("/projects/${project.id()}/detail"), ProjectDetailView)
+
+        then: "canonicalPath falls back to /projects/{id} and lists default to empty"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            id() == project.id()
+            slug() == null
+            canonicalPath() == "/projects/${project.id()}"
+            contributions().isEmpty()
+            locations().isEmpty()
+            virtualShifts().isEmpty()
+        }
+    }
+
+    def "DETAIL | anonymous GET /projects/slug/{slug} matches exact and mixed-case slugs and filters upcomingOnly"() {
+        given: "an active project with a slug, location, and past and upcoming shifts"
+        String suffix = UUID.randomUUID().toString().take(8)
+        String expectedSlug = "river-cleanup-${suffix}"
+        def location = dataBuilder.location()
+                .withName("River Trailhead")
+                .withAddress("400 River Rd", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("River Cleanup ${suffix}")
+                .withDescription("Clean trash and invasive weeds along the riverfront path.")
+                .withStatus(ACTIVE)
+                .withSlug(expectedSlug)
+                .withContribution(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "Trail Crew", "Trash pickup")
+                .atLocation(location)
+                .persist()
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        def pastShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2))
+                .withCapacity(5)
+                .persist()
+        def futureShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(now.plusDays(2), now.plusDays(2).plusHours(2))
+                .withCapacity(5)
+                .persist()
+
+        when: "requesting by exact slug, uppercase slug, and upcomingOnly=true"
+        def exactResp = client.exchange(HttpRequest.GET("/projects/slug/${expectedSlug}"), ProjectDetailView)
+        def upperResp = client.exchange(HttpRequest.GET("/projects/slug/${expectedSlug.toUpperCase(Locale.ROOT)}"), ProjectDetailView)
+        def upcomingResp = client.exchange(
+                HttpRequest.GET("/projects/slug/${expectedSlug.toUpperCase(Locale.ROOT)}?upcomingOnly=true"),
+                ProjectDetailView
+        )
+
+        then: "all requests resolve to the same project with case-insensitive matching and upcoming filtering"
+        verifyAll(exactResp.body()) {
+            exactResp.status == HttpStatus.OK
+            id() == project.id()
+            slug() == expectedSlug
+            canonicalPath() == "/projects/${project.id()}/${expectedSlug}"
+            contributions().size() == 1
+            locations().size() == 1
+            locations()[0].shifts()*.id() == [pastShift.id(), futureShift.id()]
+        }
+        verifyAll(upperResp.body()) {
+            upperResp.status == HttpStatus.OK
+            id() == project.id()
+            slug() == expectedSlug
+            locations()[0].shifts()*.id() == [pastShift.id(), futureShift.id()]
+        }
+        verifyAll(upcomingResp.body()) {
+            upcomingResp.status == HttpStatus.OK
+            id() == project.id()
+            locations()[0].shifts()*.id() == [futureShift.id()]
+        }
+    }
+
+    @Unroll
+    def "DETAIL | anonymous GET #endpointType returns 404 for #scenario"(String endpointType, String scenario) {
+        given: "a target path matching #scenario"
+        String path = switch (scenario) {
+            case "missing id" -> "/projects/${UUID.randomUUID()}/detail"
+            case "soft-deleted project id" -> {
+                def deleted = dataBuilder.project()
+                        .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                        .withTitle("Deleted Detail Proj ${UUID.randomUUID().toString().take(8)}")
+                        .withDescription("Soft-deleted project whose detail must return 404.")
+                        .withStatus(ACTIVE)
+                        .deleted()
+                        .persist()
+                yield "/projects/${deleted.id()}/detail"
+            }
+            case "unknown slug" -> "/projects/slug/does-not-exist-${UUID.randomUUID().toString().take(8)}"
+            case "soft-deleted project slug" -> {
+                String deletedSlug = "deleted-slug-${UUID.randomUUID().toString().take(8)}"
+                dataBuilder.project()
+                        .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                        .withTitle("Deleted Slug Proj ${UUID.randomUUID().toString().take(8)}")
+                        .withDescription("Soft-deleted project whose slug must return 404.")
+                        .withStatus(ACTIVE)
+                        .withSlug(deletedSlug)
+                        .deleted()
+                        .persist()
+                yield "/projects/slug/${deletedSlug}"
+            }
+            default -> throw new IllegalArgumentException(scenario)
+        }
+
+        when: "an anonymous visitor requests GET #path"
+        client.exchange(HttpRequest.GET(path), ProjectDetailView)
+
+        then: "404 NOT_FOUND is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.NOT_FOUND
+
+        where:
+        endpointType            | scenario
+        "/projects/{id}/detail" | "missing id"
+        "/projects/{id}/detail" | "soft-deleted project id"
+        "/projects/slug/{slug}" | "unknown slug"
+        "/projects/slug/{slug}" | "soft-deleted project slug"
+    }
+
+    @Unroll
+    def "DETAIL | enforces visibility and authorization on #endpointType for draft and private-org projects"(String endpointType) {
+        given: "a draft project under a public org and an active project under a private org with an org manager"
+        String suffix = UUID.randomUUID().toString().take(8)
+        def draftProject = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Draft Detail Proj ${suffix}")
+                .withDescription("Draft project visible only to authorized members and admins.")
+                .withStatus(DRAFT)
+                .withSlug("draft-detail-${suffix}")
+                .persist()
+
+        def privateOrg = persistRestrictedOrg("private")
+        def privateManager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(privateManager, privateOrg).persist()
+        def privateProject = dataBuilder.project()
+                .forOrg(privateOrg)
+                .withTitle("Private Detail Proj ${suffix}")
+                .withDescription("Active project under a private org for detail visibility checks.")
+                .withStatus(ACTIVE)
+                .withSlug("private-detail-${suffix}")
+                .persist()
+
+        String draftPath = endpointType == "id detail"
+                ? "/projects/${draftProject.id()}/detail"
+                : "/projects/slug/${draftProject.slug()}"
+        String privatePath = endpointType == "id detail"
+                ? "/projects/${privateProject.id()}/detail"
+                : "/projects/slug/${privateProject.slug()}"
+
+        when: "an anonymous visitor requests the draft project"
+        client.exchange(HttpRequest.GET(draftPath), ProjectDetailView)
+
+        then: "404 NOT_FOUND is returned"
+        def anonDraftEx = thrown(HttpClientResponseException)
+        anonDraftEx.status == HttpStatus.NOT_FOUND
+
+        when: "an anonymous visitor requests the private-org project"
+        client.exchange(HttpRequest.GET(privatePath), ProjectDetailView)
+
+        then: "404 NOT_FOUND is returned"
+        def anonPrivateEx = thrown(HttpClientResponseException)
+        anonPrivateEx.status == HttpStatus.NOT_FOUND
+
+        when: "an unauthorized authenticated user requests the draft project"
+        client.exchange(asVolunteer(HttpRequest.GET(draftPath), TestPersonas.VICTOR_VOLUNTEER), ProjectDetailView)
+
+        then: "403 FORBIDDEN is returned"
+        def userDraftEx = thrown(HttpClientResponseException)
+        userDraftEx.status == HttpStatus.FORBIDDEN
+
+        when: "an unauthorized authenticated user requests the private-org project"
+        client.exchange(asVolunteer(HttpRequest.GET(privatePath), TestPersonas.VICTOR_VOLUNTEER), ProjectDetailView)
+
+        then: "403 FORBIDDEN is returned"
+        def userPrivateEx = thrown(HttpClientResponseException)
+        userPrivateEx.status == HttpStatus.FORBIDDEN
+
+        when: "the owning org manager requests their draft project and private-org manager requests their private project"
+        def draftManagerResp = client.exchange(
+                asOrgManager(HttpRequest.GET(draftPath), TestPersonas.LAURA_LOCAL_MANAGER),
+                ProjectDetailView
+        )
+        def privateManagerResp = client.exchange(
+                authenticated(HttpRequest.GET(privatePath), privateManager.id().toString(), [privateManager.role().name()]),
+                ProjectDetailView
+        )
+
+        then: "200 OK is returned for both managers"
+        verifyAll(draftManagerResp.body()) {
+            draftManagerResp.status == HttpStatus.OK
+            id() == draftProject.id()
+            status() == DRAFT
+        }
+        verifyAll(privateManagerResp.body()) {
+            privateManagerResp.status == HttpStatus.OK
+            id() == privateProject.id()
+            organization().id() == privateOrg.id()
+        }
+
+        where:
+        endpointType << ["id detail", "slug"]
     }
 }

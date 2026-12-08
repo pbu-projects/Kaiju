@@ -17,7 +17,13 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
+import lol.pbu.kaiju.client.model.OrganizationSummary;
+import lol.pbu.kaiju.client.model.PhysicalDemand;
+import lol.pbu.kaiju.client.model.ProjectContributionView;
 import com.fasterxml.jackson.annotation.*;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.constraints.*;
@@ -31,9 +37,18 @@ import jakarta.annotation.Generated;
 @JsonPropertyOrder({
     ProjectSearchCard.JSON_PROPERTY_PROJECT_ID,
     ProjectSearchCard.JSON_PROPERTY_PROJECT_TITLE,
+    ProjectSearchCard.JSON_PROPERTY_ORGANIZATION,
+    ProjectSearchCard.JSON_PROPERTY_CONTRIBUTIONS,
+    ProjectSearchCard.JSON_PROPERTY_SLUG,
+    ProjectSearchCard.JSON_PROPERTY_IMAGE_URL,
     ProjectSearchCard.JSON_PROPERTY_LOCATION_ID,
     ProjectSearchCard.JSON_PROPERTY_LOCATION_NAME,
     ProjectSearchCard.JSON_PROPERTY_NEXT_SHIFT_START,
+    ProjectSearchCard.JSON_PROPERTY_NEXT_SHIFT_CAPACITY,
+    ProjectSearchCard.JSON_PROPERTY_REMAINING_SPOTS,
+    ProjectSearchCard.JSON_PROPERTY_MIN_AGE,
+    ProjectSearchCard.JSON_PROPERTY_MAX_GROUP_SIZE,
+    ProjectSearchCard.JSON_PROPERTY_PHYSICAL_DEMAND,
     ProjectSearchCard.JSON_PROPERTY_DISTANCE_METERS,
     ProjectSearchCard.JSON_PROPERTY_LATITUDE,
     ProjectSearchCard.JSON_PROPERTY_LONGITUDE,
@@ -44,9 +59,18 @@ public class ProjectSearchCard {
 
     public static final String JSON_PROPERTY_PROJECT_ID = "projectId";
     public static final String JSON_PROPERTY_PROJECT_TITLE = "projectTitle";
+    public static final String JSON_PROPERTY_ORGANIZATION = "organization";
+    public static final String JSON_PROPERTY_CONTRIBUTIONS = "contributions";
+    public static final String JSON_PROPERTY_SLUG = "slug";
+    public static final String JSON_PROPERTY_IMAGE_URL = "imageUrl";
     public static final String JSON_PROPERTY_LOCATION_ID = "locationId";
     public static final String JSON_PROPERTY_LOCATION_NAME = "locationName";
     public static final String JSON_PROPERTY_NEXT_SHIFT_START = "nextShiftStart";
+    public static final String JSON_PROPERTY_NEXT_SHIFT_CAPACITY = "nextShiftCapacity";
+    public static final String JSON_PROPERTY_REMAINING_SPOTS = "remainingSpots";
+    public static final String JSON_PROPERTY_MIN_AGE = "minAge";
+    public static final String JSON_PROPERTY_MAX_GROUP_SIZE = "maxGroupSize";
+    public static final String JSON_PROPERTY_PHYSICAL_DEMAND = "physicalDemand";
     public static final String JSON_PROPERTY_DISTANCE_METERS = "distanceMeters";
     public static final String JSON_PROPERTY_LATITUDE = "latitude";
     public static final String JSON_PROPERTY_LONGITUDE = "longitude";
@@ -60,19 +84,67 @@ public class ProjectSearchCard {
     private String projectTitle;
 
     @NotNull
+    @Valid
+    @JsonProperty(JSON_PROPERTY_ORGANIZATION)
+    private OrganizationSummary organization;
+
+    @NotNull
+    @JsonProperty(JSON_PROPERTY_CONTRIBUTIONS)
+    private List<@Valid ProjectContributionView> contributions = new ArrayList<>();
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_SLUG)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String slug;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_IMAGE_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String imageUrl;
+
+    @Nullable
     @JsonProperty(JSON_PROPERTY_LOCATION_ID)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private UUID locationId;
 
-    @NotNull
+    @Nullable
     @JsonProperty(JSON_PROPERTY_LOCATION_NAME)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String locationName;
 
-    @NotNull
+    @Nullable
     @JsonProperty(JSON_PROPERTY_NEXT_SHIFT_START)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private ZonedDateTime nextShiftStart;
 
-    @NotNull
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_NEXT_SHIFT_CAPACITY)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer nextShiftCapacity;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_REMAINING_SPOTS)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer remainingSpots;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_MIN_AGE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer minAge;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_MAX_GROUP_SIZE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private Integer maxGroupSize;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_PHYSICAL_DEMAND)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private PhysicalDemand physicalDemand;
+
+    @Nullable
     @JsonProperty(JSON_PROPERTY_DISTANCE_METERS)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Double distanceMeters;
 
     @Nullable
@@ -88,13 +160,11 @@ public class ProjectSearchCard {
     public ProjectSearchCard() {
     }
 
-    public ProjectSearchCard(UUID projectId, String projectTitle, UUID locationId, String locationName, ZonedDateTime nextShiftStart, Double distanceMeters) {
+    public ProjectSearchCard(UUID projectId, String projectTitle, OrganizationSummary organization, List<@Valid ProjectContributionView> contributions) {
         this.projectId = projectId;
         this.projectTitle = projectTitle;
-        this.locationId = locationId;
-        this.locationName = locationName;
-        this.nextShiftStart = nextShiftStart;
-        this.distanceMeters = distanceMeters;
+        this.organization = organization;
+        this.contributions = contributions;
     }
 
     /**
@@ -146,6 +216,120 @@ public class ProjectSearchCard {
      */
     public ProjectSearchCard projectTitle(String projectTitle) {
         this.projectTitle = projectTitle;
+        return this;
+    }
+
+    /**
+     * @return the organization property value
+     */
+    public OrganizationSummary getOrganization() {
+        return organization;
+    }
+
+    /**
+     * Set the organization property value
+     *
+     * @param organization property value to set
+     */
+    public void setOrganization(OrganizationSummary organization) {
+        this.organization = organization;
+    }
+
+    /**
+     * Set organization in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard organization(OrganizationSummary organization) {
+        this.organization = organization;
+        return this;
+    }
+
+    /**
+     * @return the contributions property value
+     */
+    public List<@Valid ProjectContributionView> getContributions() {
+        return contributions;
+    }
+
+    /**
+     * Set the contributions property value
+     *
+     * @param contributions property value to set
+     */
+    public void setContributions(List<@Valid ProjectContributionView> contributions) {
+        this.contributions = contributions;
+    }
+
+    /**
+     * Set contributions in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard contributions(List<@Valid ProjectContributionView> contributions) {
+        this.contributions = contributions;
+        return this;
+    }
+
+    /**
+     * Add an item to the contributions property in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard addContributionsItem(ProjectContributionView contributionsItem) {
+        contributions.add(contributionsItem);
+        return this;
+    }
+
+    /**
+     * @return the slug property value
+     */
+    public String getSlug() {
+        return slug;
+    }
+
+    /**
+     * Set the slug property value
+     *
+     * @param slug property value to set
+     */
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    /**
+     * Set slug in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard slug(String slug) {
+        this.slug = slug;
+        return this;
+    }
+
+    /**
+     * @return the imageUrl property value
+     */
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    /**
+     * Set the imageUrl property value
+     *
+     * @param imageUrl property value to set
+     */
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+    }
+
+    /**
+     * Set imageUrl in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard imageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
         return this;
     }
 
@@ -224,6 +408,136 @@ public class ProjectSearchCard {
      */
     public ProjectSearchCard nextShiftStart(ZonedDateTime nextShiftStart) {
         this.nextShiftStart = nextShiftStart;
+        return this;
+    }
+
+    /**
+     * @return the nextShiftCapacity property value
+     */
+    public Integer getNextShiftCapacity() {
+        return nextShiftCapacity;
+    }
+
+    /**
+     * Set the nextShiftCapacity property value
+     *
+     * @param nextShiftCapacity property value to set
+     */
+    public void setNextShiftCapacity(Integer nextShiftCapacity) {
+        this.nextShiftCapacity = nextShiftCapacity;
+    }
+
+    /**
+     * Set nextShiftCapacity in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard nextShiftCapacity(Integer nextShiftCapacity) {
+        this.nextShiftCapacity = nextShiftCapacity;
+        return this;
+    }
+
+    /**
+     * @return the remainingSpots property value
+     */
+    public Integer getRemainingSpots() {
+        return remainingSpots;
+    }
+
+    /**
+     * Set the remainingSpots property value
+     *
+     * @param remainingSpots property value to set
+     */
+    public void setRemainingSpots(Integer remainingSpots) {
+        this.remainingSpots = remainingSpots;
+    }
+
+    /**
+     * Set remainingSpots in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard remainingSpots(Integer remainingSpots) {
+        this.remainingSpots = remainingSpots;
+        return this;
+    }
+
+    /**
+     * @return the minAge property value
+     */
+    public Integer getMinAge() {
+        return minAge;
+    }
+
+    /**
+     * Set the minAge property value
+     *
+     * @param minAge property value to set
+     */
+    public void setMinAge(Integer minAge) {
+        this.minAge = minAge;
+    }
+
+    /**
+     * Set minAge in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard minAge(Integer minAge) {
+        this.minAge = minAge;
+        return this;
+    }
+
+    /**
+     * @return the maxGroupSize property value
+     */
+    public Integer getMaxGroupSize() {
+        return maxGroupSize;
+    }
+
+    /**
+     * Set the maxGroupSize property value
+     *
+     * @param maxGroupSize property value to set
+     */
+    public void setMaxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+    }
+
+    /**
+     * Set maxGroupSize in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard maxGroupSize(Integer maxGroupSize) {
+        this.maxGroupSize = maxGroupSize;
+        return this;
+    }
+
+    /**
+     * @return the physicalDemand property value
+     */
+    public PhysicalDemand getPhysicalDemand() {
+        return physicalDemand;
+    }
+
+    /**
+     * Set the physicalDemand property value
+     *
+     * @param physicalDemand property value to set
+     */
+    public void setPhysicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
+    }
+
+    /**
+     * Set physicalDemand in a chainable fashion.
+     *
+     * @return The same instance of ProjectSearchCard for chaining.
+     */
+    public ProjectSearchCard physicalDemand(PhysicalDemand physicalDemand) {
+        this.physicalDemand = physicalDemand;
         return this;
     }
 
@@ -316,9 +630,18 @@ public class ProjectSearchCard {
         var projectSearchCard = (ProjectSearchCard) o;
         return Objects.equals(this.projectId, projectSearchCard.projectId)
             && Objects.equals(this.projectTitle, projectSearchCard.projectTitle)
+            && Objects.equals(this.organization, projectSearchCard.organization)
+            && Objects.equals(this.contributions, projectSearchCard.contributions)
+            && Objects.equals(this.slug, projectSearchCard.slug)
+            && Objects.equals(this.imageUrl, projectSearchCard.imageUrl)
             && Objects.equals(this.locationId, projectSearchCard.locationId)
             && Objects.equals(this.locationName, projectSearchCard.locationName)
             && Objects.equals(this.nextShiftStart, projectSearchCard.nextShiftStart)
+            && Objects.equals(this.nextShiftCapacity, projectSearchCard.nextShiftCapacity)
+            && Objects.equals(this.remainingSpots, projectSearchCard.remainingSpots)
+            && Objects.equals(this.minAge, projectSearchCard.minAge)
+            && Objects.equals(this.maxGroupSize, projectSearchCard.maxGroupSize)
+            && Objects.equals(this.physicalDemand, projectSearchCard.physicalDemand)
             && Objects.equals(this.distanceMeters, projectSearchCard.distanceMeters)
             && Objects.equals(this.latitude, projectSearchCard.latitude)
             && Objects.equals(this.longitude, projectSearchCard.longitude);
@@ -326,7 +649,7 @@ public class ProjectSearchCard {
 
     @Override
     public int hashCode() {
-        return Objects.hash(projectId, projectTitle, locationId, locationName, nextShiftStart, distanceMeters, latitude, longitude);
+        return Objects.hash(projectId, projectTitle, organization, contributions, slug, imageUrl, locationId, locationName, nextShiftStart, nextShiftCapacity, remainingSpots, minAge, maxGroupSize, physicalDemand, distanceMeters, latitude, longitude);
     }
 
     @Override
@@ -334,9 +657,18 @@ public class ProjectSearchCard {
         return "ProjectSearchCard("
             + "projectId: " + getProjectId() + ", "
             + "projectTitle: " + getProjectTitle() + ", "
+            + "organization: " + getOrganization() + ", "
+            + "contributions: " + getContributions() + ", "
+            + "slug: " + getSlug() + ", "
+            + "imageUrl: " + getImageUrl() + ", "
             + "locationId: " + getLocationId() + ", "
             + "locationName: " + getLocationName() + ", "
             + "nextShiftStart: " + getNextShiftStart() + ", "
+            + "nextShiftCapacity: " + getNextShiftCapacity() + ", "
+            + "remainingSpots: " + getRemainingSpots() + ", "
+            + "minAge: " + getMinAge() + ", "
+            + "maxGroupSize: " + getMaxGroupSize() + ", "
+            + "physicalDemand: " + getPhysicalDemand() + ", "
             + "distanceMeters: " + getDistanceMeters() + ", "
             + "latitude: " + getLatitude() + ", "
             + "longitude: " + getLongitude()
