@@ -2,6 +2,7 @@ package lol.pbu.kaiju.repository;
 
 import io.micronaut.data.annotation.Join;
 import io.micronaut.data.annotation.Query;
+import io.micronaut.data.annotation.Where;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
@@ -9,12 +10,12 @@ import io.micronaut.data.model.Sort;
 import io.micronaut.data.repository.PageableRepository;
 import jakarta.validation.Valid;
 import lol.pbu.kaiju.domain.Shift;
-import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.ShiftPageRow;
 import lol.pbu.kaiju.model.ShiftSignupCount;
 import lol.pbu.kaiju.model.ShiftTagRow;
-import lol.pbu.kaiju.model.VerificationStatus;
 import org.jspecify.annotations.NonNull;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +25,12 @@ import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 
 @JdbcRepository(dialect = POSTGRES)
 public interface ShiftRepository extends PageableRepository<Shift, UUID> {
+
+    String PUBLIC_ACTIVE_SHIFT_WHERE =
+            "EXISTS (SELECT 1 FROM projects p INNER JOIN organizations o ON o.id = p.organization_id "
+                    + "WHERE p.id = @.project_id AND p.status = 'ACTIVE' AND p.deleted_at IS NULL "
+                    + "AND o.is_public = TRUE AND o.verification_status = 'VERIFIED' "
+                    + "AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW()))";
 
     @NonNull
     @Join("project")
@@ -53,12 +60,13 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     List<Shift> findByProjectIdAndProjectDeletedAtIsNull(@NonNull UUID projectId, @NonNull Sort sort);
 
     @NonNull
-    @Join("project")
-    @Join("project.organization")
-    @Join(value = "location", type = LEFT_FETCH)
-    CursoredPage<Shift> findByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-            @NonNull ProjectStatus status,
-            @NonNull List<VerificationStatus> excludedStatuses,
+    @Where(PUBLIC_ACTIVE_SHIFT_WHERE)
+    CursoredPage<ShiftPageRow> findByIdIsNotNull(@NonNull @Valid CursoredPageable pageable);
+
+    @NonNull
+    @Where(PUBLIC_ACTIVE_SHIFT_WHERE)
+    CursoredPage<ShiftPageRow> findByProjectId(
+            @NonNull UUID projectId,
             @NonNull @Valid CursoredPageable pageable
     );
 
@@ -66,12 +74,7 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Join("project")
     @Join("project.organization")
     @Join(value = "location", type = LEFT_FETCH)
-    CursoredPage<Shift> findByProjectIdAndProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-            @NonNull UUID projectId,
-            @NonNull ProjectStatus status,
-            @NonNull List<VerificationStatus> excludedStatuses,
-            @NonNull @Valid CursoredPageable pageable
-    );
+    List<Shift> findByIdIn(@NonNull Collection<UUID> ids);
 
     @Query("""
             SELECT ss.shift_id, COUNT(*) AS count
@@ -95,10 +98,8 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
 
     long countByProjectDeletedAtIsNull();
 
-    long countByProjectStatusAndProjectDeletedAtIsNullAndProjectOrganizationIsPublicTrueAndProjectOrganizationVerificationStatusNotIn(
-            @NonNull ProjectStatus status,
-            @NonNull List<VerificationStatus> excludedStatuses
-    );
+    @Where(PUBLIC_ACTIVE_SHIFT_WHERE)
+    long countByIdIsNotNull();
 
     @NonNull
     @Join("project")

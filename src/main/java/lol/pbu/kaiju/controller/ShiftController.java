@@ -29,6 +29,7 @@ import lol.pbu.kaiju.util.PageRequests;
 import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_ANONYMOUS;
@@ -40,6 +41,9 @@ import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
 public class ShiftController {
 
     public static final String DEFAULT_SORT_FIELD = "id";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", "isVirtual", "startTime", "endTime", "capacity"
+    );
 
     private final ShiftService shiftService;
     private final AuthorizationService authorizationService;
@@ -59,7 +63,7 @@ public class ShiftController {
             @Nullable @Valid CursoredPageable pageable,
             @Nullable Principal principal
     ) {
-        CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD);
+        CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS);
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         if (authorizationService.isSystemAdmin(userId)) {
             return shiftService.getShiftViews(projectId, resolved);

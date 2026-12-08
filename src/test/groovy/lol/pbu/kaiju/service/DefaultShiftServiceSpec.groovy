@@ -18,6 +18,7 @@ import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.ShiftPageRow
 import lol.pbu.kaiju.model.ShiftSignupCount
 import lol.pbu.kaiju.model.ShiftTagRow
 import lol.pbu.kaiju.model.ShiftView
@@ -571,6 +572,94 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
             listViews[0].remainingSpots() == 4
             listViews[1].remainingSpots() == null
             emptyListViews.isEmpty()
+        }
+    }
+
+    private List<Map> createOrgShifts(List<Map> specs) {
+        return specs.collect { Map spec ->
+            def orgBuilder = dataBuilder.organization()
+                    .withName("${spec.label} Shift Org ${UUID.randomUUID().toString().take(6)}")
+            if (spec.restrictedMode) {
+                orgBuilder.withRestrictedMode(spec.restrictedMode as String)
+            } else {
+                orgBuilder.asPublic().verified()
+                if (spec.expiresAt) {
+                    orgBuilder.withVerificationExpiresAt(spec.expiresAt as OffsetDateTime)
+                }
+            }
+            def org = orgBuilder.persist()
+            def proj = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.ACTIVE).persist()
+            def shift = dataBuilder.shift()
+                    .forProject(proj)
+                    .asVirtual()
+                    .withStartTime(spec.startTime as OffsetDateTime)
+                    .persist()
+            [org: org, project: proj, shift: shift]
+        }
+    }
+
+    def "getActiveShifts and getActiveShiftViews support sorting by startTime and exclude unverified or expired orgs"() {
+        given: "active projects under public verified, future-verified, expired-verified, unverified, and private orgs"
+        def now = OffsetDateTime.now(ZoneOffset.UTC)
+        def (visible, future, expired, unverified, priv) = createOrgShifts([
+                [label: "Verified", startTime: now.plusDays(1)],
+                [label: "Future Verified", expiresAt: now.plusDays(3), startTime: now.plusDays(2)],
+                [label: "Expired", restrictedMode: "expired", startTime: now.plusDays(1)],
+                [label: "Unverified", restrictedMode: "UNVERIFIED", startTime: now.plusDays(1)],
+                [label: "Private", restrictedMode: "private", startTime: now.plusDays(1)]
+        ])
+
+        when: "draining getActiveShifts sorted by startTime and querying getActiveShiftViews by project"
+        Set<UUID> activeIds = [] as LinkedHashSet
+        def pageable = CursoredPageable.from(50, Sort.of(Sort.Order.asc("startTime"), Sort.Order.asc("id")))
+        while (pageable != null) {
+            def page = shiftService.getActiveShifts(pageable)
+            activeIds.addAll(page.content*.id())
+            pageable = page.hasNext() ? page.nextPageable() : null
+        }
+        def expiredViews = shiftService.getActiveShiftViews(expired.project.id() as UUID, CursoredPageable.from(10, Sort.of(Sort.Order.asc("startTime"))))
+
+        then: "only non-expired public verified org shifts are returned"
+        verifyAll {
+            activeIds.contains(visible.shift.id())
+            activeIds.contains(future.shift.id())
+            !activeIds.contains(expired.shift.id())
+            !activeIds.contains(unverified.shift.id())
+            !activeIds.contains(priv.shift.id())
+            expiredViews.isEmpty()
+        }
+    }
+
+    def "getActiveShifts short-circuits empty pages and aligns cursors when a shift disappears before hydration"() {
+        given: "a mocked ShiftRepository returning an empty page and then a 2-row page with 1 missing shift"
+        def h = createMockShiftHarness()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        Shift s1 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(1), 4, [])
+        UUID missingId = UUID.randomUUID()
+        def row1 = new ShiftPageRow(s1.id(), true, start, start.plusHours(1), 4)
+        def row2 = new ShiftPageRow(missingId, true, start, start.plusHours(2), 2)
+        def pageable = CursoredPageable.from(10, Sort.of(Sort.Order.asc("id")))
+        def emptyRowPage = CursoredPage.of([], pageable, [], 0L)
+        def twoRowPage = CursoredPage.of([row1, row2], pageable, [Cursor.of(s1.id()), Cursor.of(missingId)], 2L)
+
+        when: "calling getActiveShifts on an empty page"
+        def emptyResult = h.unitService.getActiveShifts(pageable)
+
+        then: "findByIdIn is skipped"
+        1 * h.mockShiftRepo.findByIdIsNotNull(pageable) >> emptyRowPage
+        0 * h.mockShiftRepo.findByIdIn(_)
+        emptyResult.isEmpty()
+
+        when: "calling getActiveShifts when one row is deleted before hydration"
+        def hydratedResult = h.unitService.getActiveShifts(pageable)
+
+        then: "hydrated content and cursors stay aligned"
+        1 * h.mockShiftRepo.findByIdIsNotNull(pageable) >> twoRowPage
+        1 * h.mockShiftRepo.findByIdIn([s1.id(), missingId]) >> [s1]
+        verifyAll(hydratedResult) {
+            content*.id() == [s1.id()]
+            cursors.size() == 1
+            totalSize == 2L
         }
     }
 }

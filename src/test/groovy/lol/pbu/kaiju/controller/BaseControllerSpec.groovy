@@ -3,6 +3,7 @@ package lol.pbu.kaiju.controller
 import groovy.util.logging.Slf4j
 import io.micronaut.context.annotation.Property
 import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
+import io.micronaut.http.HttpRequest
 import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.BlockingHttpClient
 import io.micronaut.http.client.HttpClient
@@ -10,8 +11,14 @@ import io.micronaut.http.client.annotation.Client
 import io.micronaut.security.token.generator.TokenGenerator
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.fixtures.builder.KaijuDataBuilder
+import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.UserRole
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.Polygon
 import spock.lang.Shared
 import spock.lang.Specification
 
@@ -32,6 +39,9 @@ abstract class BaseControllerSpec extends Specification {
 
     public static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
     public static final String TEST_AUDIENCE = "kaiju-client"
+    protected static final List<String> RESTRICTED_ORG_MODES = [
+            "private", "UNVERIFIED", "PENDING_REVIEW", "SUSPENDED", "REVOKED", "expired"
+    ]
 
     @Inject
     TokenGenerator tokenGenerator
@@ -118,6 +128,82 @@ abstract class BaseControllerSpec extends Specification {
 
     protected void trackRegionUser(UUID userId, UUID regionId) {
         dataBuilder.trackRegionUser(userId, regionId)
+    }
+
+    protected Organization persistRestrictedOrg(String orgMode, String namePrefix = "Restricted Org") {
+        return dataBuilder.organization()
+                .withName("${namePrefix} ${orgMode} ${UUID.randomUUID().toString().take(8)}")
+                .withRestrictedMode(orgMode)
+                .persist()
+    }
+
+    protected void assignProjectSponsor(UUID userId, UUID projectId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("INSERT INTO project_users (user_id, project_id, role) VALUES (?, ?, 'PROJECT_SPONSOR')")) {
+            ps.setObject(1, userId)
+            ps.setObject(2, projectId)
+            ps.executeUpdate()
+        }
+    }
+
+    protected Map<String, Object> persistRestrictedProjectWithViewers(String orgMode, boolean withShift = false) {
+        def org = persistRestrictedOrg(orgMode)
+        Polygon regionPoly = new GeometryFactory().createPolygon([
+                new Coordinate(-105.2, 39.6),
+                new Coordinate(-104.8, 39.6),
+                new Coordinate(-104.8, 39.9),
+                new Coordinate(-105.2, 39.9),
+                new Coordinate(-105.2, 39.6)
+        ] as Coordinate[])
+        regionPoly.setSRID(4326)
+        def region = dataBuilder.region()
+                .withName("Restricted View Reg ${UUID.randomUUID().toString().take(6)}")
+                .withGeometry(regionPoly)
+                .persist()
+        def location = dataBuilder.location()
+                .withName("Restricted View Loc")
+                .withAddress("100 View St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(region)
+                .atLocation(location)
+                .withTitle("Authorized Restricted Proj ${UUID.randomUUID()}")
+                .withDescription("Active project under restricted org visible to authorized viewers.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def shift = withShift
+                ? dataBuilder.shift().forProject(project).atLocation(location).persist()
+                : null
+
+        def member = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgMember(member, org).persist()
+        def sponsor = dataBuilder.user().asStandardUser().persist()
+        assignProjectSponsor(sponsor.id(), project.id())
+        def regionalAgent = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        dataBuilder.regionUser().asRegionAgent(regionalAgent, region).persist()
+
+        return [
+                org          : org,
+                region       : region,
+                location     : location,
+                project      : project,
+                shift        : shift,
+                member       : member,
+                sponsor      : sponsor,
+                regionalAgent: regionalAgent
+        ]
+    }
+
+    protected MutableHttpRequest<?> asViewerRole(String path, String viewerRole, Map<String, Object> ctx) {
+        return switch (viewerRole) {
+            case "orgMember" -> authenticated(HttpRequest.GET(path), ctx.member.id().toString(), [ctx.member.role().name()])
+            case "sponsor" -> authenticated(HttpRequest.GET(path), ctx.sponsor.id().toString(), [ctx.sponsor.role().name()])
+            case "regionalAdmin" -> authenticated(HttpRequest.GET(path), ctx.regionalAgent.id().toString(), [ctx.regionalAgent.role().name()])
+            case "globalAdmin" -> asGlobalAdmin(HttpRequest.GET(path))
+            default -> throw new IllegalArgumentException(viewerRole)
+        }
     }
 
     protected <T> MutableHttpRequest<T> asPersona(MutableHttpRequest<T> request, TestPersonas.Persona persona) {

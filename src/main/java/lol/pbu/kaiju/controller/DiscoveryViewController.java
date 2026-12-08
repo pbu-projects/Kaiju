@@ -21,10 +21,9 @@ import io.swagger.v3.oas.annotations.Hidden;
 import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.model.FeaturedProjectView;
-import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ProjectType;
-import lol.pbu.kaiju.model.VerificationStatus;
-import lol.pbu.kaiju.repository.ProjectRepository;
+import lol.pbu.kaiju.security.AuthorizationService;
+import lol.pbu.kaiju.service.ProjectService;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -39,14 +38,14 @@ import static io.micronaut.security.rules.SecurityRule.IS_ANONYMOUS;
 public class DiscoveryViewController {
 
     private final ViewsRenderer<Map<String, Object>, HttpRequest<?>> viewsRenderer;
-    private final ProjectRepository projectRepository;
+    private final ProjectService projectService;
 
     public DiscoveryViewController(
             ViewsRenderer<Map<String, Object>, HttpRequest<?>> viewsRenderer,
-            ProjectRepository projectRepository
+            ProjectService projectService
     ) {
         this.viewsRenderer = viewsRenderer;
-        this.projectRepository = projectRepository;
+        this.projectService = projectService;
     }
 
     @Hidden
@@ -81,9 +80,8 @@ public class DiscoveryViewController {
 
     @Nullable
     private FeaturedProjectView findFeaturedProject() {
-        CursoredPage<Project> page = projectRepository.findByStatusAndDeletedAtIsNull(
-                ProjectStatus.ACTIVE,
-                CursoredPageable.from(1, Sort.of(Sort.Order.asc(ProjectController.DEFAULT_SORT_FIELD)))
+        CursoredPage<Project> page = projectService.getPublicProjects(
+                CursoredPageable.from(1, Sort.of(Sort.Order.asc(ProjectController.DEFAULT_SORT_FIELD))).withoutTotal()
         );
         if (page.isEmpty()) {
             return null;
@@ -95,8 +93,7 @@ public class DiscoveryViewController {
         String organizationName = project.organization() != null && project.organization().name() != null
                 ? project.organization().name()
                 : "";
-        boolean verified = project.organization() != null
-                && project.organization().verificationStatus() == VerificationStatus.VERIFIED;
+        boolean verified = AuthorizationService.isPubliclyVisible(project.organization());
         return new FeaturedProjectView(
                 project.id(),
                 project.title(),

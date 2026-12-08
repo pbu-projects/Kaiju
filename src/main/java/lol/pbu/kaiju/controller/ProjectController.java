@@ -34,7 +34,6 @@ import lol.pbu.kaiju.dto.ProjectLocationRequest;
 import lol.pbu.kaiju.dto.UpdateProjectRequest;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
-import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ProjectService;
@@ -45,6 +44,7 @@ import org.locationtech.jts.geom.Point;
 import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_ANONYMOUS;
@@ -57,6 +57,9 @@ import static lol.pbu.kaiju.security.Permission.PROJECT_APPROVE_CLAIM;
 public class ProjectController {
 
     public static final String DEFAULT_SORT_FIELD = "title";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", DEFAULT_SORT_FIELD, "description", "projectType", "status", "createdAt"
+    );
 
     private final ProjectService projectService;
     private final ProjectRepository projectRepository;
@@ -82,17 +85,12 @@ public class ProjectController {
             @Nullable @Valid CursoredPageable pageable,
             @Nullable Principal principal
     ) {
-        CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD);
-        boolean hasTitle = title != null && !title.isBlank();
+        CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS);
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         if (authorizationService.isSystemAdmin(userId)) {
-            return hasTitle
-                    ? projectRepository.findByTitleAndDeletedAtIsNull(title, resolved)
-                    : projectService.getProjects(resolved);
+            return projectService.getProjects(title, resolved);
         }
-        return hasTitle
-                ? projectRepository.findByTitleAndStatusAndDeletedAtIsNull(title, ProjectStatus.ACTIVE, resolved)
-                : projectRepository.findByStatusAndDeletedAtIsNull(ProjectStatus.ACTIVE, resolved);
+        return projectService.getPublicProjects(title, resolved);
     }
 
     @Secured(IS_ANONYMOUS)
@@ -103,14 +101,11 @@ public class ProjectController {
             return Optional.empty();
         }
         Project project = projectOpt.get();
-        if (project.status() == ProjectStatus.ACTIVE) {
-            return projectOpt;
-        }
-        if (principal == null) {
-            return Optional.empty();
-        }
-        UUID userId = UUID.fromString(principal.getName());
+        UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         if (!authorizationService.canViewProject(userId, project)) {
+            if (userId == null) {
+                return Optional.empty();
+            }
             throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
         }
         return projectOpt;

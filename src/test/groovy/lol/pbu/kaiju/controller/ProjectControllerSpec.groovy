@@ -22,7 +22,6 @@ import lol.pbu.kaiju.model.AuditAction
 import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
@@ -3259,13 +3258,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
                     .withStatus(PENDING)
                     .persist().id()
             default -> {
-                def orgBuilder = dataBuilder.organization().withName("Restricted Locations ${scenario} ${UUID.randomUUID().toString().take(6)}")
-                def org = switch (scenario) {
-                    case "private org" -> orgBuilder.asPrivate().verified().persist()
-                    case "suspended org" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
-                    case "revoked org" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
-                    default -> throw new IllegalArgumentException(scenario)
-                }
+                def org = persistRestrictedOrg(scenario.replace(" org", ""))
                 yield dataBuilder.project()
                         .forOrg(org)
                         .withTitle("Restricted Locations Proj ${UUID.randomUUID()}")
@@ -3283,7 +3276,18 @@ class ProjectControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.NOT_FOUND
 
         where:
-        scenario << ["missing project", "soft-deleted project", "draft project", "pending project", "private org", "suspended org", "revoked org"]
+        scenario << [
+                "missing project",
+                "soft-deleted project",
+                "draft project",
+                "pending project",
+                "private org",
+                "UNVERIFIED org",
+                "PENDING_REVIEW org",
+                "suspended org",
+                "revoked org",
+                "expired org"
+        ]
     }
 
     def "LOCATIONS | non-active project locations allow authorized members and deny outsiders with 403"() {
@@ -3329,13 +3333,7 @@ class ProjectControllerSpec extends BaseControllerSpec {
     @Unroll
     def "LOCATIONS | authenticated GET /projects/{id}/locations returns 403 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
         given: "an active project under a #orgMode organization with an org member"
-        def orgBuilder = dataBuilder.organization().withName("Restricted Auth ${orgMode} ${UUID.randomUUID().toString().take(6)}")
-        def org = switch (orgMode) {
-            case "private" -> orgBuilder.asPrivate().verified().persist()
-            case "SUSPENDED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED).persist()
-            case "REVOKED" -> orgBuilder.asPublic().withVerificationStatus(VerificationStatus.REVOKED).persist()
-            default -> throw new IllegalArgumentException(orgMode)
-        }
+        def org = persistRestrictedOrg(orgMode)
         def member = dataBuilder.user().asStandardUser().persist()
         dataBuilder.organizationUser().asOrgMember(member, org).persist()
         def location = dataBuilder.location()
@@ -3375,6 +3373,174 @@ class ProjectControllerSpec extends BaseControllerSpec {
         }
 
         where:
-        orgMode << ["private", "SUSPENDED", "REVOKED"]
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "LIST | #orgMode org active project is hidden from anonymous and standard users on GET /projects"(String orgMode) {
+        given: "an active project under a #orgMode organization with an alphabetically first unique title"
+        def org = persistRestrictedOrg(orgMode)
+        String uniqueTitle = "000Restricted Proj ${orgMode} ${UUID.randomUUID().toString().take(8)}"
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(uniqueTitle)
+                .withDescription("Project belonging to a restricted organization for list visibility tests.")
+                .withStatus(ACTIVE)
+                .persist()
+        String titleUri = UriBuilder.of("/projects").queryParam("title", uniqueTitle).build().toString()
+        String listUri = "/projects?size=100&sort=title,asc"
+
+        when: "anonymous and standard user list projects via HTTP with title filter and sorted page"
+        def anonTitleResp = client.exchange(HttpRequest.GET(titleUri), Map)
+        def userTitleResp = client.exchange(asVolunteer(HttpRequest.GET(titleUri), TestPersonas.VICTOR_VOLUNTEER), Map)
+        def anonListResp = client.exchange(HttpRequest.GET(listUri), Map)
+        def userListResp = client.exchange(asVolunteer(HttpRequest.GET(listUri), TestPersonas.VICTOR_VOLUNTEER), Map)
+
+        then: "the project is excluded from all HTTP list responses"
+        verifyAll {
+            anonTitleResp.status == HttpStatus.OK
+            (anonTitleResp.body().content as List).isEmpty()
+            userTitleResp.status == HttpStatus.OK
+            (userTitleResp.body().content as List).isEmpty()
+            anonListResp.status == HttpStatus.OK
+            !((anonListResp.body().content as List)*.id.collect { it.toString() }).contains(project.id().toString())
+            userListResp.status == HttpStatus.OK
+            !((userListResp.body().content as List)*.id.collect { it.toString() }).contains(project.id().toString())
+        }
+
+        where:
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "READ | #orgMode org active project returns 404 for anonymous and 403 for standard user on GET /projects/{id}"(String orgMode) {
+        given: "an active project under a #orgMode organization"
+        def org = persistRestrictedOrg(orgMode)
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Restricted Detail ${orgMode} ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Project belonging to a restricted organization for detail visibility tests.")
+                .withStatus(ACTIVE)
+                .persist()
+
+        when: "an anonymous visitor requests GET /projects/{id}"
+        client.exchange(HttpRequest.GET("/projects/${project.id()}"), Project)
+
+        then: "404 NOT_FOUND is returned"
+        def anonEx = thrown(HttpClientResponseException)
+        anonEx.status == HttpStatus.NOT_FOUND
+
+        when: "an unrelated standard user requests GET /projects/{id}"
+        client.exchange(asVolunteer(HttpRequest.GET("/projects/${project.id()}"), TestPersonas.VICTOR_VOLUNTEER), Project)
+
+        then: "403 FORBIDDEN is returned"
+        def userEx = thrown(HttpClientResponseException)
+        userEx.status == HttpStatus.FORBIDDEN
+
+        where:
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "LIST | GET /projects accepts allowed sort field #sortParam for anonymous users"(String sortParam) {
+        given: "a public verified organization with an active project"
+        def org = dataBuilder.organization()
+                .withName("Sortable Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Sortable Proj ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Active project used to verify allowed sort fields on GET /projects.")
+                .withStatus(ACTIVE)
+                .persist()
+
+        when: "an anonymous caller requests GET /projects with an allowed sort parameter"
+        def response = client.exchange(HttpRequest.GET("/projects?size=10&sort=${sortParam}"), Map)
+
+        then: "200 OK is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().content instanceof List
+        }
+
+        where:
+        sortParam << ["title,asc", "createdAt,desc", "description,asc", "status,asc", "projectType,asc", "id,asc"]
+    }
+
+    @Unroll
+    def "LIST | GET /projects rejects unsupported sort field #sortField with 400 Bad Request for non-admin callers"(String sortField) {
+        when: "an anonymous caller requests GET /projects with an unsupported sort field"
+        client.exchange(HttpRequest.GET("/projects?sort=${sortField},asc"), Map)
+
+        then: "400 BAD_REQUEST is returned"
+        def anonEx = thrown(HttpClientResponseException)
+        anonEx.status == HttpStatus.BAD_REQUEST
+
+        when: "a standard user requests GET /projects with an unsupported sort field"
+        client.exchange(asVolunteer(HttpRequest.GET("/projects?sort=${sortField},asc"), TestPersonas.VICTOR_VOLUNTEER), Map)
+
+        then: "400 BAD_REQUEST is returned"
+        def userEx = thrown(HttpClientResponseException)
+        userEx.status == HttpStatus.BAD_REQUEST
+
+        where:
+        sortField << ["organization.name", "managingRegion.name", "unknownField"]
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | excludes active projects from #orgMode organizations"(String orgMode) {
+        given: "an active project under a #orgMode org and one under a public verified org at the same isolated point"
+        double lon = 12.3456d
+        double lat = 45.6789d
+        def restrictedOrg = persistRestrictedOrg(orgMode)
+        def visibleOrg = dataBuilder.organization()
+                .withName("Visible Search Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        def (hiddenEntry) = createSearchProjects(org: restrictedOrg, [
+                [title: "Hidden Search ${orgMode}", sites: [[name: "Hidden Site", lon: lon, lat: lat]]]
+        ])
+        def (visibleEntry) = createSearchProjects(org: visibleOrg, [
+                [title: "Visible Search ${orgMode}", sites: [[name: "Visible Site", lon: lon, lat: lat]]]
+        ])
+
+        when: "searching projects by location anonymously"
+        def response = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 1000.0d, size: 100)
+        List<String> returnedIds = (response.body().content as List)*.projectId.collect { it.toString() }
+
+        then: "only the public verified org project is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            returnedIds.contains(visibleEntry.project.id().toString())
+            !returnedIds.contains(hiddenEntry.project.id().toString())
+        }
+
+        where:
+        orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "READ | #viewerRole can view active project under #orgMode org on GET /projects/{id}"(String orgMode, String viewerRole) {
+        given: "an active project under a #orgMode organization in a region with authorized viewers"
+        def ctx = persistRestrictedProjectWithViewers(orgMode)
+        def request = asViewerRole("/projects/${ctx.project.id()}", viewerRole, ctx)
+
+        when: "the authorized caller requests GET /projects/{id}"
+        def response = client.exchange(request, Project)
+
+        then: "200 OK is returned with the project"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            id() == ctx.project.id()
+        }
+
+        where:
+        [orgMode, viewerRole] << [
+                ["private", "UNVERIFIED", "expired"],
+                ["orgMember", "sponsor", "regionalAdmin", "globalAdmin"]
+        ].combinations()
     }
 }
