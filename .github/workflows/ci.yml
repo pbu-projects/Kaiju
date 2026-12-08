@@ -28,7 +28,7 @@ jobs:
       - name: Set up GraalVM JDK 25
         uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
         with:
-          version: '25.5'
+          version: '25.6.5.1'
           distribution: 'graalvm-community'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
