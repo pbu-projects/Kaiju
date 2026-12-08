@@ -843,39 +843,10 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         List<Future<Project>> futures = []
         List<Project> created = []
         try {
-            try (def executor = Executors.newVirtualThreadPerTaskExecutor()) {
-                futures = (1..concurrency).collect {
-                    executor.submit({ ->
-                        gate.await()
-                        projectService.createProject(
-                                Project.forCreation(
-                                        ctx.org,
-                                        null,
-                                        sharedTitle,
-                                        "Description with at least twenty characters here.",
-                                        ProjectType.STANDARD,
-                                        ProjectStatus.DRAFT,
-                                        [],
-                                        []
-                                ),
-                                ctx.admin.id()
-                        )
-                    } as Callable<Project>)
-                }
-            }
+            futures = submitConcurrentCreates(concurrency, gate, ctx.org, sharedTitle, ctx.admin.id())
             created = futures.collect { it.get() }
         } finally {
-            futures.each { future ->
-                try {
-                    if (future.isDone() && !future.isCancelled()) {
-                        Project p = future.get()
-                        if (p?.id() != null) {
-                            dataBuilder.trackProject(p.id())
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-            }
+            trackCompletedFutures(futures)
         }
 
         then: "all creations succeed and every project receives a distinct slug"
@@ -883,6 +854,47 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
             created.size() == concurrency
             created.every { it.id() != null && it.slug()?.startsWith("concurrent-park-cleanup-${suffix}") }
             created*.slug().unique().size() == concurrency
+        }
+    }
+
+    private List<Future<Project>> submitConcurrentCreates(
+            int concurrency,
+            CyclicBarrier gate,
+            Organization org,
+            String title,
+            UUID actorId
+    ) {
+        try (def executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            return (1..concurrency).collect {
+                executor.submit({ ->
+                    gate.await()
+                    projectService.createProject(
+                            Project.forCreation(
+                                    org,
+                                    null,
+                                    title,
+                                    "Description with at least twenty characters here.",
+                                    ProjectType.STANDARD,
+                                    ProjectStatus.DRAFT,
+                                    [],
+                                    []
+                            ),
+                            actorId
+                    )
+                } as Callable<Project>)
+            }
+        }
+    }
+
+    private void trackCompletedFutures(List<Future<Project>> futures) {
+        futures.findAll { it.isDone() && !it.isCancelled() }.each { future ->
+            try {
+                Project p = future.get()
+                if (p?.id() != null) {
+                    dataBuilder.trackProject(p.id())
+                }
+            } catch (Exception ignored) {
+            }
         }
     }
 

@@ -641,23 +641,28 @@ public class DefaultProjectService implements ProjectService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Maximum group size must be at least 1");
         }
         String normalizedImageUrl = normalizeAndValidateImageUrl(project.imageUrl());
-        if (project.contributions() != null) {
-            Set<ContributionKey> seenKeys = new HashSet<>();
-            project.contributions().forEach(item -> {
-                if (item == null || item.contributionType() == null) {
-                    throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Contribution type is required");
-                }
-                String normalizedTitle = Location.normalizeText(item.title());
-                if (!seenKeys.add(new ContributionKey(item.contributionType(), normalizedTitle))) {
-                    String titleDetail = normalizedTitle != null ? " and title " + normalizedTitle : "";
-                    throw new HttpStatusException(
-                            HttpStatus.BAD_REQUEST,
-                            "Duplicate project contribution for type " + item.contributionType() + titleDetail
-                    );
-                }
-            });
-        }
+        validateContributions(project.contributions());
         return normalizedImageUrl;
+    }
+
+    private void validateContributions(@Nullable List<ProjectContribution> contributions) {
+        if (contributions == null) {
+            return;
+        }
+        Set<ContributionKey> seenKeys = new HashSet<>();
+        contributions.forEach(item -> {
+            if (item == null || item.contributionType() == null) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Contribution type is required");
+            }
+            String normalizedTitle = Location.normalizeText(item.title());
+            if (!seenKeys.add(new ContributionKey(item.contributionType(), normalizedTitle))) {
+                String titleDetail = normalizedTitle != null ? " and title " + normalizedTitle : "";
+                throw new HttpStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Duplicate project contribution for type " + item.contributionType() + titleDetail
+                );
+            }
+        });
     }
 
     private List<ProjectContribution> normalizeContributions(@Nullable List<ProjectContribution> contributions) {
@@ -748,12 +753,23 @@ public class DefaultProjectService implements ProjectService {
         String ascii = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toLowerCase(Locale.ROOT);
-        String cleaned = ascii.replaceAll("[^a-z0-9]+", "-")
-                .replaceAll("^-+|-+$", "");
+        String cleaned = trimHyphens(ascii.replaceAll("[^a-z0-9]+", "-"));
         if (cleaned.length() <= maxLength) {
             return cleaned;
         }
-        return cleaned.substring(0, maxLength).replaceAll("-+$", "");
+        return trimHyphens(cleaned.substring(0, maxLength));
+    }
+
+    private static String trimHyphens(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '-') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '-') {
+            end--;
+        }
+        return value.substring(start, end);
     }
 
     private static @Nullable String normalizeAndValidateImageUrl(@Nullable String rawImageUrl) {
@@ -767,7 +783,7 @@ public class DefaultProjectService implements ProjectService {
         URI parsed;
         try {
             parsed = URI.create(value);
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
         }
         String scheme = parsed.getScheme();
@@ -795,13 +811,13 @@ public class DefaultProjectService implements ProjectService {
             }
             try {
                 return !isDisallowedIpAddress(InetAddress.ofLiteral(literal));
-            } catch (IllegalArgumentException ignored) {
+            } catch (IllegalArgumentException _) {
                 return false;
             }
         }
         try {
             return !isDisallowedIpAddress(InetAddress.ofLiteral(candidate));
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             // Not an IP literal; validate as a public DNS hostname below.
         }
         String lower = candidate.toLowerCase(Locale.ROOT);
