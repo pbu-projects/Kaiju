@@ -13,7 +13,13 @@ import java.util.UUID;
 public interface ProjectService {
 
     @NonNull
-    CursoredPage<Project> getProjects(@NonNull CursoredPageable pageable);
+    CursoredPage<Project> getProjects(@Nullable String title, @NonNull CursoredPageable pageable);
+
+    @NonNull
+    CursoredPage<Project> getPublicProjects(@NonNull CursoredPageable pageable);
+
+    @NonNull
+    CursoredPage<Project> getPublicProjects(@Nullable String title, @NonNull CursoredPageable pageable);
 
     @NonNull
     Optional<Project> getProjectById(@NonNull UUID id);

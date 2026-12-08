@@ -18,6 +18,7 @@ import lol.pbu.kaiju.model.AuditAction;
 import lol.pbu.kaiju.model.LocationScheduleView;
 import lol.pbu.kaiju.model.LocationShiftView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
+import lol.pbu.kaiju.model.ProjectPageRow;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
@@ -30,6 +31,7 @@ import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.util.LocationTimezones;
+import lol.pbu.kaiju.util.PageRequests;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
@@ -100,8 +102,34 @@ public class DefaultProjectService implements ProjectService {
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public CursoredPage<Project> getProjects(@NonNull CursoredPageable pageable) {
-        return projectRepository.findByDeletedAtIsNull(pageable);
+    public CursoredPage<Project> getProjects(@Nullable String title, @NonNull CursoredPageable pageable) {
+        boolean hasTitle = title != null && !title.isBlank();
+        return hasTitle
+                ? projectRepository.findByTitleAndDeletedAtIsNull(title, pageable)
+                : projectRepository.findByDeletedAtIsNull(pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<Project> getPublicProjects(@NonNull CursoredPageable pageable) {
+        return getPublicProjects(null, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<Project> getPublicProjects(@Nullable String title, @NonNull CursoredPageable pageable) {
+        boolean hasTitle = title != null && !title.isBlank();
+        CursoredPage<ProjectPageRow> page = hasTitle
+                ? projectRepository.findByTitleAndStatus(title, ProjectStatus.ACTIVE, pageable)
+                : projectRepository.findByStatus(ProjectStatus.ACTIVE, pageable);
+        return PageRequests.hydrateCursoredPage(
+                page,
+                ProjectPageRow::id,
+                projectRepository::findByIdIn,
+                Project::id
+        );
     }
 
     @Override
