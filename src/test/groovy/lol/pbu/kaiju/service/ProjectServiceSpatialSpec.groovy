@@ -1,9 +1,13 @@
 package lol.pbu.kaiju.service
 
+import io.micronaut.data.exceptions.DataAccessException
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import io.micronaut.transaction.TransactionCallback
+import io.micronaut.transaction.TransactionDefinition
+import io.micronaut.transaction.TransactionOperations
 import jakarta.inject.Inject
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.domain.AdministrativeRegion
@@ -11,8 +15,12 @@ import lol.pbu.kaiju.domain.Boundary
 import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.ProjectContribution
 import lol.pbu.kaiju.domain.Shift
 import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
+import lol.pbu.kaiju.model.PhysicalDemand
 import lol.pbu.kaiju.model.ProjectLocationsView
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
@@ -24,6 +32,7 @@ import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.OrganizationRepository
 import lol.pbu.kaiju.repository.PermissionQueryRepository
+import lol.pbu.kaiju.repository.ProjectContributionRepository
 import lol.pbu.kaiju.repository.ProjectRepository
 import lol.pbu.kaiju.repository.ShiftRepository
 import lol.pbu.kaiju.repository.UserRepository
@@ -32,9 +41,15 @@ import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 @MicronautTest(transactional = false)
 class ProjectServiceSpatialSpec extends BaseControllerSpec {
@@ -253,16 +268,23 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         AuditService mockAudit = Mock(AuditService)
         ShiftRepository mockShiftRepo = Mock(ShiftRepository)
         ShiftService mockShiftService = Mock(ShiftService)
+        ProjectContributionRepository mockContributionRepo = Mock(ProjectContributionRepository)
+        TransactionOperations<Connection> mockTxOps = Mock(TransactionOperations)
+        mockTxOps.execute(_ as TransactionDefinition, _ as TransactionCallback) >> { TransactionDefinition defn, TransactionCallback cb ->
+            cb.call(null)
+        }
         DefaultProjectService unitService = new DefaultProjectService(
                 mockProjectRepo,
                 mockRegionRepo,
                 mockOrgRepo,
                 Mock(LocationRepository),
                 Mock(BoundaryRepository),
+                mockContributionRepo,
                 mockShiftRepo,
                 mockShiftService,
                 unitAuth,
-                mockAudit
+                mockAudit,
+                mockTxOps
         )
 
         UUID actorId = UUID.randomUUID()
@@ -293,14 +315,16 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         mockProjectRepo.update(_ as Project) >> { Project p -> p }
 
         [
-                unitService     : unitService,
-                mockProjectRepo : mockProjectRepo,
-                mockShiftRepo   : mockShiftRepo,
-                mockShiftService: mockShiftService,
-                actorId         : actorId,
-                projectId       : projectId,
-                region          : region,
-                existingBnd     : existingBnd
+                unitService         : unitService,
+                mockProjectRepo     : mockProjectRepo,
+                mockOrgRepo         : mockOrgRepo,
+                mockContributionRepo: mockContributionRepo,
+                mockShiftRepo       : mockShiftRepo,
+                mockShiftService    : mockShiftService,
+                actorId             : actorId,
+                projectId           : projectId,
+                region              : region,
+                existingBnd         : existingBnd
         ]
     }
 
@@ -579,5 +603,316 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
             locations()[1].shifts()*.id() == [spilloverShift.id()]
             locations()[1].shifts()[0].remainingSpots() == 6
         }
+    }
+
+    @Unroll
+    def "ProjectService | createProject rejects invalid #scenario with BAD_REQUEST"(
+            String scenario,
+            Integer minAge,
+            Integer maxGroupSize,
+            String imageUrl,
+            List<ProjectContribution> contributions
+    ) {
+        given: "a global admin and valid organization"
+        def ctx = createEdgeProjectContext()
+
+        when: "creating a project directly through ProjectService with invalid details"
+        projectService.createProject(
+                Project.forCreation(
+                        ctx.org,
+                        null,
+                        "Service Validation Project",
+                        "Description with at least twenty characters here.",
+                        ProjectType.STANDARD,
+                        ProjectStatus.DRAFT,
+                        [],
+                        [],
+                        imageUrl,
+                        null,
+                        minAge,
+                        maxGroupSize,
+                        PhysicalDemand.LOW,
+                        null,
+                        contributions
+                ),
+                ctx.admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        scenario                         | minAge | maxGroupSize | imageUrl                                       | contributions
+        "minAge below zero"              | -1     | 5            | null                                           | null
+        "maxGroupSize below one"         | 10     | 0            | null                                           | null
+        "non-http imageUrl"              | null   | null         | "javascript:alert(1)"                          | null
+        "imageUrl without host"          | null   | null         | "https://"                                     | null
+        "imageUrl with userinfo"         | null   | null         | "https://user:pass@example.org/banner.png"     | null
+        "imageUrl targeting localhost"   | null   | null         | "http://localhost/banner.png"                  | null
+        "imageUrl targeting 127.0.0.1"   | null   | null         | "http://127.0.0.1/banner.png"                  | null
+        "imageUrl targeting metadata IP" | null   | null         | "http://169.254.169.254/latest/meta-data/"     | null
+        "imageUrl targeting [::1]"       | null   | null         | "http://[::1]/banner.png"                      | null
+        "imageUrl targeting 10.0.0.1"    | null   | null         | "http://10.0.0.1/banner.png"                   | null
+        "imageUrl targeting 172.16.0.1"  | null   | null         | "http://172.16.0.1/banner.png"                 | null
+        "imageUrl targeting 192.168.1.1" | null   | null         | "http://192.168.1.1/banner.png"                | null
+        "duplicate named contributions"  | null   | null         | null                                           | [
+                ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.ITEM, "Gloves", null),
+                ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.SPOT, "Gloves", null)
+        ]
+        "duplicate untitled contributions" | null | null         | null                                           | [
+                ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.ITEM, null, "First"),
+                ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.SPOT, "   ", "Second")
+        ]
+    }
+
+    def "ProjectService | createProject falls back to 'project' slug when title has no ASCII alphanumeric characters"() {
+        given: "a mocked project harness with an organization"
+        def h = createMockProjectHarness()
+        UUID orgId = UUID.randomUUID()
+        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        h.mockOrgRepo.findById(orgId) >> Optional.of(org)
+        h.mockProjectRepo.save(_ as Project) >> { Project p -> p.withId(UUID.randomUUID()) }
+
+        when: "creating a project whose title contains only symbols"
+        Project created = h.unitService.createProject(
+                Project.forCreation(org, null, "!!! ???", "Description long enough for validation.", ProjectType.STANDARD, ProjectStatus.DRAFT, [], []),
+                h.actorId
+        )
+
+        then: "the auto-generated slug falls back to 'project'"
+        created.slug() == "project"
+    }
+
+    def "ProjectService | updateProject keeps existing contribution IDs when contributions are semantically unchanged"() {
+        given: "a mocked existing project with one persisted contribution"
+        def h = createMockProjectHarness()
+        UUID contribProjectId = UUID.randomUUID()
+        UUID existingContributionId = UUID.randomUUID()
+        ProjectContribution existingContribution = new ProjectContribution(
+                existingContributionId,
+                Project.forId(contribProjectId),
+                ContributionType.IN_PERSON,
+                AvailabilityUnit.SPOT,
+                "Trail Steward",
+                "Maintain trail markers"
+        )
+        Project existingWithContribution = new Project(
+                contribProjectId,
+                null,
+                h.region,
+                "Active With Contribution",
+                "Description long enough",
+                ProjectType.STANDARD,
+                ProjectStatus.ACTIVE,
+                OffsetDateTime.now(ZoneOffset.UTC),
+                null,
+                null,
+                [],
+                [h.existingBnd],
+                null,
+                "active-with-contribution",
+                null,
+                null,
+                null,
+                null,
+                [existingContribution]
+        )
+        h.mockProjectRepo.findById(contribProjectId) >> Optional.of(existingWithContribution)
+
+        when: "updating the project with semantically identical contribution details"
+        Project updated = h.unitService.updateProject(
+                contribProjectId,
+                Project.forUpdate(
+                        contribProjectId,
+                        null,
+                        h.region,
+                        "Active With Contribution Updated",
+                        "Description long enough",
+                        ProjectType.STANDARD,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        [ProjectContribution.forCreation(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "  Trail Steward  ", "  Maintain trail markers  ")]
+                ),
+                h.actorId
+        )
+
+        then: "no delete or re-insert is performed and the existing contribution ID is kept"
+        0 * h.mockContributionRepo.deleteByProjectId(_)
+        0 * h.mockContributionRepo.save(_)
+        verifyAll(updated) {
+            contributions().size() == 1
+            contributions()[0].id() == existingContributionId
+        }
+    }
+
+    def "ProjectService | createProject throws CONFLICT on explicit slug 23505 race"() {
+        given: "a mocked project harness where save throws SQLState 23505 on uq_projects_slug_active"
+        def h = createMockProjectHarness()
+        UUID orgId = UUID.randomUUID()
+        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        h.mockOrgRepo.findById(orgId) >> Optional.of(org)
+        h.mockProjectRepo.save(_ as Project) >> {
+            throw new DataAccessException(
+                    "Unique violation",
+                    new SQLException("duplicate key value violates unique constraint \"uq_projects_slug_active\"", "23505")
+            )
+        }
+
+        when: "creating a project with an explicit slug that loses a concurrent insert race"
+        h.unitService.createProject(
+                Project.forCreation(org, null, "Race Project", "Description long enough for validation.", ProjectType.STANDARD, ProjectStatus.DRAFT, [], [], null, "race-slug", null, null, null, null, null),
+                h.actorId
+        )
+
+        then: "CONFLICT is thrown"
+        HttpStatusException conflict = thrown()
+        conflict.status == HttpStatus.CONFLICT
+    }
+
+    def "ProjectService | updateProject throws CONFLICT on explicit slug 23505 race"() {
+        given: "a mocked project harness where update throws SQLState 23505 on uq_projects_slug_active"
+        def h = createMockProjectHarness()
+
+        when: "updating a project with an explicit slug that loses a concurrent update race"
+        h.unitService.updateProject(
+                h.projectId,
+                Project.forUpdate(h.projectId, null, h.region, "Updated", "Description long enough for validation.", ProjectType.STANDARD, [], null, null, "race-slug", null, null, null, null, null),
+                h.actorId
+        )
+
+        then: "CONFLICT is thrown"
+        1 * h.mockProjectRepo.update(_ as Project) >> {
+            throw new DataAccessException(
+                    "Unique violation",
+                    new SQLException("duplicate key value violates unique constraint \"uq_projects_slug_active\"", "23505")
+            )
+        }
+        HttpStatusException conflict = thrown()
+        conflict.status == HttpStatus.CONFLICT
+    }
+
+    def "ProjectService | createProject retries in a fresh transaction when auto-generated slug hits 23505 race"() {
+        given: "a mocked project harness where the first save hits 23505 and a subsequent check sees the winning slug"
+        def h = createMockProjectHarness()
+        UUID orgId = UUID.randomUUID()
+        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        h.mockOrgRepo.findById(orgId) >> Optional.of(org)
+        int saveCalls = 0
+        h.mockProjectRepo.existsActiveSlug("shared-cleanup") >>> [false, true]
+        h.mockProjectRepo.existsActiveSlug("shared-cleanup-2") >> false
+        h.mockProjectRepo.save(_ as Project) >> { Project p ->
+            saveCalls++
+            if (saveCalls == 1) {
+                throw new DataAccessException(
+                        "Unique violation",
+                        new SQLException("duplicate key value violates unique constraint \"uq_projects_slug_active\"", "23505")
+                )
+            }
+            return p.withId(UUID.randomUUID())
+        }
+
+        when: "creating a project without an explicit slug during a concurrent collision"
+        Project created = h.unitService.createProject(
+                Project.forCreation(org, null, "Shared Cleanup", "Description long enough for validation.", ProjectType.STANDARD, ProjectStatus.DRAFT, [], []),
+                h.actorId
+        )
+
+        then: "the retry succeeds with the next available slug"
+        verifyAll {
+            saveCalls == 2
+            created.slug() == "shared-cleanup-2"
+        }
+    }
+
+    def "ProjectService | concurrent createProject calls with identical titles all succeed with unique slugs"() {
+        given: "a global admin, verified organization, and shared title"
+        def ctx = createEdgeProjectContext()
+        String suffix = UUID.randomUUID().toString().take(8)
+        String sharedTitle = "Concurrent Park Cleanup ${suffix}"
+        int concurrency = 8
+        CyclicBarrier gate = new CyclicBarrier(concurrency)
+
+        when: "8 virtual threads concurrently create projects with the same title"
+        List<Future<Project>> futures = []
+        List<Project> created = []
+        try {
+            futures = submitConcurrentCreates(concurrency, gate, ctx.org, sharedTitle, ctx.admin.id())
+            created = futures.collect { it.get() }
+        } finally {
+            trackCompletedFutures(futures)
+        }
+
+        then: "all creations succeed and every project receives a distinct slug"
+        verifyAll {
+            created.size() == concurrency
+            created.every { it.id() != null && it.slug()?.startsWith("concurrent-park-cleanup-${suffix}") }
+            created*.slug().unique().size() == concurrency
+        }
+    }
+
+    private List<Future<Project>> submitConcurrentCreates(
+            int concurrency,
+            CyclicBarrier gate,
+            Organization org,
+            String title,
+            UUID actorId
+    ) {
+        try (def executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            return (1..concurrency).collect {
+                executor.submit({ ->
+                    gate.await()
+                    projectService.createProject(
+                            Project.forCreation(
+                                    org,
+                                    null,
+                                    title,
+                                    "Description with at least twenty characters here.",
+                                    ProjectType.STANDARD,
+                                    ProjectStatus.DRAFT,
+                                    [],
+                                    []
+                            ),
+                            actorId
+                    )
+                } as Callable<Project>)
+            }
+        }
+    }
+
+    private void trackCompletedFutures(List<Future<Project>> futures) {
+        futures.findAll { it.isDone() && !it.isCancelled() }.each { future ->
+            try {
+                Project p = future.get()
+                if (p?.id() != null) {
+                    dataBuilder.trackProject(p.id())
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    def "PostgreSQL | rejects duplicate untitled project_contributions via NULLS NOT DISTINCT constraint"() {
+        given: "a persisted project with one untitled IN_PERSON contribution"
+        def ctx = createEdgeProjectContext()
+        Project project = dataBuilder.project()
+                .forOrg(ctx.org)
+                .withTitle("Untitled Constraint Project ${UUID.randomUUID().toString().take(8)}")
+                .withStatus(ProjectStatus.DRAFT)
+                .withContribution(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, null, "First untitled")
+                .persist()
+
+        when: "inserting a second untitled IN_PERSON contribution directly into PostgreSQL"
+        dataBuilder.addProjectContribution(project.id(), ContributionType.IN_PERSON, AvailabilityUnit.HOURS, null, "Second untitled")
+
+        then: "PostgreSQL rejects the duplicate untitled row with SQLState 23505"
+        SQLException ex = thrown()
+        ex.SQLState == "23505"
     }
 }

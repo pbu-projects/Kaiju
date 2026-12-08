@@ -5,16 +5,20 @@ import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.data.model.Sort;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
-import io.micronaut.transaction.annotation.Transactional;
+import io.micronaut.transaction.TransactionDefinition;
+import io.micronaut.transaction.TransactionOperations;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.domain.AdministrativeRegion;
 import lol.pbu.kaiju.domain.Boundary;
 import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.domain.Organization;
 import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.domain.ProjectContribution;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.AuditAction;
+import lol.pbu.kaiju.model.AvailabilityUnit;
+import lol.pbu.kaiju.model.ContributionType;
 import lol.pbu.kaiju.model.LocationScheduleView;
 import lol.pbu.kaiju.model.LocationShiftView;
 import lol.pbu.kaiju.model.ProjectLocationsView;
@@ -25,6 +29,7 @@ import lol.pbu.kaiju.repository.AdministrativeRegionRepository;
 import lol.pbu.kaiju.repository.BoundaryRepository;
 import lol.pbu.kaiju.repository.LocationRepository;
 import lol.pbu.kaiju.repository.OrganizationRepository;
+import lol.pbu.kaiju.repository.ProjectContributionRepository;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.repository.ShiftRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
@@ -32,16 +37,26 @@ import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.util.LocationTimezones;
 import lol.pbu.kaiju.util.PageRequests;
+import io.micronaut.transaction.annotation.Transactional;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.PSQLState;
 
+import java.net.InetAddress;
+import java.net.URI;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -53,6 +68,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -66,16 +82,29 @@ public class DefaultProjectService implements ProjectService {
     private static final String UNAUTHORIZED_ASSIGN_REGION = "You do not have authority to assign this managing region";
     private static final String UNAUTHORIZED_UNASSIGN_REGION = "You do not have authority to unassign this managing region";
     private static final String ORGANIZATION_REQUIRED = "Organization is required";
+    private static final String SLUG_ALREADY_IN_USE = "Project slug is already in use";
+    private static final String INVALID_IMAGE_URL_MESSAGE = "Project image URL must be a valid public http or https URL";
+    private static final String SQL_STATE_UNIQUE_VIOLATION = PSQLState.UNIQUE_VIOLATION.getState();
+    private static final String SLUG_UNIQUE_INDEX = "uq_projects_slug_active";
+    private static final int MAX_SLUG_LENGTH = 200;
+    private static final int AUTO_SLUG_BASE_MAX_LENGTH = 180;
+    private static final int MAX_AUTO_SLUG_ATTEMPTS = 5;
+    private static final int RANDOM_SLUG_RETRY_THRESHOLD = 2;
+    private static final int MAX_IMAGE_URL_LENGTH = 500;
+    private static final Pattern DNS_LABEL_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
+    private static final Pattern TLD_PATTERN = Pattern.compile("^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$");
 
     private final ProjectRepository projectRepository;
     private final AdministrativeRegionRepository administrativeRegionRepository;
     private final OrganizationRepository organizationRepository;
     private final LocationRepository locationRepository;
     private final BoundaryRepository boundaryRepository;
+    private final ProjectContributionRepository projectContributionRepository;
     private final ShiftRepository shiftRepository;
     private final ShiftService shiftService;
     private final AuthorizationService authorizationService;
     private final AuditService auditService;
+    private final TransactionOperations<Connection> transactionOperations;
 
     public DefaultProjectService(
             ProjectRepository projectRepository,
@@ -83,20 +112,24 @@ public class DefaultProjectService implements ProjectService {
             OrganizationRepository organizationRepository,
             LocationRepository locationRepository,
             BoundaryRepository boundaryRepository,
+            ProjectContributionRepository projectContributionRepository,
             ShiftRepository shiftRepository,
             ShiftService shiftService,
             AuthorizationService authorizationService,
-            AuditService auditService
+            AuditService auditService,
+            TransactionOperations<Connection> transactionOperations
     ) {
         this.projectRepository = projectRepository;
         this.administrativeRegionRepository = administrativeRegionRepository;
         this.organizationRepository = organizationRepository;
         this.locationRepository = locationRepository;
         this.boundaryRepository = boundaryRepository;
+        this.projectContributionRepository = projectContributionRepository;
         this.shiftRepository = shiftRepository;
         this.shiftService = shiftService;
         this.authorizationService = authorizationService;
         this.auditService = auditService;
+        this.transactionOperations = transactionOperations;
     }
 
     @Override
@@ -207,8 +240,8 @@ public class DefaultProjectService implements ProjectService {
         return Optional.of(new ProjectLocationsView(project.id(), locations, virtualShifts));
     }
 
+    // Kept non-transactional so a SQLState 23505 slug race retries in a fresh transaction (25P02).
     @Override
-    @Transactional
     @NonNull
     public Project createProject(@NonNull Project project, @NonNull UUID actorUserId) {
         User actor = authorizationService.requireActor(actorUserId);
@@ -218,10 +251,52 @@ public class DefaultProjectService implements ProjectService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, ORGANIZATION_REQUIRED);
         }
 
+        String normalizedImageUrl = validateProjectDetails(project);
+        Project normalizedProject = project.withImageUrl(normalizedImageUrl);
+        String explicitSlug = Location.normalizeText(project.slug());
+        if (explicitSlug != null) {
+            String normalizedExplicitSlug = normalizeExplicitSlug(explicitSlug);
+            try {
+                return transactionOperations.execute(
+                        TransactionDefinition.of(TransactionDefinition.Propagation.REQUIRES_NEW),
+                        status -> executeCreateAttempt(normalizedProject, actor, creationAuthority, normalizedExplicitSlug, false)
+                );
+            } catch (RuntimeException ex) {
+                if (isSlugUniqueViolation(ex)) {
+                    throw new HttpStatusException(HttpStatus.CONFLICT, SLUG_ALREADY_IN_USE);
+                }
+                throw ex;
+            }
+        }
+
+        for (int attempt = 0; attempt < MAX_AUTO_SLUG_ATTEMPTS; attempt++) {
+            boolean useRandomSuffix = attempt >= RANDOM_SLUG_RETRY_THRESHOLD;
+            try {
+                return transactionOperations.execute(
+                        TransactionDefinition.of(TransactionDefinition.Propagation.REQUIRES_NEW),
+                        status -> executeCreateAttempt(normalizedProject, actor, creationAuthority, null, useRandomSuffix)
+                );
+            } catch (RuntimeException ex) {
+                if (!isSlugUniqueViolation(ex)) {
+                    throw ex;
+                }
+            }
+        }
+        throw new HttpStatusException(HttpStatus.CONFLICT, SLUG_ALREADY_IN_USE);
+    }
+
+    private Project executeCreateAttempt(
+            Project project,
+            User actor,
+            CreationAuthority creationAuthority,
+            @Nullable String explicitSlug,
+            boolean useRandomAutoSuffix
+    ) {
         List<Location> domainLocations = project.locations() != null
                 ? LocationTimezones.resolveNewLocations(locationRepository, project.locations())
                 : List.of();
         List<Boundary> domainBoundaries = project.boundaries() != null ? project.boundaries() : List.of();
+        List<ProjectContribution> domainContributions = normalizeContributions(project.contributions());
         ProjectStatus requestedStatus = project.status() != null ? project.status() : ProjectStatus.DRAFT;
 
         Organization org = organizationRepository.findById(project.organization().id()).orElse(null);
@@ -233,6 +308,7 @@ public class DefaultProjectService implements ProjectService {
         }
 
         AdministrativeRegion managingRegion = validateAndResolveManagingRegion(project, org.id(), actor);
+        String resolvedSlug = resolveSlugForCreate(project.title(), explicitSlug, useRandomAutoSuffix);
 
         Project candidate = project.withCreationDetails(
                 org,
@@ -240,14 +316,26 @@ public class DefaultProjectService implements ProjectService {
                 requestedStatus,
                 OffsetDateTime.now(ZoneOffset.UTC),
                 domainLocations,
-                domainBoundaries
+                domainBoundaries,
+                resolvedSlug,
+                List.of()
         );
 
         ProjectStatus initialStatus = authorizationService.evaluateProjectCreationByUser(actor, candidate, creationAuthority);
         Project saved = projectRepository.save(candidate.withStatus(initialStatus));
         List<Location> persistedLocations = syncProjectLocations(saved.id(), project.locations(), domainLocations, List.of(), !domainLocations.isEmpty());
         List<Boundary> persistedBoundaries = syncProjectBoundaries(saved.id(), project.boundaries(), domainBoundaries, List.of(), !domainBoundaries.isEmpty());
-        Project created = saved.withLocations(persistedLocations).withBoundaries(persistedBoundaries);
+        List<ProjectContribution> persistedContributions = syncProjectContributions(
+                saved.id(),
+                project.contributions(),
+                domainContributions,
+                List.of(),
+                !domainContributions.isEmpty()
+        );
+        Project created = saved
+                .withLocations(persistedLocations)
+                .withBoundaries(persistedBoundaries)
+                .withContributions(persistedContributions);
         auditService.recordProjectAudit(created, actor, AuditAction.CREATED);
         return created;
     }
@@ -279,39 +367,54 @@ public class DefaultProjectService implements ProjectService {
     public Project updateProject(@NonNull UUID id, @NonNull Project project, @NonNull UUID actorUserId) {
         User actor = authorizationService.requireActor(actorUserId);
         Project existing = requireModifiableProject(id, actor, "You do not have permission to modify this project");
+        String normalizedImageUrl = validateProjectDetails(project);
+        Project normalizedProject = project.withImageUrl(normalizedImageUrl);
 
-        Organization targetOrg = resolveTargetOrganization(actor, existing, project);
+        Organization targetOrg = resolveTargetOrganization(actor, existing, normalizedProject);
         UUID existingOrgId = existing.organization() != null ? existing.organization().id() : null;
         UUID effectiveOrgId = targetOrg != null ? targetOrg.id() : existingOrgId;
-        AdministrativeRegion targetRegion = resolveTargetRegion(actor, existing, effectiveOrgId, project);
+        AdministrativeRegion targetRegion = resolveTargetRegion(actor, existing, effectiveOrgId, normalizedProject);
+        String resolvedSlug = resolveSlugForUpdate(existing, normalizedProject);
 
         List<Location> existingLocations = existing.locations() != null ? existing.locations() : List.of();
         List<Boundary> existingBoundaries = existing.boundaries() != null ? existing.boundaries() : List.of();
-        List<Location> domainLocations = resolveRequestedLocations(project.locations(), existingLocations);
-        List<Boundary> domainBoundaries = resolveRequestedBoundaries(project.boundaries(), existingBoundaries);
+        List<ProjectContribution> existingContributions = existing.contributions() != null ? existing.contributions() : List.of();
+        List<Location> domainLocations = resolveRequestedLocations(normalizedProject.locations(), existingLocations);
+        List<Boundary> domainBoundaries = resolveRequestedBoundaries(normalizedProject.boundaries(), existingBoundaries);
+        List<ProjectContribution> domainContributions = normalizedProject.contributions() != null
+                ? normalizeContributions(normalizedProject.contributions())
+                : existingContributions;
         boolean locationsModified = areRelationsChanged(
-                project.locations(),
+                normalizedProject.locations(),
                 domainLocations,
                 existingLocations,
                 DefaultProjectService::samePersistedOrSemanticLocation
         );
         boolean boundariesModified = areRelationsChanged(
-                project.boundaries(),
+                normalizedProject.boundaries(),
                 domainBoundaries,
                 existingBoundaries,
                 DefaultProjectService::samePersistedOrSemanticBoundary
+        );
+        boolean contributionsModified = areRelationsChanged(
+                normalizedProject.contributions(),
+                domainContributions,
+                existingContributions,
+                DefaultProjectService::sameContribution
         );
 
         Project candidate = existing.withUpdatedDetails(
                 targetOrg,
                 targetRegion,
-                project,
-                project.status() != null ? project.status() : existing.status(),
+                normalizedProject,
+                normalizedProject.status() != null ? normalizedProject.status() : existing.status(),
                 domainLocations,
-                domainBoundaries
+                domainBoundaries,
+                resolvedSlug,
+                existingContributions
         );
 
-        if (project.locations() != null) {
+        if (normalizedProject.locations() != null) {
             authorizationService.authorizeProjectLocationUpdate(actor, candidate);
         }
 
@@ -324,27 +427,46 @@ public class DefaultProjectService implements ProjectService {
                 actor,
                 existing,
                 candidate,
-                project.status(),
+                normalizedProject.status(),
                 locationsModified
         );
 
         List<Location> syncedLocations = syncProjectLocations(
                 id,
-                project.locations(),
+                normalizedProject.locations(),
                 domainLocations,
                 existingLocations,
                 locationsModified
         );
         List<Boundary> syncedBoundaries = syncProjectBoundaries(
                 id,
-                project.boundaries(),
+                normalizedProject.boundaries(),
                 domainBoundaries,
                 existingBoundaries,
                 boundariesModified
         );
-        Project updated = projectRepository.update(
-                candidate.withLocations(syncedLocations).withBoundaries(syncedBoundaries).withStatus(newStatus)
+        List<ProjectContribution> syncedContributions = syncProjectContributions(
+                id,
+                normalizedProject.contributions(),
+                domainContributions,
+                existingContributions,
+                contributionsModified
         );
+        Project updated;
+        try {
+            updated = projectRepository.update(
+                    candidate
+                            .withLocations(syncedLocations)
+                            .withBoundaries(syncedBoundaries)
+                            .withContributions(syncedContributions)
+                            .withStatus(newStatus)
+            ).withContributions(syncedContributions);
+        } catch (RuntimeException ex) {
+            if (isSlugUniqueViolation(ex)) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, SLUG_ALREADY_IN_USE);
+            }
+            throw ex;
+        }
 
         auditService.recordProjectAudit(updated, actor, AuditAction.EDITED);
         return updated;
@@ -487,6 +609,254 @@ public class DefaultProjectService implements ProjectService {
                         projectRepository::addProjectBoundary
                 )
         );
+    }
+
+    private List<ProjectContribution> syncProjectContributions(
+            UUID projectId,
+            @Nullable List<ProjectContribution> requestedContributions,
+            List<ProjectContribution> resolvedContributions,
+            List<ProjectContribution> existingContributions,
+            boolean changed
+    ) {
+        if (requestedContributions == null || !changed) {
+            return existingContributions;
+        }
+        if (!existingContributions.isEmpty()) {
+            projectContributionRepository.deleteByProjectId(projectId);
+        }
+        if (resolvedContributions.isEmpty()) {
+            return List.of();
+        }
+        Project owner = Project.forId(projectId);
+        return resolvedContributions.stream()
+                .map(item -> projectContributionRepository.save(item.withProject(owner)))
+                .toList();
+    }
+
+    private @Nullable String validateProjectDetails(Project project) {
+        if (project.minAge() != null && project.minAge() < 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Minimum age must be at least 0");
+        }
+        if (project.maxGroupSize() != null && project.maxGroupSize() < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Maximum group size must be at least 1");
+        }
+        String normalizedImageUrl = normalizeAndValidateImageUrl(project.imageUrl());
+        validateContributions(project.contributions());
+        return normalizedImageUrl;
+    }
+
+    private void validateContributions(@Nullable List<ProjectContribution> contributions) {
+        if (contributions == null) {
+            return;
+        }
+        Set<ContributionKey> seenKeys = new HashSet<>();
+        contributions.forEach(item -> {
+            if (item == null || item.contributionType() == null) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Contribution type is required");
+            }
+            String normalizedTitle = Location.normalizeText(item.title());
+            if (!seenKeys.add(new ContributionKey(item.contributionType(), normalizedTitle))) {
+                String titleDetail = normalizedTitle != null ? " and title " + normalizedTitle : "";
+                throw new HttpStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Duplicate project contribution for type " + item.contributionType() + titleDetail
+                );
+            }
+        });
+    }
+
+    private List<ProjectContribution> normalizeContributions(@Nullable List<ProjectContribution> contributions) {
+        if (contributions == null) {
+            return List.of();
+        }
+        return contributions.stream()
+                .map(item -> ProjectContribution.forCreation(
+                        item.contributionType(),
+                        item.availabilityUnit() != null ? item.availabilityUnit() : AvailabilityUnit.SPOT,
+                        item.title(),
+                        item.description()
+                ))
+                .toList();
+    }
+
+    private String resolveSlugForCreate(
+            String title,
+            @Nullable String explicitSlug,
+            boolean useRandomAutoSuffix
+    ) {
+        if (explicitSlug != null) {
+            if (projectRepository.existsActiveSlug(explicitSlug)) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, SLUG_ALREADY_IN_USE);
+            }
+            return explicitSlug;
+        }
+        String base = slugify(title, AUTO_SLUG_BASE_MAX_LENGTH);
+        if (base.isEmpty()) {
+            base = "project";
+        }
+        if (useRandomAutoSuffix) {
+            return base + "-" + UUID.randomUUID().toString().substring(0, 8);
+        }
+        if (!projectRepository.existsActiveSlug(base)) {
+            return base;
+        }
+        final String baseSlug = base;
+        return IntStream.rangeClosed(2, 50)
+                .mapToObj(suffix -> baseSlug + "-" + suffix)
+                .filter(candidate -> !projectRepository.existsActiveSlug(candidate))
+                .findFirst()
+                .orElseGet(() -> baseSlug + "-" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
+    private String resolveSlugForUpdate(Project existing, Project project) {
+        String explicitSlug = Location.normalizeText(project.slug());
+        if (explicitSlug == null) {
+            return existing.slug();
+        }
+        String normalized = normalizeExplicitSlug(explicitSlug);
+        if (projectRepository.existsActiveSlugExcludingId(normalized, existing.id())) {
+            throw new HttpStatusException(HttpStatus.CONFLICT, SLUG_ALREADY_IN_USE);
+        }
+        return normalized;
+    }
+
+    private String normalizeExplicitSlug(String rawSlug) {
+        String normalized = slugify(rawSlug, MAX_SLUG_LENGTH);
+        if (normalized.isEmpty()) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Project slug must contain letters or numbers");
+        }
+        return normalized;
+    }
+
+    private static boolean isSlugUniqueViolation(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SQLException sqlException
+                    && SQL_STATE_UNIQUE_VIOLATION.equals(sqlException.getSQLState())) {
+                if (sqlException instanceof PSQLException psqlException
+                        && psqlException.getServerErrorMessage() != null
+                        && psqlException.getServerErrorMessage().getConstraint() != null) {
+                    return SLUG_UNIQUE_INDEX.equalsIgnoreCase(psqlException.getServerErrorMessage().getConstraint());
+                }
+                String message = sqlException.getMessage();
+                return message != null && message.toLowerCase(Locale.ROOT).contains("slug");
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static String slugify(@Nullable String raw, int maxLength) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String ascii = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT);
+        String cleaned = trimHyphens(ascii.replaceAll("[^a-z0-9]+", "-"));
+        if (cleaned.length() <= maxLength) {
+            return cleaned;
+        }
+        return trimHyphens(cleaned.substring(0, maxLength));
+    }
+
+    private static String trimHyphens(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '-') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '-') {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static @Nullable String normalizeAndValidateImageUrl(@Nullable String rawImageUrl) {
+        String value = Location.normalizeText(rawImageUrl);
+        if (value == null) {
+            return null;
+        }
+        if (value.length() > MAX_IMAGE_URL_LENGTH) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
+        }
+        URI parsed;
+        try {
+            parsed = URI.create(value);
+        } catch (IllegalArgumentException _) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
+        }
+        String scheme = parsed.getScheme();
+        if (scheme == null
+                || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
+                || parsed.getRawUserInfo() != null
+                || !isAllowedPublicHost(parsed.getHost())) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
+        }
+        return scheme.toLowerCase(Locale.ROOT) + value.substring(scheme.length());
+    }
+
+    private static boolean isAllowedPublicHost(@Nullable String host) {
+        if (host == null || host.isBlank()) {
+            return false;
+        }
+        String candidate = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+        if (candidate.isEmpty()) {
+            return false;
+        }
+        if (candidate.startsWith("[") && candidate.endsWith("]")) {
+            String literal = candidate.substring(1, candidate.length() - 1);
+            if (literal.contains("%")) {
+                return false;
+            }
+            try {
+                return !isDisallowedIpAddress(InetAddress.ofLiteral(literal));
+            } catch (IllegalArgumentException _) {
+                return false;
+            }
+        }
+        try {
+            return !isDisallowedIpAddress(InetAddress.ofLiteral(candidate));
+        } catch (IllegalArgumentException _) {
+            // Not an IP literal; validate as a public DNS hostname below.
+        }
+        String lower = candidate.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(lower)
+                || lower.endsWith(".localhost")
+                || lower.endsWith(".local")
+                || lower.endsWith(".internal")) {
+            return false;
+        }
+        String[] labels = lower.split("\\.", -1);
+        if (labels.length < 2) {
+            return false;
+        }
+        return Arrays.stream(labels).allMatch(label -> DNS_LABEL_PATTERN.matcher(label).matches())
+                && TLD_PATTERN.matcher(labels[labels.length - 1]).matches();
+    }
+
+    private static boolean isDisallowedIpAddress(InetAddress address) {
+        if (address.isAnyLocalAddress()
+                || address.isLoopbackAddress()
+                || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 16) {
+            return (bytes[0] & 0xfe) == 0xfc;
+        }
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        return first == 0 || (first == 100 && (second & 0xc0) == 64);
+    }
+
+    private static boolean sameContribution(ProjectContribution a, ProjectContribution b) {
+        return a.contributionType() == b.contributionType()
+                && a.availabilityUnit() == b.availabilityUnit()
+                && Objects.equals(Location.normalizeText(a.title()), Location.normalizeText(b.title()))
+                && Objects.equals(Location.normalizeText(a.description()), Location.normalizeText(b.description()));
     }
 
     private <T> List<T> syncProjectRelations(
@@ -709,5 +1079,8 @@ public class DefaultProjectService implements ProjectService {
             Consumer<UUID> deleteAllForProject,
             BiConsumer<UUID, UUID> addRelationForProject
     ) {
+    }
+
+    private record ContributionKey(ContributionType contributionType, String title) {
     }
 }

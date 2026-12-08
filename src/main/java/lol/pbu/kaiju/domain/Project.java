@@ -9,9 +9,12 @@ import io.micronaut.data.annotation.MappedProperty;
 import io.micronaut.data.annotation.Relation;
 import io.micronaut.data.annotation.sql.JoinTable;
 import io.micronaut.serde.annotation.Serdeable;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import lol.pbu.kaiju.model.PhysicalDemand;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ProjectType;
 
@@ -22,6 +25,7 @@ import java.util.UUID;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import static io.micronaut.data.annotation.Relation.Kind.MANY_TO_MANY;
 import static io.micronaut.data.annotation.Relation.Kind.MANY_TO_ONE;
+import static io.micronaut.data.annotation.Relation.Kind.ONE_TO_MANY;
 
 @Serdeable
 @MappedEntity("projects")
@@ -29,7 +33,7 @@ public record Project(
         @Id
         @GeneratedValue
         UUID id,
-        
+
         @Relation(MANY_TO_ONE)
         @NotNull(message = "Project organization is required.")
         Organization organization,
@@ -37,7 +41,7 @@ public record Project(
         @Relation(MANY_TO_ONE)
         @MappedProperty("managing_region_id")
         @Nullable AdministrativeRegion managingRegion,
-        
+
         @NotBlank(message = "Project title is required.")
         @Size(min = 1, max = 255, message = "Project title must be between 1 and 255 characters.")
         String title,
@@ -53,7 +57,7 @@ public record Project(
 
         OffsetDateTime createdAt,
         @Nullable OffsetDateTime deletedAt,
-        
+
         @Relation(MANY_TO_ONE)
         @MappedProperty("deleted_by")
         @Nullable User deletedBy,
@@ -68,8 +72,74 @@ public record Project(
         @JoinTable(name = "project_boundaries")
         @Nullable
         @JsonInclude(NON_NULL)
-        List<Boundary> boundaries
+        List<Boundary> boundaries,
+
+        @Nullable
+        @Size(max = 500, message = "Project image URL must be at most 500 characters.")
+        @Pattern(regexp = "(?i)^https?://.+", message = "Project image URL must start with http:// or https://.")
+        String imageUrl,
+
+        @Nullable
+        @Size(max = 200, message = "Project slug must be at most 200 characters.")
+        String slug,
+
+        @Nullable
+        @Min(value = 0, message = "Minimum age must be at least 0.")
+        Integer minAge,
+
+        @Nullable
+        @Min(value = 1, message = "Maximum group size must be at least 1.")
+        Integer maxGroupSize,
+
+        @Nullable
+        PhysicalDemand physicalDemand,
+
+        @Nullable
+        @Size(max = 4000, message = "Project preparation notes must be at most 4000 characters.")
+        String preparationNotes,
+
+        @Relation(value = ONE_TO_MANY, mappedBy = "project")
+        @Nullable
+        @JsonInclude(NON_NULL)
+        List<ProjectContribution> contributions
 ) {
+    public Project(
+            UUID id,
+            Organization organization,
+            @Nullable AdministrativeRegion managingRegion,
+            String title,
+            String description,
+            ProjectType projectType,
+            ProjectStatus status,
+            OffsetDateTime createdAt,
+            @Nullable OffsetDateTime deletedAt,
+            @Nullable User deletedBy,
+            @Nullable List<Location> locations,
+            @Nullable List<Boundary> boundaries
+    ) {
+        this(
+                id,
+                organization,
+                managingRegion,
+                title,
+                description,
+                projectType,
+                status,
+                createdAt,
+                deletedAt,
+                deletedBy,
+                locations,
+                boundaries,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
     public static Project forId(@NotNull UUID id) {
         return new Project(id, null, null, null, null, null, null, null, null, null, null, null);
     }
@@ -84,6 +154,42 @@ public record Project(
             @Nullable List<Location> locations,
             @Nullable List<Boundary> boundaries
     ) {
+        return forCreation(
+                organization,
+                managingRegion,
+                title,
+                description,
+                projectType,
+                status,
+                locations,
+                boundaries,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    public static Project forCreation(
+            @Nullable Organization organization,
+            @Nullable AdministrativeRegion managingRegion,
+            @NotNull String title,
+            @NotNull String description,
+            @NotNull ProjectType projectType,
+            @Nullable ProjectStatus status,
+            @Nullable List<Location> locations,
+            @Nullable List<Boundary> boundaries,
+            @Nullable String imageUrl,
+            @Nullable String slug,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            @Nullable String preparationNotes,
+            @Nullable List<ProjectContribution> contributions
+    ) {
         return new Project(
                 null,
                 organization,
@@ -96,7 +202,14 @@ public record Project(
                 null,
                 null,
                 locations,
-                boundaries
+                boundaries,
+                Location.normalizeText(imageUrl),
+                Location.normalizeText(slug),
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                Location.normalizeText(preparationNotes),
+                contributions
         );
     }
 
@@ -110,6 +223,42 @@ public record Project(
             @Nullable List<Location> locations,
             @Nullable List<Boundary> boundaries
     ) {
+        return forUpdate(
+                id,
+                organization,
+                managingRegion,
+                title,
+                description,
+                projectType,
+                locations,
+                boundaries,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    public static Project forUpdate(
+            @NotNull UUID id,
+            @Nullable Organization organization,
+            @Nullable AdministrativeRegion managingRegion,
+            @NotNull String title,
+            @NotNull String description,
+            @NotNull ProjectType projectType,
+            @Nullable List<Location> locations,
+            @Nullable List<Boundary> boundaries,
+            @Nullable String imageUrl,
+            @Nullable String slug,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            @Nullable String preparationNotes,
+            @Nullable List<ProjectContribution> contributions
+    ) {
         return new Project(
                 id,
                 organization,
@@ -122,7 +271,14 @@ public record Project(
                 null,
                 null,
                 locations,
-                boundaries
+                boundaries,
+                Location.normalizeText(imageUrl),
+                Location.normalizeText(slug),
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                Location.normalizeText(preparationNotes),
+                contributions
         );
     }
 
@@ -145,7 +301,14 @@ public record Project(
                 this.deletedAt(),
                 this.deletedBy(),
                 this.locations(),
-                this.boundaries()
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
         );
     }
 
@@ -162,7 +325,14 @@ public record Project(
                 this.deletedAt(),
                 this.deletedBy(),
                 this.locations(),
-                this.boundaries()
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
         );
     }
 
@@ -179,7 +349,14 @@ public record Project(
                 this.deletedAt(),
                 this.deletedBy(),
                 newLocations,
-                this.boundaries()
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
         );
     }
 
@@ -196,7 +373,86 @@ public record Project(
                 this.deletedAt(),
                 this.deletedBy(),
                 this.locations(),
-                newBoundaries
+                newBoundaries,
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
+        );
+    }
+
+    public Project withSlug(@Nullable String newSlug) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                Location.normalizeText(newSlug),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
+        );
+    }
+
+    public Project withImageUrl(@Nullable String newImageUrl) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                Location.normalizeText(newImageUrl),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
+        );
+    }
+
+    public Project withContributions(@Nullable List<ProjectContribution> newContributions) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                newContributions
         );
     }
 
@@ -207,6 +463,28 @@ public record Project(
             @NotNull OffsetDateTime newCreatedAt,
             @NotNull List<Location> newLocations,
             @NotNull List<Boundary> newBoundaries
+    ) {
+        return withCreationDetails(
+                newOrganization,
+                newManagingRegion,
+                newStatus,
+                newCreatedAt,
+                newLocations,
+                newBoundaries,
+                this.slug(),
+                this.contributions()
+        );
+    }
+
+    public Project withCreationDetails(
+            @NotNull Organization newOrganization,
+            @Nullable AdministrativeRegion newManagingRegion,
+            @NotNull ProjectStatus newStatus,
+            @NotNull OffsetDateTime newCreatedAt,
+            @NotNull List<Location> newLocations,
+            @NotNull List<Boundary> newBoundaries,
+            @Nullable String newSlug,
+            @Nullable List<ProjectContribution> newContributions
     ) {
         return new Project(
                 null,
@@ -220,7 +498,14 @@ public record Project(
                 null,
                 null,
                 newLocations,
-                newBoundaries
+                newBoundaries,
+                Location.normalizeText(this.imageUrl()),
+                Location.normalizeText(newSlug),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                Location.normalizeText(this.preparationNotes()),
+                newContributions
         );
     }
 
@@ -231,6 +516,28 @@ public record Project(
             @NotNull ProjectStatus newStatus,
             @NotNull List<Location> newLocations,
             @NotNull List<Boundary> newBoundaries
+    ) {
+        return withUpdatedDetails(
+                newOrganization,
+                newManagingRegion,
+                source,
+                newStatus,
+                newLocations,
+                newBoundaries,
+                this.slug(),
+                this.contributions()
+        );
+    }
+
+    public Project withUpdatedDetails(
+            @Nullable Organization newOrganization,
+            @Nullable AdministrativeRegion newManagingRegion,
+            @NotNull Project source,
+            @NotNull ProjectStatus newStatus,
+            @NotNull List<Location> newLocations,
+            @NotNull List<Boundary> newBoundaries,
+            @Nullable String newSlug,
+            @Nullable List<ProjectContribution> newContributions
     ) {
         return new Project(
                 this.id(),
@@ -244,7 +551,14 @@ public record Project(
                 this.deletedAt(),
                 this.deletedBy(),
                 newLocations,
-                newBoundaries
+                newBoundaries,
+                Location.normalizeText(source.imageUrl()),
+                Location.normalizeText(newSlug),
+                source.minAge(),
+                source.maxGroupSize(),
+                source.physicalDemand(),
+                Location.normalizeText(source.preparationNotes()),
+                newContributions
         );
     }
 
@@ -261,7 +575,14 @@ public record Project(
                 newDeletedAt,
                 newDeletedBy,
                 this.locations(),
-                this.boundaries()
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions()
         );
     }
 }

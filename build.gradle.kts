@@ -174,21 +174,22 @@ tasks.register<Copy>("generateApiClient") {
     into("src/test/java")
     doLast {
         val updateProjectRequest = file("src/test/java/lol/pbu/kaiju/client/model/UpdateProjectRequest.java")
-        val target = """
-            |    @JsonProperty(JSON_PROPERTY_LOCATIONS)
-            |    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
-        """.trimMargin()
-        val replacement = """
-            |    @JsonProperty(JSON_PROPERTY_LOCATIONS)
-            |    @JsonInclude(JsonInclude.Include.NON_NULL)
-        """.trimMargin()
-        val content = updateProjectRequest.readText()
-        if (!content.contains(target) && !content.contains(replacement)) {
-            throw GradleException("Expected @JsonInclude annotation on UpdateProjectRequest.locations in $updateProjectRequest")
+        var content = updateProjectRequest.readText()
+        listOf("JSON_PROPERTY_LOCATIONS", "JSON_PROPERTY_CONTRIBUTIONS").forEach { prop ->
+            val target = """
+                |    @JsonProperty($prop)
+                |    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+            """.trimMargin()
+            val replacement = """
+                |    @JsonProperty($prop)
+                |    @JsonInclude(JsonInclude.Include.NON_NULL)
+            """.trimMargin()
+            if (!content.contains(target) && !content.contains(replacement)) {
+                throw GradleException("Expected @JsonInclude annotation on UpdateProjectRequest.$prop in $updateProjectRequest")
+            }
+            content = content.replace(target, replacement)
         }
-        if (content.contains(target)) {
-            updateProjectRequest.writeText(content.replace(target, replacement))
-        }
+        updateProjectRequest.writeText(content)
     }
 }
 sonar {

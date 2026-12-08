@@ -115,6 +115,9 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Join(value = "tags", type = LEFT_FETCH)
     Optional<Shift> findByIdAndProjectDeletedAtIsNull(@NonNull UUID id);
 
+    @Query("SELECT id FROM shifts WHERE id = :id FOR UPDATE")
+    Optional<UUID> lockShiftById(@NonNull UUID id);
+
     @Query("DELETE FROM shift_tags WHERE shift_id = :shiftId")
     void deleteShiftTags(@NonNull UUID shiftId);
 

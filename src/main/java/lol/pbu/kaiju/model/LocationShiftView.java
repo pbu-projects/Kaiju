@@ -20,10 +20,25 @@ public record LocationShiftView(
         @Nullable Integer capacity,
         @Nullable Integer remainingSpots,
         @JsonInclude(ALWAYS)
-        List<Tag> tags
+        List<Tag> tags,
+        @JsonInclude(ALWAYS)
+        List<ShiftSlotView> slots
 ) {
     public LocationShiftView {
         tags = tags != null ? tags : List.of();
+        slots = slots != null ? slots : List.of();
+    }
+
+    public LocationShiftView(
+            UUID id,
+            boolean isVirtual,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            @Nullable Integer capacity,
+            @Nullable Integer remainingSpots,
+            List<Tag> tags
+    ) {
+        this(id, isVirtual, startTime, endTime, capacity, remainingSpots, tags, List.of());
     }
 
     public static LocationShiftView from(ShiftView shiftView) {
@@ -34,7 +49,8 @@ public record LocationShiftView(
                 shiftView.endTime(),
                 shiftView.capacity(),
                 shiftView.remainingSpots(),
-                shiftView.tags()
+                shiftView.tags(),
+                shiftView.slots()
         );
     }
 }

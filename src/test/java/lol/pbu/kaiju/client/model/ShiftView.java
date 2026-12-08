@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.Location;
 import lol.pbu.kaiju.client.model.Project;
+import lol.pbu.kaiju.client.model.ShiftSlotView;
 import lol.pbu.kaiju.client.model.Tag;
 import com.fasterxml.jackson.annotation.*;
 import io.micronaut.serde.annotation.Serdeable;
@@ -41,6 +42,7 @@ import jakarta.annotation.Generated;
     ShiftView.JSON_PROPERTY_START_TIME,
     ShiftView.JSON_PROPERTY_END_TIME,
     ShiftView.JSON_PROPERTY_TAGS,
+    ShiftView.JSON_PROPERTY_SLOTS,
     ShiftView.JSON_PROPERTY_LOCATION,
     ShiftView.JSON_PROPERTY_CAPACITY,
     ShiftView.JSON_PROPERTY_REMAINING_SPOTS,
@@ -55,6 +57,7 @@ public class ShiftView {
     public static final String JSON_PROPERTY_START_TIME = "startTime";
     public static final String JSON_PROPERTY_END_TIME = "endTime";
     public static final String JSON_PROPERTY_TAGS = "tags";
+    public static final String JSON_PROPERTY_SLOTS = "slots";
     public static final String JSON_PROPERTY_LOCATION = "location";
     public static final String JSON_PROPERTY_CAPACITY = "capacity";
     public static final String JSON_PROPERTY_REMAINING_SPOTS = "remainingSpots";
@@ -84,6 +87,10 @@ public class ShiftView {
     @JsonProperty(JSON_PROPERTY_TAGS)
     private List<@Valid Tag> tags = new ArrayList<>();
 
+    @NotNull
+    @JsonProperty(JSON_PROPERTY_SLOTS)
+    private List<@Valid ShiftSlotView> slots = new ArrayList<>();
+
     @Nullable
     @Valid
     @JsonProperty(JSON_PROPERTY_LOCATION)
@@ -103,13 +110,14 @@ public class ShiftView {
     public ShiftView() {
     }
 
-    public ShiftView(UUID id, Project project, Boolean isVirtual, ZonedDateTime startTime, ZonedDateTime endTime, List<@Valid Tag> tags) {
+    public ShiftView(UUID id, Project project, Boolean isVirtual, ZonedDateTime startTime, ZonedDateTime endTime, List<@Valid Tag> tags, List<@Valid ShiftSlotView> slots) {
         this.id = id;
         this.project = project;
         this.isVirtual = isVirtual;
         this.startTime = startTime;
         this.endTime = endTime;
         this.tags = tags;
+        this.slots = slots;
     }
 
     /**
@@ -279,6 +287,42 @@ public class ShiftView {
     }
 
     /**
+     * @return the slots property value
+     */
+    public List<@Valid ShiftSlotView> getSlots() {
+        return slots;
+    }
+
+    /**
+     * Set the slots property value
+     *
+     * @param slots property value to set
+     */
+    public void setSlots(List<@Valid ShiftSlotView> slots) {
+        this.slots = slots;
+    }
+
+    /**
+     * Set slots in a chainable fashion.
+     *
+     * @return The same instance of ShiftView for chaining.
+     */
+    public ShiftView slots(List<@Valid ShiftSlotView> slots) {
+        this.slots = slots;
+        return this;
+    }
+
+    /**
+     * Add an item to the slots property in a chainable fashion.
+     *
+     * @return The same instance of ShiftView for chaining.
+     */
+    public ShiftView addSlotsItem(ShiftSlotView slotsItem) {
+        slots.add(slotsItem);
+        return this;
+    }
+
+    /**
      * @return the location property value
      */
     public Location getLocation() {
@@ -371,6 +415,7 @@ public class ShiftView {
             && Objects.equals(this.startTime, shiftView.startTime)
             && Objects.equals(this.endTime, shiftView.endTime)
             && Objects.equals(this.tags, shiftView.tags)
+            && Objects.equals(this.slots, shiftView.slots)
             && Objects.equals(this.location, shiftView.location)
             && Objects.equals(this.capacity, shiftView.capacity)
             && Objects.equals(this.remainingSpots, shiftView.remainingSpots);
@@ -378,7 +423,7 @@ public class ShiftView {
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, location, capacity, remainingSpots);
+        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, slots, location, capacity, remainingSpots);
     }
 
     @Override
@@ -390,6 +435,7 @@ public class ShiftView {
             + "startTime: " + getStartTime() + ", "
             + "endTime: " + getEndTime() + ", "
             + "tags: " + getTags() + ", "
+            + "slots: " + getSlots() + ", "
             + "location: " + getLocation() + ", "
             + "capacity: " + getCapacity() + ", "
             + "remainingSpots: " + getRemainingSpots()

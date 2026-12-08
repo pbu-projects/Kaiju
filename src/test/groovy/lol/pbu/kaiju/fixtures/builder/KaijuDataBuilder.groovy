@@ -9,12 +9,17 @@ import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.OrganizationUser
 import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.ProjectContribution
 import lol.pbu.kaiju.domain.RegionUser
 import lol.pbu.kaiju.domain.Shift
+import lol.pbu.kaiju.domain.ShiftSlot
 import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.model.AvailabilityUnit
+import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.ShiftSlotView
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
@@ -33,6 +38,7 @@ import javax.sql.DataSource
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
 class KaijuDataBuilder {
 
     final Set<UUID> trackedShiftIds = ConcurrentHashMap.newKeySet()
+    final Set<UUID> trackedShiftSlotIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedProjectIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedOrganizationIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedRegionIds = ConcurrentHashMap.newKeySet()
@@ -191,6 +198,12 @@ class KaijuDataBuilder {
         }
     }
 
+    void trackShiftSlot(UUID id) {
+        if (id != null) {
+            trackedShiftSlotIds.add(id)
+        }
+    }
+
     void trackOrganizationUser(UUID userId, UUID orgId) {
         if (userId != null && orgId != null) {
             def persona = TestPersonas.findById(userId)
@@ -258,6 +271,10 @@ class KaijuDataBuilder {
             trackProject(entity.id())
         } else if (entity instanceof Shift) {
             trackShift(entity.id())
+        } else if (entity instanceof ShiftSlot) {
+            trackShiftSlot(entity.id())
+        } else if (entity instanceof ShiftSlotView) {
+            trackShiftSlot(entity.id())
         } else if (entity instanceof Organization) {
             trackOrganization(entity.id())
         } else if (entity instanceof User) {
@@ -338,20 +355,109 @@ class KaijuDataBuilder {
         addProjectBoundary(project?.id(), boundary?.id())
     }
 
-    void addShiftSignup(UUID shiftId, UUID userId, String status = "REGISTERED") {
+    ProjectContribution addProjectContribution(
+            UUID projectId,
+            ContributionType contributionType,
+            AvailabilityUnit availabilityUnit = AvailabilityUnit.SPOT,
+            String title = null,
+            String description = null
+    ) {
+        assert dataSource != null : "Cannot add project contribution without a DataSource"
+        UUID id = UUID.randomUUID()
+        AvailabilityUnit resolvedUnit = availabilityUnit ?: AvailabilityUnit.SPOT
+        String normalizedTitle = Location.normalizeText(title)
+        String normalizedDescription = Location.normalizeText(description)
+        String sql = """
+            INSERT INTO project_contributions (id, project_id, contribution_type, availability_unit, title, description)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """
+        try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, id)
+            stmt.setObject(2, projectId)
+            stmt.setString(3, contributionType.name())
+            stmt.setString(4, resolvedUnit.name())
+            if (normalizedTitle != null) {
+                stmt.setString(5, normalizedTitle)
+            } else {
+                stmt.setNull(5, Types.VARCHAR)
+            }
+            if (normalizedDescription != null) {
+                stmt.setString(6, normalizedDescription)
+            } else {
+                stmt.setNull(6, Types.VARCHAR)
+            }
+            stmt.executeUpdate()
+        }
+        return new ProjectContribution(
+                id,
+                Project.forId(projectId),
+                contributionType,
+                resolvedUnit,
+                normalizedTitle,
+                normalizedDescription
+        )
+    }
+
+    UUID addShiftSlot(
+            UUID shiftId,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            String title = null,
+            Integer capacity = null,
+            ContributionType contributionType = null
+    ) {
+        assert dataSource != null : "Cannot add shift slot without a DataSource"
+        UUID id = UUID.randomUUID()
+        String normalizedTitle = Location.normalizeText(title)
+        String sql = """
+            INSERT INTO shift_slots (id, shift_id, title, start_time, end_time, capacity, contribution_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """
+        try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, id)
+            stmt.setObject(2, shiftId)
+            if (normalizedTitle != null) {
+                stmt.setString(3, normalizedTitle)
+            } else {
+                stmt.setNull(3, Types.VARCHAR)
+            }
+            stmt.setObject(4, startTime)
+            stmt.setObject(5, endTime)
+            if (capacity != null) {
+                stmt.setInt(6, capacity)
+            } else {
+                stmt.setNull(6, Types.INTEGER)
+            }
+            if (contributionType != null) {
+                stmt.setString(7, contributionType.name())
+            } else {
+                stmt.setNull(7, Types.VARCHAR)
+            }
+            stmt.executeUpdate()
+        }
+        trackShiftSlot(id)
+        return id
+    }
+
+    void addShiftSignup(UUID shiftId, UUID userId, String status = "REGISTERED", UUID slotId = null) {
         assert dataSource != null : "Cannot add shift signup without a DataSource"
-        String sql = "INSERT INTO shift_signups (shift_id, user_id, status) VALUES (?, ?, ?) ON CONFLICT (shift_id, user_id) DO UPDATE SET status = EXCLUDED.status"
+        String sql = "INSERT INTO shift_signups (shift_id, user_id, status, slot_id) VALUES (?, ?, ?, ?) ON CONFLICT (shift_id, user_id) DO UPDATE SET status = EXCLUDED.status, slot_id = EXCLUDED.slot_id"
         try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setObject(1, shiftId)
             stmt.setObject(2, userId)
             stmt.setString(3, status)
+            if (slotId != null) {
+                stmt.setObject(4, slotId)
+            } else {
+                stmt.setNull(4, Types.OTHER)
+            }
             stmt.executeUpdate()
         }
         trackShiftSignup(shiftId, userId)
     }
 
-    void addShiftSignup(Shift shift, User user, String status = "REGISTERED") {
-        addShiftSignup(shift?.id(), user?.id(), status)
+    void addShiftSignup(Shift shift, User user, String status = "REGISTERED", UUID slotId = null) {
+        addShiftSignup(shift?.id(), user?.id(), status, slotId)
     }
 
     void addShiftTag(UUID shiftId, UUID tagId) {
@@ -396,6 +502,7 @@ class KaijuDataBuilder {
             }
             try (Connection conn = rawDataSource.connection) {
                 deletePairs(conn, "DELETE FROM shift_signups WHERE shift_id = ? AND user_id = ?", trackedShiftSignups, "shiftId", "userId")
+                deleteSingle(conn, "DELETE FROM shift_slots WHERE id = ?", trackedShiftSlotIds)
                 deletePairs(conn, "DELETE FROM shift_tags WHERE shift_id = ? AND tag_id = ?", trackedShiftTags, "shiftId", "tagId")
                 deleteSingle(conn, "DELETE FROM shifts WHERE id = ?", trackedShiftIds)
                 deleteSingle(conn, "DELETE FROM project_audit_logs WHERE project_id = ?", trackedProjectIds)
@@ -428,6 +535,7 @@ class KaijuDataBuilder {
 
     void clearTrackedEntities() {
         trackedShiftIds.clear()
+        trackedShiftSlotIds.clear()
         trackedProjectIds.clear()
         trackedOrganizationIds.clear()
         trackedRegionIds.clear()

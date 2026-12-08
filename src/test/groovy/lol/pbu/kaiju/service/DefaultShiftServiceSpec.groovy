@@ -14,12 +14,15 @@ import lol.pbu.kaiju.domain.Location
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.Shift
+import lol.pbu.kaiju.domain.ShiftSlot
 import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ContributionType
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.ShiftPageRow
 import lol.pbu.kaiju.model.ShiftSignupCount
+import lol.pbu.kaiju.model.ShiftSlotSignupCount
 import lol.pbu.kaiju.model.ShiftTagRow
 import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.UserRole
@@ -29,6 +32,7 @@ import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.PermissionQueryRepository
 import lol.pbu.kaiju.repository.ProjectRepository
 import lol.pbu.kaiju.repository.ShiftRepository
+import lol.pbu.kaiju.repository.ShiftSlotRepository
 import lol.pbu.kaiju.repository.TagRepository
 import lol.pbu.kaiju.repository.UserRepository
 import lol.pbu.kaiju.security.AuthorizationService
@@ -37,6 +41,7 @@ import spock.lang.Unroll
 
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @MicronautTest(transactional = false)
@@ -47,6 +52,9 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
 
     @Inject
     ShiftRepository shiftRepository
+
+    @Inject
+    ShiftSlotRepository shiftSlotRepository
 
     @Inject
     ProjectRepository projectRepository
@@ -121,6 +129,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
 
     private Map createMockShiftHarness() {
         ShiftRepository mockShiftRepo = Mock(ShiftRepository)
+        ShiftSlotRepository mockShiftSlotRepo = Mock(ShiftSlotRepository)
         ProjectRepository mockProjectRepo = Mock(ProjectRepository)
         LocationRepository mockLocationRepo = Mock(LocationRepository)
         TagRepository mockTagRepo = Mock(TagRepository)
@@ -134,6 +143,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         )
         DefaultShiftService unitService = new DefaultShiftService(
                 mockShiftRepo,
+                mockShiftSlotRepo,
                 mockProjectRepo,
                 mockLocationRepo,
                 mockTagRepo,
@@ -163,6 +173,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         [
                 unitService         : unitService,
                 mockShiftRepo       : mockShiftRepo,
+                mockShiftSlotRepo   : mockShiftSlotRepo,
                 mockProjectRepo     : mockProjectRepo,
                 actorId             : actorId,
                 shiftId             : shiftId,
@@ -500,7 +511,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         }
     }
 
-    def "toShiftViews batches signup count and tag lookups once and skips empty queries"() {
+    def "toShiftViews batches signup count, tag, and slot lookups once and skips empty queries"() {
         given: "a DefaultShiftService with mocked repository"
         def h = createMockShiftHarness()
         OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
@@ -508,6 +519,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         Shift s2 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(2), 2, [])
         Shift s3 = new Shift(UUID.randomUUID(), h.projectWithLocations, true, null, start, start.plusHours(3), null, [])
         UUID tagId = UUID.randomUUID()
+        ShiftSlot s1Slot = new ShiftSlot(UUID.randomUUID(), s1, "Morning", start, start.plusMinutes(30), 3, ContributionType.IN_PERSON)
         def pageWithCapacity = CursoredPage.of(
                 [s1, s2, s3],
                 CursoredPageable.from(10, Sort.UNSORTED),
@@ -527,37 +539,48 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
                 0L
         )
 
-        when: "enriching a page containing shifts with capacity and tags"
+        when: "enriching a page containing shifts with capacity, tags, and slots"
         def views = h.unitService.toShiftViews(pageWithCapacity)
 
-        then: "countActiveSignupsByShiftIds and findTagsByShiftIds are each called once in batch"
+        then: "countActiveSignupsByShiftIds, findTagsByShiftIds, and slot batch queries are each called once"
         1 * h.mockShiftRepo.countActiveSignupsByShiftIds([s1.id(), s2.id()]) >> [new ShiftSignupCount(s1.id(), 2L)]
         1 * h.mockShiftRepo.findTagsByShiftIds([s1.id(), s2.id(), s3.id()]) >> [new ShiftTagRow(s1.id(), tagId, "Outdoor")]
+        1 * h.mockShiftSlotRepo.findByShiftIdInOrderByStartTimeAscAndIdAsc([s1.id(), s2.id(), s3.id()]) >> [s1Slot]
+        1 * h.mockShiftSlotRepo.countActiveSignupsBySlotIds([s1Slot.id()]) >> [new ShiftSlotSignupCount(s1Slot.id(), 1L)]
         verifyAll(views.content) {
             size() == 3
             get(0).remainingSpots() == 3
             get(0).tags()*.id() == [tagId]
             get(0).tags()*.name() == ["Outdoor"]
+            get(0).slots().size() == 1
+            get(0).slots()[0].id() == s1Slot.id()
+            get(0).slots()[0].remainingSpots() == 2
             get(1).remainingSpots() == 2
             get(1).tags().isEmpty()
+            get(1).slots().isEmpty()
             get(2).remainingSpots() == null
             get(2).tags().isEmpty()
+            get(2).slots().isEmpty()
         }
 
         when: "enriching a page with only unlimited-capacity shifts"
         def unlimitedViews = h.unitService.toShiftViews(pageUnlimitedOnly)
 
-        then: "no signup count query is issued while tag batch lookup runs once"
+        then: "no signup count query is issued while tag and slot batch lookups run once"
         0 * h.mockShiftRepo.countActiveSignupsByShiftIds(_)
         1 * h.mockShiftRepo.findTagsByShiftIds([s3.id()]) >> []
+        1 * h.mockShiftSlotRepo.findByShiftIdInOrderByStartTimeAscAndIdAsc([s3.id()]) >> []
+        0 * h.mockShiftSlotRepo.countActiveSignupsBySlotIds(_)
         unlimitedViews.content[0].remainingSpots() == null
 
         when: "enriching an empty page"
         def emptyViews = h.unitService.toShiftViews(emptyPage)
 
-        then: "neither batch query is issued"
+        then: "none of the batch queries are issued"
         0 * h.mockShiftRepo.countActiveSignupsByShiftIds(_)
         0 * h.mockShiftRepo.findTagsByShiftIds(_)
+        0 * h.mockShiftSlotRepo.findByShiftIdInOrderByStartTimeAscAndIdAsc(_)
+        0 * h.mockShiftSlotRepo.countActiveSignupsBySlotIds(_)
         emptyViews.content.isEmpty()
 
         when: "enriching a list of shifts directly and an empty list"
@@ -567,6 +590,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         then: "batch queries run once for the non-empty list and are skipped for empty list"
         1 * h.mockShiftRepo.countActiveSignupsByShiftIds([s1.id()]) >> [new ShiftSignupCount(s1.id(), 1L)]
         1 * h.mockShiftRepo.findTagsByShiftIds([s1.id(), s3.id()]) >> []
+        1 * h.mockShiftSlotRepo.findByShiftIdInOrderByStartTimeAscAndIdAsc([s1.id(), s3.id()]) >> []
         verifyAll {
             listViews.size() == 2
             listViews[0].remainingSpots() == 4
@@ -661,5 +685,305 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
             cursors.size() == 1
             totalSize == 2L
         }
+    }
+
+    def "createShiftSlot, updateShiftSlot, getShiftSlots, and deleteShiftSlot manage slots within parent window"() {
+        given: "an active virtual shift with two-hour window and mixed volunteer signups"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, null, []),
+                ctx.admin.id()
+        ))
+        def volunteer1 = dataBuilder.user().asStandardUser().persist()
+        def volunteer2 = dataBuilder.user().asStandardUser().persist()
+        def volunteer3 = dataBuilder.user().asStandardUser().persist()
+
+        when: "creating an afternoon slot and an earlier inclusive-boundary morning slot"
+        def afternoonSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Afternoon Intake", start.plusHours(1), end, null, ContributionType.REMOTE),
+                ctx.admin.id()
+        ))
+        def morningSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Morning Intake", start, start.plusMinutes(45), 3, ContributionType.IN_PERSON),
+                ctx.admin.id()
+        ))
+
+        and: "adding active and cancelled signups on the morning slot"
+        dataBuilder.addShiftSignup(shift, volunteer1, "REGISTERED", morningSlot.id())
+        dataBuilder.addShiftSignup(shift, volunteer2, "ATTENDED", morningSlot.id())
+        dataBuilder.addShiftSignup(shift, volunteer3, "CANCELLED", morningSlot.id())
+
+        and: "fetching slots and ShiftView for the unlimited-capacity shift"
+        def orderedSlots = shiftService.getShiftSlots(shift.id())
+        def shiftView = shiftService.toShiftView(shift)
+
+        then: "slots are returned ordered by startTime with accurate remainingSpots"
+        verifyAll {
+            afternoonSlot.remainingSpots() == null
+            morningSlot.remainingSpots() == 3
+            orderedSlots.size() == 2
+            orderedSlots[0].id() == morningSlot.id()
+            orderedSlots[0].title() == "Morning Intake"
+            orderedSlots[0].capacity() == 3
+            orderedSlots[0].remainingSpots() == 1
+            orderedSlots[0].contributionType() == ContributionType.IN_PERSON
+            orderedSlots[1].id() == afternoonSlot.id()
+            orderedSlots[1].capacity() == null
+            orderedSlots[1].remainingSpots() == null
+            orderedSlots[1].contributionType() == ContributionType.REMOTE
+            shiftView.slots() == orderedSlots
+        }
+
+        when: "updating the afternoon slot and then deleting it"
+        def updated = shiftService.updateShiftSlot(
+                shift.id(),
+                afternoonSlot.id(),
+                ShiftSlot.forCreation("Late Intake", start.plusHours(1), end, 4, ContributionType.SKILL_BASED),
+                ctx.admin.id()
+        )
+        shiftService.deleteShiftSlot(shift.id(), afternoonSlot.id(), ctx.admin.id())
+
+        then: "update persists changes and delete removes the slot"
+        verifyAll {
+            updated.title() == "Late Intake"
+            updated.capacity() == 4
+            updated.remainingSpots() == 4
+            updated.contributionType() == ContributionType.SKILL_BASED
+            shiftService.getShiftSlots(shift.id())*.id() == [morningSlot.id()]
+        }
+    }
+
+    @Unroll
+    def "slot window validation rejects #scenario with BAD_REQUEST"() {
+        given: "an active shift with a 2-hour window"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        def existingSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Valid Slot", start, start.plusHours(1), 2, null),
+                ctx.admin.id()
+        ))
+        def candidate = ShiftSlot.forCreation(
+                "Out of Bounds",
+                start.plusMinutes(startOffsetMinutes),
+                start.plusMinutes(endOffsetMinutes),
+                2,
+                null
+        )
+
+        when: "creating or updating a slot outside the shift window"
+        if (operation == "update") {
+            shiftService.updateShiftSlot(shift.id(), existingSlot.id(), candidate, ctx.admin.id())
+        } else {
+            shiftService.createShiftSlot(shift.id(), candidate, ctx.admin.id())
+        }
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        scenario                     | operation | startOffsetMinutes | endOffsetMinutes
+        "create starts before shift" | "create"  | -15                | 30
+        "create ends after shift"    | "create"  | 60                 | 135
+        "update starts before shift" | "update"  | -5                 | 60
+        "update ends after shift"    | "update"  | 30                 | 125
+    }
+
+    def "updateShiftSlot and deleteShiftSlot throw NOT_FOUND when slot belongs to a different shift"() {
+        given: "two shifts and a slot on the first shift"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift1 = track(shiftService.createShift(Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []), ctx.admin.id()))
+        def shift2 = track(shiftService.createShift(Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []), ctx.admin.id()))
+        def slotOnShift1 = track(shiftService.createShiftSlot(shift1.id(), ShiftSlot.forCreation("Slot 1", start, start.plusHours(1), 2, null), ctx.admin.id()))
+
+        when: "updating the slot under shift2"
+        shiftService.updateShiftSlot(shift2.id(), slotOnShift1.id(), ShiftSlot.forCreation("Edited", start, start.plusHours(1), 2, null), ctx.admin.id())
+
+        then: "NOT_FOUND is thrown"
+        HttpStatusException updateEx = thrown()
+        updateEx.status == HttpStatus.NOT_FOUND
+
+        when: "deleting the slot under shift2"
+        shiftService.deleteShiftSlot(shift2.id(), slotOnShift1.id(), ctx.admin.id())
+
+        then: "NOT_FOUND is thrown"
+        HttpStatusException deleteEx = thrown()
+        deleteEx.status == HttpStatus.NOT_FOUND
+    }
+
+    def "updateShift rejects narrowed window when existing slots fall outside and succeeds when they fit"() {
+        given: "an active shift with an existing slot from hour 1 to hour 2"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(4)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Mid Window", start.plusHours(1), start.plusHours(2), 3, null),
+                ctx.admin.id()
+        ))
+
+        when: "narrowing shift start past the slot start"
+        shiftService.updateShift(
+                shift.id(),
+                Shift.forSubmission(shift.id(), null, true, null, start.plusMinutes(90), end, 5, []),
+                ctx.admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException startEx = thrown()
+        startEx.status == HttpStatus.BAD_REQUEST
+
+        when: "narrowing shift end before the slot end"
+        shiftService.updateShift(
+                shift.id(),
+                Shift.forSubmission(shift.id(), null, true, null, start, start.plusMinutes(90), 5, []),
+                ctx.admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException endEx = thrown()
+        endEx.status == HttpStatus.BAD_REQUEST
+
+        when: "narrowing the shift window so the existing slot still fits"
+        def narrowed = shiftService.updateShift(
+                shift.id(),
+                Shift.forSubmission(shift.id(), null, true, null, start.plusHours(1), start.plusHours(2), 5, []),
+                ctx.admin.id()
+        )
+
+        then: "update succeeds"
+        verifyAll(narrowed) {
+            startTime().toInstant() == start.plusHours(1).toInstant()
+            endTime().toInstant() == start.plusHours(2).toInstant()
+        }
+    }
+
+    def "countActiveSignupsBySlotIds excludes signups from soft-deleted users"() {
+        given: "a shift slot with capacity 4 and active signups from one active user and one soft-deleted user"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        def slot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Intake", start, start.plusHours(1), 4, null),
+                ctx.admin.id()
+        ))
+        def activeVolunteer = dataBuilder.user().asStandardUser().persist()
+        def deletedVolunteer = dataBuilder.user()
+                .asStandardUser()
+                .withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .persist()
+        dataBuilder.addShiftSignup(shift, activeVolunteer, "REGISTERED", slot.id())
+        dataBuilder.addShiftSignup(shift, deletedVolunteer, "ATTENDED", slot.id())
+
+        when: "counting active signups and loading slot views"
+        def counts = shiftSlotRepository.countActiveSignupsBySlotIds([slot.id()])
+        def views = shiftService.getShiftSlots(shift.id())
+
+        then: "only the active user's signup is counted"
+        verifyAll {
+            counts.size() == 1
+            counts[0].slotId() == slot.id()
+            counts[0].count() == 1L
+            views.size() == 1
+            views[0].remainingSpots() == 3
+        }
+    }
+
+    def "deleteShiftSlot throws CONFLICT when active signups exist and succeeds when only cancelled signups exist"() {
+        given: "a shift slot with a cancelled signup and another slot with an active signup"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(3)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        def activeSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Active Slot", start, start.plusHours(1), 3, null),
+                ctx.admin.id()
+        ))
+        def cancelledSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Cancelled Slot", start.plusHours(1), start.plusHours(2), 3, null),
+                ctx.admin.id()
+        ))
+        def v1 = dataBuilder.user().asStandardUser().persist()
+        def v2 = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.addShiftSignup(shift, v1, "REGISTERED", activeSlot.id())
+        dataBuilder.addShiftSignup(shift, v2, "CANCELLED", cancelledSlot.id())
+
+        when: "deleting the slot with an active signup"
+        shiftService.deleteShiftSlot(shift.id(), activeSlot.id(), ctx.admin.id())
+
+        then: "CONFLICT is thrown and the slot remains"
+        HttpStatusException conflictEx = thrown()
+        conflictEx.status == HttpStatus.CONFLICT
+        shiftSlotRepository.findById(activeSlot.id()).isPresent()
+
+        when: "deleting the slot with only a cancelled signup"
+        shiftService.deleteShiftSlot(shift.id(), cancelledSlot.id(), ctx.admin.id())
+
+        then: "the slot is deleted"
+        !shiftSlotRepository.findById(cancelledSlot.id()).isPresent()
+    }
+
+    def "createShiftSlot, updateShiftSlot, and deleteShiftSlot reject non-ACTIVE projects with BAD_REQUEST"() {
+        given: "a shift whose project transitions from ACTIVE to DRAFT"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        def existingSlot = track(shiftService.createShiftSlot(
+                shift.id(),
+                ShiftSlot.forCreation("Initial", start, start.plusHours(1), 2, null),
+                ctx.admin.id()
+        ))
+        dataBuilder.updateProjectStatus(ctx.virtualProject.id(), ProjectStatus.DRAFT)
+
+        when: "creating a slot on the draft project"
+        shiftService.createShiftSlot(shift.id(), ShiftSlot.forCreation("New", start, start.plusHours(1), 2, null), ctx.admin.id())
+
+        then:
+        HttpStatusException createEx = thrown()
+        createEx.status == HttpStatus.BAD_REQUEST
+
+        when: "updating the slot on the draft project"
+        shiftService.updateShiftSlot(shift.id(), existingSlot.id(), ShiftSlot.forCreation("Edit", start, start.plusHours(1), 2, null), ctx.admin.id())
+
+        then:
+        HttpStatusException updateEx = thrown()
+        updateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "deleting the slot on the draft project"
+        shiftService.deleteShiftSlot(shift.id(), existingSlot.id(), ctx.admin.id())
+
+        then:
+        HttpStatusException deleteEx = thrown()
+        deleteEx.status == HttpStatus.BAD_REQUEST
     }
 }

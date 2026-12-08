@@ -3,6 +3,7 @@ package lol.pbu.kaiju.controller;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Delete;
@@ -11,6 +12,7 @@ import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
 import io.micronaut.http.annotation.QueryValue;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
@@ -18,9 +20,13 @@ import jakarta.validation.Valid;
 import lol.pbu.kaiju.domain.Location;
 import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.domain.Shift;
+import lol.pbu.kaiju.domain.ShiftSlot;
 import lol.pbu.kaiju.domain.Tag;
 import lol.pbu.kaiju.dto.CreateShiftRequest;
+import lol.pbu.kaiju.dto.CreateShiftSlotRequest;
 import lol.pbu.kaiju.dto.UpdateShiftRequest;
+import lol.pbu.kaiju.dto.UpdateShiftSlotRequest;
+import lol.pbu.kaiju.model.ShiftSlotView;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ShiftService;
@@ -74,6 +80,106 @@ public class ShiftController {
     @Secured(IS_ANONYMOUS)
     @Get("/{id}")
     public Optional<ShiftView> getShift(@PathVariable UUID id, @Nullable Principal principal) {
+        return findAuthorizedShift(id, principal).map(shiftService::toShiftView);
+    }
+
+    /**
+     * Lists the time slots for a shift in start-time order.
+     * Matches the same viewing rules as the shift itself.
+     * Throws 403 FORBIDDEN if a signed-in caller cannot view the shift.
+     * Throws 404 NOT_FOUND if the shift does not exist or is hidden from the caller.
+     *
+     * @param id        the shift ID
+     * @param principal the signed-in caller, or null for guests
+     * @return the ordered list of slots for the shift
+     */
+    @Secured(IS_ANONYMOUS)
+    @Get("/{id}/slots")
+    public List<ShiftSlotView> getShiftSlots(@PathVariable UUID id, @Nullable Principal principal) {
+        Shift shift = findAuthorizedShift(id, principal)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, "Shift not found"));
+        return shiftService.getShiftSlots(shift.id());
+    }
+
+    /**
+     * Adds a new time slot inside an active shift.
+     * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active.
+     * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
+     * Throws 404 NOT_FOUND if the shift does not exist.
+     *
+     * @param id        the shift ID
+     * @param request   the new slot details
+     * @param principal the signed-in caller
+     * @return the created slot with its open spot count
+     */
+    @Post("/{id}/slots")
+    public ShiftSlotView addShiftSlot(
+            @PathVariable UUID id,
+            @Valid @Body CreateShiftSlotRequest request,
+            Principal principal
+    ) {
+        ShiftSlot slot = ShiftSlot.forCreation(
+                request.title(),
+                request.startTime(),
+                request.endTime(),
+                request.capacity(),
+                request.contributionType()
+        );
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return shiftService.createShiftSlot(id, slot, actorUserId);
+    }
+
+    /**
+     * Updates an existing time slot on a shift.
+     * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active.
+     * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
+     * Throws 404 NOT_FOUND if the shift or slot does not exist.
+     *
+     * @param id        the shift ID
+     * @param slotId    the slot ID to update
+     * @param request   the updated slot details
+     * @param principal the signed-in caller
+     * @return the updated slot with its current open spot count
+     */
+    @Put("/{id}/slots/{slotId}")
+    public ShiftSlotView updateShiftSlot(
+            @PathVariable UUID id,
+            @PathVariable UUID slotId,
+            @Valid @Body UpdateShiftSlotRequest request,
+            Principal principal
+    ) {
+        ShiftSlot slot = ShiftSlot.forCreation(
+                request.title(),
+                request.startTime(),
+                request.endTime(),
+                request.capacity(),
+                request.contributionType()
+        );
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return shiftService.updateShiftSlot(id, slotId, slot, actorUserId);
+    }
+
+    /**
+     * Deletes a time slot from a shift when it has no active volunteer signups.
+     * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 400 BAD_REQUEST if the project is not active.
+     * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
+     * Throws 404 NOT_FOUND if the shift or slot does not exist.
+     * Throws 409 CONFLICT if volunteers are currently signed up for the slot.
+     *
+     * @param id        the shift ID
+     * @param slotId    the slot ID to delete
+     * @param principal the signed-in caller
+     */
+    @Delete("/{id}/slots/{slotId}")
+    public void deleteShiftSlot(@PathVariable UUID id, @PathVariable UUID slotId, Principal principal) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        shiftService.deleteShiftSlot(id, slotId, actorUserId);
+    }
+
+    private Optional<Shift> findAuthorizedShift(UUID id, @Nullable Principal principal) {
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
         return shiftService.getShiftById(id)
                 .filter(shift -> userId != null || authorizationService.canViewShift(null, shift))
@@ -81,7 +187,7 @@ public class ShiftController {
                     if (userId != null) {
                         authorizationService.authorizeShiftView(userId, shift);
                     }
-                    return shiftService.toShiftView(shift);
+                    return shift;
                 });
     }
 

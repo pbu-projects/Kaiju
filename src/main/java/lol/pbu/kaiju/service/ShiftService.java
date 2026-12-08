@@ -3,6 +3,8 @@ package lol.pbu.kaiju.service;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import lol.pbu.kaiju.domain.Shift;
+import lol.pbu.kaiju.domain.ShiftSlot;
+import lol.pbu.kaiju.model.ShiftSlotView;
 import lol.pbu.kaiju.model.ShiftView;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -44,4 +46,20 @@ public interface ShiftService {
     Shift updateShift(@NonNull UUID id, @NonNull Shift shift, @NonNull UUID actorUserId);
 
     void deleteShift(@NonNull UUID id, @NonNull UUID actorUserId);
+
+    @NonNull
+    List<ShiftSlotView> getShiftSlots(@NonNull UUID shiftId);
+
+    @NonNull
+    ShiftSlotView createShiftSlot(@NonNull UUID shiftId, @NonNull ShiftSlot slot, @NonNull UUID actorUserId);
+
+    @NonNull
+    ShiftSlotView updateShiftSlot(
+            @NonNull UUID shiftId,
+            @NonNull UUID slotId,
+            @NonNull ShiftSlot slot,
+            @NonNull UUID actorUserId
+    );
+
+    void deleteShiftSlot(@NonNull UUID shiftId, @NonNull UUID slotId, @NonNull UUID actorUserId);
 }
