@@ -3,6 +3,7 @@ package lol.pbu.kaiju.controller
 import io.micronaut.context.annotation.Property
 import io.micronaut.core.async.publisher.Publishers
 import io.micronaut.http.HttpHeaders
+import io.micronaut.http.HttpMethod
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
@@ -511,5 +512,30 @@ class SignupRateLimitControllerSpec extends BaseControllerSpec {
         "GET /signups/manage/"         | "manage"  | "getSlash"
         "POST /signups/manage/cancel/" | "manage"  | "cancelSlash"
         "HEAD /signups/manage"         | "manage"  | "head"
+    }
+
+    def "filter falls back to unknown key when request remoteAddress is null"() {
+        given: "a filter with a limit of 2 and a request whose remoteAddress is null"
+        SignupRateLimitFilter filter = new SignupRateLimitFilter(
+                new SignupRateLimitProperties(true, 2, 2, 60, false, 1)
+        )
+        String path = "/shifts/${UUID.randomUUID()}/signups"
+        HttpRequest<?> request = Stub(HttpRequest) {
+            getMethod() >> HttpMethod.POST
+            getPath() >> path
+            getRemoteAddress() >> null
+        }
+
+        when: "three requests arrive without a remote address"
+        MutableHttpResponse<?> first = awaitFilterResponse(filter.doFilter(request, allowChain()))
+        MutableHttpResponse<?> second = awaitFilterResponse(filter.doFilter(request, allowChain()))
+        MutableHttpResponse<?> third = awaitFilterResponse(filter.doFilter(request, allowChain()))
+
+        then: "all three share the unknown fallback bucket and the 3rd is rate limited"
+        verifyAll {
+            first.status == HttpStatus.CREATED
+            second.status == HttpStatus.CREATED
+            third.status == HttpStatus.TOO_MANY_REQUESTS
+        }
     }
 }

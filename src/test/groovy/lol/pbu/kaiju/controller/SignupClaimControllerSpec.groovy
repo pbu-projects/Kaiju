@@ -464,18 +464,7 @@ class SignupClaimControllerSpec extends BaseControllerSpec {
                 ready.countDown()
                 start.await()
                 try {
-                    def response = client.exchange(
-                            asStandardUser(HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1]), user.id().toString()),
-                            ShiftSignupView
-                    )
-                    if (response.body()?.id() != null) {
-                        dataBuilder.trackShiftSignup(response.body().id())
-                    }
-                    bookingStatuses.add(response.status)
-                } catch (HttpClientResponseException ex) {
-                    bookingStatuses.add(ex.status)
-                } catch (Throwable t) {
-                    errors.add(t)
+                    attemptConcurrentBooking(shift.id(), user, bookingStatuses, errors)
                 } finally {
                     done.countDown()
                 }
@@ -508,6 +497,23 @@ class SignupClaimControllerSpec extends BaseControllerSpec {
             claimResult.claimedCount() == expectedClaimed
             claimResult.skippedConflicts() == expectedSkipped
             persistedGuest.user()?.id() == expectedGuestOwnerId
+        }
+    }
+
+    private void attemptConcurrentBooking(UUID shiftId, User user, Queue<HttpStatus> bookingStatuses, Queue<Throwable> errors) {
+        try {
+            HttpResponse<ShiftSignupView> response = client.exchange(
+                    asStandardUser(HttpRequest.POST("/shifts/${shiftId}/signups", [groupSize: 1]), user.id().toString()),
+                    ShiftSignupView
+            )
+            if (response.body()?.id() != null) {
+                dataBuilder.trackShiftSignup(response.body().id())
+            }
+            bookingStatuses.add(response.status)
+        } catch (HttpClientResponseException ex) {
+            bookingStatuses.add(ex.status)
+        } catch (Throwable t) {
+            errors.add(t)
         }
     }
 }

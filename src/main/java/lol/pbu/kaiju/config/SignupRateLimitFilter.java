@@ -45,6 +45,7 @@ public class SignupRateLimitFilter implements HttpServerFilter {
     private static final String HEADER_X_FORWARDED_FOR = "X-Forwarded-For";
     private static final Pattern BOOKING_PATH_PATTERN = Pattern.compile("^/shifts/[^/]+/signups$");
     private static final String MANAGE_PATH = "/signups/manage";
+    @SuppressWarnings("java:S1075")
     private static final String MANAGE_CANCEL_PATH = "/signups/manage/cancel";
 
     private final SignupRateLimitProperties properties;
@@ -85,7 +86,7 @@ public class SignupRateLimitFilter implements HttpServerFilter {
             return chain.proceed(request);
         }
 
-        long windowNanos = Math.multiplyExact((long) properties.windowSeconds(), NANOS_PER_SECOND);
+        long windowNanos = Math.multiplyExact(properties.windowSeconds(), NANOS_PER_SECOND);
         long nowNanos = nanoClock.getAsLong();
         RateLimitKey key = new RateLimitKey(bucket, resolveClientIp(request));
         pruneIfNeeded(key, nowNanos, windowNanos);
@@ -134,6 +135,12 @@ public class SignupRateLimitFilter implements HttpServerFilter {
                 return forwardedIp;
             }
         }
+        return resolveRemoteAddressIp(request);
+    }
+
+    // Netty channels can return a null remote address even though Micronaut marks requests non-null.
+    @SuppressWarnings("java:S2583")
+    private static String resolveRemoteAddressIp(HttpRequest<?> request) {
         InetSocketAddress remoteAddress = request.getRemoteAddress();
         if (remoteAddress == null) {
             return "unknown";
@@ -169,7 +176,7 @@ public class SignupRateLimitFilter implements HttpServerFilter {
         }
         try {
             return InetAddress.ofLiteral(candidate).getHostAddress();
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             return null;
         }
     }
@@ -211,7 +218,7 @@ public class SignupRateLimitFilter implements HttpServerFilter {
     }
 
     private long checkAndIncrement(RateLimitKey key, int maxRequests, long nowNanos, long windowNanos) {
-        long[] retryAfterHolder = new long[]{0L};
+        long[] retryAfterHolder = {0L};
         counters.compute(key, (ignored, existing) -> {
             if (existing == null || nowNanos - existing.windowStartNanos() >= windowNanos) {
                 return new WindowCounter(nowNanos, 1);
