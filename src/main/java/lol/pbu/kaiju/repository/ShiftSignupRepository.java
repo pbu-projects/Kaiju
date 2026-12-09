@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.repository;
 
 import io.micronaut.data.annotation.Join;
+import io.micronaut.data.annotation.Query;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.repository.CrudRepository;
@@ -66,4 +67,72 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
     @Join(value = "slot.shift.location", type = LEFT_FETCH)
     @Join(value = "user", type = LEFT_FETCH)
     List<ShiftSignup> findByShiftIdAndStatus(@NonNull UUID shiftId, @NonNull SignupStatus status);
+
+    @Query("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups
+                WHERE shift_id = :shiftId
+                  AND slot_id IS NULL
+                  AND user_id = :userId
+                  AND status IN ('REGISTERED', 'ATTENDED')
+            )
+            """)
+    boolean existsActiveShiftSignupForUser(@NonNull UUID shiftId, @NonNull UUID userId);
+
+    @Query("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups
+                WHERE shift_id = :shiftId
+                  AND slot_id = :slotId
+                  AND user_id = :userId
+                  AND status IN ('REGISTERED', 'ATTENDED')
+            )
+            """)
+    boolean existsActiveSlotSignupForUser(@NonNull UUID shiftId, @NonNull UUID slotId, @NonNull UUID userId);
+
+    @Query("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups
+                WHERE shift_id = :shiftId
+                  AND slot_id IS NULL
+                  AND LOWER(guest_email) = LOWER(:guestEmail)
+                  AND status IN ('REGISTERED', 'ATTENDED')
+            )
+            """)
+    boolean existsActiveShiftSignupForGuest(@NonNull UUID shiftId, @NonNull String guestEmail);
+
+    @Query("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups
+                WHERE shift_id = :shiftId
+                  AND slot_id = :slotId
+                  AND LOWER(guest_email) = LOWER(:guestEmail)
+                  AND status IN ('REGISTERED', 'ATTENDED')
+            )
+            """)
+    boolean existsActiveSlotSignupForGuest(@NonNull UUID shiftId, @NonNull UUID slotId, @NonNull String guestEmail);
+
+    @Query("""
+            SELECT COALESCE(SUM(ss.group_size), 0)
+            FROM shift_signups ss
+            LEFT JOIN users u ON u.id = ss.user_id
+            WHERE ss.shift_id = :shiftId
+              AND ss.status IN ('REGISTERED', 'ATTENDED')
+              AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
+            """)
+    long sumActiveGroupSizeByShiftId(@NonNull UUID shiftId);
+
+    @Query("""
+            SELECT COALESCE(SUM(ss.group_size), 0)
+            FROM shift_signups ss
+            LEFT JOIN users u ON u.id = ss.user_id
+            WHERE ss.slot_id = :slotId
+              AND ss.status IN ('REGISTERED', 'ATTENDED')
+              AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
+            """)
+    long sumActiveGroupSizeBySlotId(@NonNull UUID slotId);
 }
