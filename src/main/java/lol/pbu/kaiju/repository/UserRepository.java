@@ -55,7 +55,7 @@ public interface UserRepository extends PageableRepository<User, UUID> {
     @Query("DELETE FROM project_users WHERE user_id = :userId")
     void deleteProjectUsersByUserId(@NonNull UUID userId);
 
-    @Query("UPDATE shift_signups SET status = 'CANCELLED' WHERE user_id = :userId AND status IN ('REGISTERED', 'ATTENDED')")
+    @Query("UPDATE shift_signups SET status = 'CANCELLED', cancelled_at = COALESCE(cancelled_at, NOW()) WHERE user_id = :userId AND status IN ('REGISTERED', 'ATTENDED')")
     void cancelActiveShiftSignupsByUserId(@NonNull UUID userId);
 
     long removeById(@NonNull UUID id);

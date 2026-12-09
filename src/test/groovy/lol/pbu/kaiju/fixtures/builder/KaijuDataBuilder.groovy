@@ -12,6 +12,7 @@ import lol.pbu.kaiju.domain.Project
 import lol.pbu.kaiju.domain.ProjectContribution
 import lol.pbu.kaiju.domain.RegionUser
 import lol.pbu.kaiju.domain.Shift
+import lol.pbu.kaiju.domain.ShiftSignup
 import lol.pbu.kaiju.domain.ShiftSlot
 import lol.pbu.kaiju.domain.Tag
 import lol.pbu.kaiju.domain.User
@@ -47,6 +48,7 @@ class KaijuDataBuilder {
 
     final Set<UUID> trackedShiftIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedShiftSlotIds = ConcurrentHashMap.newKeySet()
+    final Set<UUID> trackedShiftSignupIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedProjectIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedOrganizationIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedRegionIds = ConcurrentHashMap.newKeySet()
@@ -224,6 +226,12 @@ class KaijuDataBuilder {
         }
     }
 
+    void trackShiftSignup(UUID id) {
+        if (id != null) {
+            trackedShiftSignupIds.add(id)
+        }
+    }
+
     void trackShiftSignup(UUID shiftId, UUID userId) {
         if (shiftId != null && userId != null) {
             trackedShiftSignups.add([shiftId: shiftId, userId: userId])
@@ -271,6 +279,8 @@ class KaijuDataBuilder {
             trackProject(entity.id())
         } else if (entity instanceof Shift) {
             trackShift(entity.id())
+        } else if (entity instanceof ShiftSignup) {
+            trackShiftSignup(entity.id())
         } else if (entity instanceof ShiftSlot) {
             trackShiftSlot(entity.id())
         } else if (entity instanceof ShiftSlotView) {
@@ -441,17 +451,43 @@ class KaijuDataBuilder {
 
     void addShiftSignup(UUID shiftId, UUID userId, String status = "REGISTERED", UUID slotId = null) {
         assert dataSource != null : "Cannot add shift signup without a DataSource"
-        String sql = "INSERT INTO shift_signups (shift_id, user_id, status, slot_id) VALUES (?, ?, ?, ?) ON CONFLICT (shift_id, user_id) DO UPDATE SET status = EXCLUDED.status, slot_id = EXCLUDED.slot_id"
-        try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setObject(1, shiftId)
-            stmt.setObject(2, userId)
-            stmt.setString(3, status)
-            if (slotId != null) {
-                stmt.setObject(4, slotId)
-            } else {
-                stmt.setNull(4, Types.OTHER)
+        String updateSql = """
+            UPDATE shift_signups
+            SET status = ?, cancelled_at = CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END
+            WHERE shift_id = ? AND user_id = ? AND slot_id IS NOT DISTINCT FROM ? AND status IN ('REGISTERED', 'ATTENDED')
+        """
+        String insertSql = """
+            INSERT INTO shift_signups (shift_id, user_id, status, slot_id, cancelled_at)
+            VALUES (?, ?, ?, ?, CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END)
+        """
+        try (Connection conn = rawDataSource.connection) {
+            int updated
+            try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
+                updateStmt.setString(1, status)
+                updateStmt.setString(2, status)
+                updateStmt.setObject(3, shiftId)
+                updateStmt.setObject(4, userId)
+                if (slotId != null) {
+                    updateStmt.setObject(5, slotId)
+                } else {
+                    updateStmt.setNull(5, Types.OTHER)
+                }
+                updated = updateStmt.executeUpdate()
             }
-            stmt.executeUpdate()
+            if (updated == 0) {
+                try (PreparedStatement insertStmt = conn.prepareStatement(insertSql)) {
+                    insertStmt.setObject(1, shiftId)
+                    insertStmt.setObject(2, userId)
+                    insertStmt.setString(3, status)
+                    if (slotId != null) {
+                        insertStmt.setObject(4, slotId)
+                    } else {
+                        insertStmt.setNull(4, Types.OTHER)
+                    }
+                    insertStmt.setString(5, status)
+                    insertStmt.executeUpdate()
+                }
+            }
         }
         trackShiftSignup(shiftId, userId)
     }
@@ -502,6 +538,7 @@ class KaijuDataBuilder {
             }
             try (Connection conn = rawDataSource.connection) {
                 deletePairs(conn, "DELETE FROM shift_signups WHERE shift_id = ? AND user_id = ?", trackedShiftSignups, "shiftId", "userId")
+                deleteSingle(conn, "DELETE FROM shift_signups WHERE id = ?", trackedShiftSignupIds)
                 deleteSingle(conn, "DELETE FROM shift_slots WHERE id = ?", trackedShiftSlotIds)
                 deletePairs(conn, "DELETE FROM shift_tags WHERE shift_id = ? AND tag_id = ?", trackedShiftTags, "shiftId", "tagId")
                 deleteSingle(conn, "DELETE FROM shifts WHERE id = ?", trackedShiftIds)
@@ -536,6 +573,7 @@ class KaijuDataBuilder {
     void clearTrackedEntities() {
         trackedShiftIds.clear()
         trackedShiftSlotIds.clear()
+        trackedShiftSignupIds.clear()
         trackedProjectIds.clear()
         trackedOrganizationIds.clear()
         trackedRegionIds.clear()
