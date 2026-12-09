@@ -17,9 +17,14 @@ public record ShiftSignupView(
         @Nullable String guestEmail,
         int groupSize,
         SignupStatus status,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        @Nullable String managementToken
 ) {
     public static ShiftSignupView from(ShiftSignup signup) {
+        return from(signup, null);
+    }
+
+    public static ShiftSignupView from(ShiftSignup signup, @Nullable String managementToken) {
         return new ShiftSignupView(
                 signup.id(),
                 signup.shift() != null ? signup.shift().id() : null,
@@ -29,7 +34,8 @@ public record ShiftSignupView(
                 signup.guestEmail(),
                 signup.groupSize(),
                 signup.status(),
-                signup.createdAt()
+                signup.createdAt(),
+                managementToken
         );
     }
 }

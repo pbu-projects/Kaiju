@@ -9,6 +9,7 @@ import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.model.SignupStatus;
 import org.jspecify.annotations.NonNull;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -135,4 +136,10 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
               AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
             """)
     long sumActiveGroupSizeBySlotId(@NonNull UUID slotId);
+
+    @Query("SELECT id FROM shift_signups WHERE management_token_hash = :managementTokenHash FOR UPDATE")
+    Optional<UUID> lockByManagementTokenHashForUpdate(@NonNull String managementTokenHash);
+
+    @Query("UPDATE shift_signups SET status = 'CANCELLED', cancelled_at = :cancelledAt WHERE id = :id")
+    void markCancelled(@NonNull UUID id, @NonNull OffsetDateTime cancelledAt);
 }
