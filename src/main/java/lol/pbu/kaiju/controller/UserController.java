@@ -3,6 +3,7 @@ package lol.pbu.kaiju.controller;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Delete;
@@ -10,14 +11,19 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.micronaut.security.authentication.Authentication;
 import jakarta.validation.Valid;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.dto.CreateUserRequest;
 import lol.pbu.kaiju.dto.UpdateUserRequest;
+import lol.pbu.kaiju.model.ClaimSignupsResult;
 import lol.pbu.kaiju.model.UserRole;
+import lol.pbu.kaiju.security.ClaimExtractor;
+import lol.pbu.kaiju.service.SignupService;
 import lol.pbu.kaiju.service.UserService;
 import lol.pbu.kaiju.util.PageRequests;
 
@@ -39,15 +45,34 @@ public class UserController {
     public static final String DEFAULT_SORT_FIELD = "email";
 
     private final UserService userService;
+    private final SignupService signupService;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, SignupService signupService) {
         this.userService = userService;
+        this.signupService = signupService;
     }
 
     @Get("/me")
     public User getCurrentUser(Principal principal) {
         UUID userId = UUID.fromString(principal.getName());
         return userService.getCurrentUser(userId);
+    }
+
+    /**
+     * Links any unclaimed guest signups with the signed-in user's verified email to their account.
+     * Skips active guest signups that conflict with an existing active signup on the same shift or slot.
+     * Throws 403 FORBIDDEN if the caller's email is not verified.
+     *
+     * @param authentication the authenticated user details and claims
+     * @return counts of claimed and skipped signups along with the claimed signup views
+     */
+    @Post("/me/claim-signups")
+    public ClaimSignupsResult claimSignups(Authentication authentication) {
+        if (!ClaimExtractor.isEmailVerified(authentication.getAttributes().get("email_verified"))) {
+            throw new HttpStatusException(HttpStatus.FORBIDDEN, "Verified email is required to claim guest signups.");
+        }
+        UUID userId = UUID.fromString(authentication.getName());
+        return signupService.claimGuestSignups(userId);
     }
 
     @Get

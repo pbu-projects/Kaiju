@@ -233,4 +233,21 @@ public record ShiftSignup(
                 this.cancelledAt()
         );
     }
+
+    public ShiftSignup claimedBy(User newUser) {
+        return new ShiftSignup(
+                this.id(),
+                this.shift(),
+                this.slot(),
+                newUser,
+                null,
+                null,
+                this.groupSize(),
+                this.status(),
+                this.idempotencyKey(),
+                null,
+                this.createdAt(),
+                this.cancelledAt()
+        );
+    }
 }
