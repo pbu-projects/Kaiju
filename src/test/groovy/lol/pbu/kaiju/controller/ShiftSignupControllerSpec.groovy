@@ -686,21 +686,7 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
                 executor.submit({
                     ready.countDown()
                     start.await()
-                    try {
-                        def response = postSignup(shift.id(), new CreateShiftSignupRequest(
-                                null,
-                                "Concurrent Guest ${idx}".toString(),
-                                "concurrent-${idx}@example.com".toString(),
-                                1
-                        ))
-                        statuses.add(response.status)
-                    } catch (HttpClientResponseException ex) {
-                        statuses.add(ex.status)
-                    } catch (Throwable t) {
-                        errors.add(t)
-                    } finally {
-                        done.countDown()
-                    }
+                    attemptConcurrentGuestSignup(shift.id(), idx, statuses, errors, done)
                 } as Runnable)
             }
             assert ready.await(10, TimeUnit.SECONDS)
@@ -717,6 +703,30 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
             statuses.count { it == HttpStatus.CREATED } == 2
             statuses.count { it == HttpStatus.CONFLICT } == 4
             shiftSignupRepository.sumActiveGroupSizeByShiftId(shift.id()) == 2
+        }
+    }
+
+    private void attemptConcurrentGuestSignup(
+            UUID shiftId,
+            int idx,
+            Queue<HttpStatus> statuses,
+            Queue<Throwable> errors,
+            CountDownLatch done
+    ) {
+        try {
+            def response = postSignup(shiftId, new CreateShiftSignupRequest(
+                    null,
+                    "Concurrent Guest ${idx}".toString(),
+                    "concurrent-${idx}@example.com".toString(),
+                    1
+            ))
+            statuses.add(response.status)
+        } catch (HttpClientResponseException ex) {
+            statuses.add(ex.status)
+        } catch (Throwable t) {
+            errors.add(t)
+        } finally {
+            done.countDown()
         }
     }
 }

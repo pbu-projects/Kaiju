@@ -214,11 +214,13 @@ public class DefaultSignupService implements SignupService {
             return slot == null
                     ? shiftSignupRepository.existsActiveShiftSignupForUser(shiftId, actor.id())
                     : shiftSignupRepository.existsActiveSlotSignupForUser(shiftId, slot.id(), actor.id());
-        } else {
-            return slot == null
-                    ? shiftSignupRepository.existsActiveShiftSignupForGuest(shiftId, guestEmail)
-                    : shiftSignupRepository.existsActiveSlotSignupForGuest(shiftId, slot.id(), guestEmail);
         }
+        if (guestEmail == null) {
+            return false;
+        }
+        return slot == null
+                ? shiftSignupRepository.existsActiveShiftSignupForGuest(shiftId, guestEmail)
+                : shiftSignupRepository.existsActiveSlotSignupForGuest(shiftId, slot.id(), guestEmail);
     }
 
     private void ensureCapacityAvailable(Shift shift, @Nullable ShiftSlot slot, int groupSize) {
