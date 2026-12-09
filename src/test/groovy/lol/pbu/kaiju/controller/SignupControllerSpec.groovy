@@ -185,6 +185,21 @@ class SignupControllerSpec extends BaseControllerSpec {
         return client.exchange(HttpRequest.POST(uri, null), ManagedSignupView)
     }
 
+    private void attemptConcurrentCancel(
+            String managementToken,
+            Queue<HttpResponse<ManagedSignupView>> responses,
+            Queue<Throwable> errors,
+            CountDownLatch done
+    ) {
+        try {
+            responses.add(cancelManagedSignup(managementToken))
+        } catch (Throwable t) {
+            errors.add(t)
+        } finally {
+            done.countDown()
+        }
+    }
+
     def "GET /signups/manage returns safe booking, slot, and venue details for an in-person shift"() {
         given: "an in-person shift with a slot and a guest signup"
         Map ctx = createManageFixture(withSlot: true)
@@ -533,13 +548,7 @@ class SignupControllerSpec extends BaseControllerSpec {
                 executor.submit({
                     ready.countDown()
                     start.await()
-                    try {
-                        responses.add(cancelManagedSignup(created.managementToken()))
-                    } catch (Throwable t) {
-                        errors.add(t)
-                    } finally {
-                        done.countDown()
-                    }
+                    attemptConcurrentCancel(created.managementToken(), responses, errors, done)
                 } as Runnable)
             }
             assert ready.await(10, TimeUnit.SECONDS)
