@@ -172,7 +172,7 @@ import io.micronaut.http.HttpStatus
 import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 
-class ProjectControllerSpec extends BaseControllerSpec {
+class ProjectCrudControllerSpec extends BaseControllerSpec {
 
     def "should return project details for active volunteer"() {
         given: "a persisted project"
