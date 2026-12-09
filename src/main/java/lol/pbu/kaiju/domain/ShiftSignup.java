@@ -89,6 +89,12 @@ public record ShiftSignup(
         groupSize = groupSize != null ? groupSize : 1;
         status = status != null ? status : SignupStatus.REGISTERED;
 
+        validateShiftAndSlot(shift, slot);
+        validateLengths(groupSize, guestName, guestEmail, idempotencyKey, managementTokenHash);
+        validateParticipant(user, guestName, guestEmail);
+    }
+
+    private static void validateShiftAndSlot(Shift shift, @Nullable ShiftSlot slot) {
         if (shift == null) {
             throw new ValidationException("Signup shift is required.");
         }
@@ -96,21 +102,31 @@ public record ShiftSignup(
                 && !Objects.equals(slot.shift().id(), shift.id())) {
             throw new ValidationException("Signup slot must belong to the signup shift.");
         }
+    }
+
+    private static void validateLengths(
+            int groupSize,
+            @Nullable String guestName,
+            @Nullable String guestEmail,
+            @Nullable String idempotencyKey,
+            @Nullable String managementTokenHash
+    ) {
         if (groupSize < 1) {
             throw new ValidationException("Group size must be at least 1.");
         }
-        if (guestName != null && guestName.length() > 150) {
-            throw new ValidationException("Guest name must be at most 150 characters.");
+        validateMaxLength(guestName, 150, "Guest name must be at most 150 characters.");
+        validateMaxLength(guestEmail, 255, "Guest email must be at most 255 characters.");
+        validateMaxLength(idempotencyKey, 128, "Idempotency key must be at most 128 characters.");
+        validateMaxLength(managementTokenHash, 128, "Management token hash must be at most 128 characters.");
+    }
+
+    private static void validateMaxLength(@Nullable String value, int maxLength, String message) {
+        if (value != null && value.length() > maxLength) {
+            throw new ValidationException(message);
         }
-        if (guestEmail != null && guestEmail.length() > 255) {
-            throw new ValidationException("Guest email must be at most 255 characters.");
-        }
-        if (idempotencyKey != null && idempotencyKey.length() > 128) {
-            throw new ValidationException("Idempotency key must be at most 128 characters.");
-        }
-        if (managementTokenHash != null && managementTokenHash.length() > 128) {
-            throw new ValidationException("Management token hash must be at most 128 characters.");
-        }
+    }
+
+    private static void validateParticipant(@Nullable User user, @Nullable String guestName, @Nullable String guestEmail) {
         if (user != null && (guestName != null || guestEmail != null)) {
             throw new ValidationException("Signup cannot have both a registered user and guest details.");
         }
