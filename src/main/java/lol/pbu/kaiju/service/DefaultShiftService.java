@@ -2,6 +2,7 @@ package lol.pbu.kaiju.service;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Sort;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
@@ -108,6 +109,13 @@ public class DefaultShiftService implements ShiftService {
                 shiftRepository::findByIdIn,
                 Shift::id
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<Shift> getShiftsForProject(@NonNull UUID projectId, @NonNull Sort sort) {
+        return shiftRepository.findByProjectIdAndProjectDeletedAtIsNull(projectId, sort);
     }
 
     @Override

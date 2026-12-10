@@ -2,6 +2,7 @@ package lol.pbu.kaiju.service;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Sort;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.ShiftSlot;
 import lol.pbu.kaiju.model.ShiftSlotView;
@@ -33,6 +34,9 @@ public interface ShiftService {
 
     @NonNull
     List<ShiftView> toShiftViews(@NonNull List<Shift> shifts);
+
+    @NonNull
+    List<Shift> getShiftsForProject(@NonNull UUID projectId, @NonNull Sort sort);
 
     @NonNull
     ShiftView toShiftView(@NonNull Shift shift);
