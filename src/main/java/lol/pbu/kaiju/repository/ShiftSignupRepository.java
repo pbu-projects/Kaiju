@@ -142,4 +142,25 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
 
     @Query("UPDATE shift_signups SET status = 'CANCELLED', cancelled_at = :cancelledAt WHERE id = :id")
     void markCancelled(@NonNull UUID id, @NonNull OffsetDateTime cancelledAt);
+
+    @Query("SELECT DISTINCT shift_id FROM shift_signups WHERE user_id IS NULL AND LOWER(guest_email) = LOWER(:guestEmail)")
+    List<UUID> findUnclaimedShiftIdsByGuestEmail(@NonNull String guestEmail);
+
+    @Query("SELECT id FROM shift_signups WHERE user_id IS NULL AND LOWER(guest_email) = LOWER(:guestEmail) AND shift_id IN (:shiftIds) ORDER BY shift_id, id FOR UPDATE")
+    List<UUID> lockUnclaimedByGuestEmailAndShiftIdsForUpdate(@NonNull String guestEmail, @NonNull List<UUID> shiftIds);
+
+    @Join("shift")
+    @Join("shift.project")
+    @Join("shift.project.organization")
+    @Join(value = "shift.location", type = LEFT_FETCH)
+    @Join(value = "slot", type = LEFT_FETCH)
+    @Join(value = "slot.shift", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project.organization", type = LEFT_FETCH)
+    @Join(value = "slot.shift.location", type = LEFT_FETCH)
+    @Join(value = "user", type = LEFT_FETCH)
+    List<ShiftSignup> findByIdInOrderByCreatedAtAscAndIdAsc(@NonNull List<UUID> ids);
+
+    @Query("UPDATE shift_signups SET user_id = :userId, guest_name = NULL, guest_email = NULL, management_token_hash = NULL WHERE id = :id")
+    void claimForUser(@NonNull UUID id, @NonNull UUID userId);
 }

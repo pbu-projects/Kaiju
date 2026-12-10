@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-final class ClaimExtractor {
+public final class ClaimExtractor {
 
     static final int MAX_ISSUER_LENGTH = 512;
     static final int MAX_SUBJECT_LENGTH = 255;
@@ -26,7 +26,7 @@ final class ClaimExtractor {
         return Optional.of(trimmed);
     }
 
-    static boolean isEmailVerified(@Nullable Object emailVerifiedObj) {
+    public static boolean isEmailVerified(@Nullable Object emailVerifiedObj) {
         return Boolean.TRUE.equals(emailVerifiedObj)
                 || (emailVerifiedObj instanceof String s && "true".equalsIgnoreCase(s.trim()));
     }

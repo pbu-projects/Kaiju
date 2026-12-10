@@ -118,6 +118,9 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Query("SELECT id FROM shifts WHERE id = :id FOR UPDATE")
     Optional<UUID> lockShiftById(@NonNull UUID id);
 
+    @Query("SELECT id FROM shifts WHERE id IN (:ids) ORDER BY id FOR UPDATE")
+    List<UUID> lockShiftsByIds(@NonNull List<UUID> ids);
+
     @Query("DELETE FROM shift_tags WHERE shift_id = :shiftId")
     void deleteShiftTags(@NonNull UUID shiftId);
 

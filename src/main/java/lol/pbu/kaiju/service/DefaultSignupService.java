@@ -12,6 +12,7 @@ import lol.pbu.kaiju.domain.ShiftSlot;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.dto.CreateShiftSignupRequest;
 import lol.pbu.kaiju.model.BookingResult;
+import lol.pbu.kaiju.model.ClaimSignupsResult;
 import lol.pbu.kaiju.model.ManagedSignupView;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftSignupView;
@@ -26,6 +27,8 @@ import org.jspecify.annotations.Nullable;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -162,6 +165,54 @@ public class DefaultSignupService implements SignupService {
         }
         shiftSignupRepository.markCancelled(signup.id(), now);
         return ManagedSignupView.from(signup.withStatus(SignupStatus.CANCELLED, now));
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ClaimSignupsResult claimGuestSignups(@NonNull UUID actorUserId) {
+        User user = authorizationService.requireActor(actorUserId);
+        String email = Location.normalizeText(user.email());
+        if (email == null) {
+            return new ClaimSignupsResult(0, 0, List.of());
+        }
+        List<UUID> shiftIds = shiftSignupRepository.findUnclaimedShiftIdsByGuestEmail(email);
+        if (shiftIds.isEmpty()) {
+            return new ClaimSignupsResult(0, 0, List.of());
+        }
+        List<UUID> lockedShiftIds = shiftRepository.lockShiftsByIds(shiftIds);
+        if (lockedShiftIds.isEmpty()) {
+            return new ClaimSignupsResult(0, 0, List.of());
+        }
+        List<UUID> lockedSignupIds = shiftSignupRepository.lockUnclaimedByGuestEmailAndShiftIdsForUpdate(
+                email,
+                lockedShiftIds
+        );
+        if (lockedSignupIds.isEmpty()) {
+            return new ClaimSignupsResult(0, 0, List.of());
+        }
+        List<ShiftSignup> unclaimed = shiftSignupRepository.findByIdInOrderByCreatedAtAscAndIdAsc(lockedSignupIds);
+        List<ShiftSignupView> claimed = new ArrayList<>();
+        int skippedConflicts = 0;
+        for (ShiftSignup signup : unclaimed) {
+            if (hasActiveClaimConflict(signup, user.id())) {
+                skippedConflicts++;
+                continue;
+            }
+            shiftSignupRepository.claimForUser(signup.id(), user.id());
+            claimed.add(ShiftSignupView.from(signup.claimedBy(user)));
+        }
+        return new ClaimSignupsResult(claimed.size(), skippedConflicts, claimed);
+    }
+
+    private boolean hasActiveClaimConflict(ShiftSignup signup, UUID userId) {
+        if (signup.status() != SignupStatus.REGISTERED && signup.status() != SignupStatus.ATTENDED) {
+            return false;
+        }
+        UUID shiftId = signup.shift().id();
+        return signup.slot() == null
+                ? shiftSignupRepository.existsActiveShiftSignupForUser(shiftId, userId)
+                : shiftSignupRepository.existsActiveSlotSignupForUser(shiftId, signup.slot().id(), userId);
     }
 
     private String requireTokenHash(@Nullable String token) {
