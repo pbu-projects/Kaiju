@@ -53,6 +53,9 @@ public interface ShiftSlotRepository extends CrudRepository<ShiftSlot, UUID> {
     @Join(value = "shift.location", type = LEFT_FETCH)
     Optional<ShiftSlot> findByIdAndShiftId(@NonNull UUID id, @NonNull UUID shiftId);
 
+    @Query("SELECT id FROM shift_slots WHERE id = :slotId AND shift_id = :shiftId FOR UPDATE")
+    Optional<UUID> lockByIdAndShiftIdForUpdate(@NonNull UUID slotId, @NonNull UUID shiftId);
+
     @Override
     @NonNull
     @Join("shift")

@@ -3,11 +3,13 @@ package lol.pbu.kaiju.controller;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Delete;
 import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.Header;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
@@ -23,13 +25,17 @@ import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.ShiftSlot;
 import lol.pbu.kaiju.domain.Tag;
 import lol.pbu.kaiju.dto.CreateShiftRequest;
+import lol.pbu.kaiju.dto.CreateShiftSignupRequest;
 import lol.pbu.kaiju.dto.CreateShiftSlotRequest;
 import lol.pbu.kaiju.dto.UpdateShiftRequest;
 import lol.pbu.kaiju.dto.UpdateShiftSlotRequest;
+import lol.pbu.kaiju.model.BookingResult;
+import lol.pbu.kaiju.model.ShiftSignupView;
 import lol.pbu.kaiju.model.ShiftSlotView;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.service.ShiftService;
+import lol.pbu.kaiju.service.SignupService;
 import lol.pbu.kaiju.util.PageRequests;
 
 import java.security.Principal;
@@ -52,13 +58,16 @@ public class ShiftController {
     );
 
     private final ShiftService shiftService;
+    private final SignupService signupService;
     private final AuthorizationService authorizationService;
 
     public ShiftController(
             ShiftService shiftService,
+            SignupService signupService,
             AuthorizationService authorizationService
     ) {
         this.shiftService = shiftService;
+        this.signupService = signupService;
         this.authorizationService = authorizationService;
     }
 
@@ -81,6 +90,33 @@ public class ShiftController {
     @Get("/{id}")
     public Optional<ShiftView> getShift(@PathVariable UUID id, @Nullable Principal principal) {
         return findAuthorizedShift(id, principal).map(shiftService::toShiftView);
+    }
+
+    /**
+     * Signs up a signed-in volunteer or guest for a shift or one of its time slots.
+     * Returns 201 CREATED for a new signup, or 200 OK when retrying with the same Idempotency-Key and request.
+     * Throws 400 BAD_REQUEST if the input is invalid, the project is not open, or the shift or slot has ended.
+     * Throws 401 UNAUTHORIZED if the signed-in user account cannot be found.
+     * Throws 404 NOT_FOUND if the shift or slot does not exist or is hidden from the caller.
+     * Throws 409 CONFLICT if an active signup already exists, spots are full, or the Idempotency-Key was used for a different request.
+     *
+     * @param id             the shift ID
+     * @param request        the signup details
+     * @param principal      the signed-in caller, or null for guests
+     * @param idempotencyKey optional key to safely retry the same signup
+     * @return the created or matching signup
+     */
+    @Secured(IS_ANONYMOUS)
+    @Post("/{id}/signups")
+    public HttpResponse<ShiftSignupView> createSignup(
+            @PathVariable UUID id,
+            @Valid @Body CreateShiftSignupRequest request,
+            @Nullable Principal principal,
+            @Nullable @Header("Idempotency-Key") String idempotencyKey
+    ) {
+        UUID actorUserId = principal != null ? UUID.fromString(principal.getName()) : null;
+        BookingResult result = signupService.createSignup(id, request, actorUserId, idempotencyKey);
+        return result.replayed() ? HttpResponse.ok(result.signup()) : HttpResponse.created(result.signup());
     }
 
     /**
