@@ -34,7 +34,6 @@ import lol.pbu.kaiju.repository.OrganizationRepository
 import lol.pbu.kaiju.repository.PermissionQueryRepository
 import lol.pbu.kaiju.repository.ProjectContributionRepository
 import lol.pbu.kaiju.repository.ProjectRepository
-import lol.pbu.kaiju.repository.ShiftRepository
 import lol.pbu.kaiju.repository.UserRepository
 import lol.pbu.kaiju.security.AuthorizationService
 import org.locationtech.jts.geom.Coordinate
@@ -266,23 +265,34 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 new GeometryFactory()
         )
         AuditService mockAudit = Mock(AuditService)
-        ShiftRepository mockShiftRepo = Mock(ShiftRepository)
         ShiftService mockShiftService = Mock(ShiftService)
         ProjectContributionRepository mockContributionRepo = Mock(ProjectContributionRepository)
         TransactionOperations<Connection> mockTxOps = Mock(TransactionOperations)
         mockTxOps.execute(_ as TransactionDefinition, _ as TransactionCallback) >> { TransactionDefinition defn, TransactionCallback cb ->
             cb.call(null)
         }
-        DefaultProjectService unitService = new DefaultProjectService(
+        ProjectReadService unitReadService = new ProjectReadService(
                 mockProjectRepo,
-                mockRegionRepo,
-                mockOrgRepo,
+                mockContributionRepo,
+                mockShiftService,
+                unitAuth
+        )
+        ProjectRelationService unitRelationService = new ProjectRelationService(
+                mockProjectRepo,
                 Mock(LocationRepository),
                 Mock(BoundaryRepository),
-                mockContributionRepo,
-                mockShiftRepo,
-                mockShiftService,
-                unitAuth,
+                mockContributionRepo
+        )
+        ProjectAccessService unitAccessService = new ProjectAccessService(
+                mockOrgRepo,
+                mockRegionRepo,
+                unitAuth
+        )
+        DefaultProjectService unitService = new DefaultProjectService(
+                mockProjectRepo,
+                unitReadService,
+                unitRelationService,
+                unitAccessService,
                 mockAudit,
                 mockTxOps
         )
@@ -319,7 +329,6 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 mockProjectRepo     : mockProjectRepo,
                 mockOrgRepo         : mockOrgRepo,
                 mockContributionRepo: mockContributionRepo,
-                mockShiftRepo       : mockShiftRepo,
                 mockShiftService    : mockShiftService,
                 actorId             : actorId,
                 projectId           : projectId,
@@ -589,7 +598,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         ShiftView spilloverView = ShiftView.from(spilloverShift, 6)
 
         h.mockProjectRepo.findByIdAndDeletedAtIsNull(projId) >> Optional.of(project)
-        h.mockShiftRepo.findByProjectIdAndProjectDeletedAtIsNull(projId, _ as Sort) >> [spilloverShift]
+        h.mockShiftService.getShiftsForProject(projId, _ as Sort) >> [spilloverShift]
         h.mockShiftService.toShiftViews([spilloverShift]) >> [spilloverView]
 
         when: "fetching locations anonymously"
