@@ -12,8 +12,10 @@ import lol.pbu.kaiju.domain.ShiftSlot;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.dto.CreateShiftSignupRequest;
 import lol.pbu.kaiju.model.BookingResult;
+import lol.pbu.kaiju.model.ManagedSignupView;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftSignupView;
+import lol.pbu.kaiju.model.SignupStatus;
 import lol.pbu.kaiju.repository.ShiftRepository;
 import lol.pbu.kaiju.repository.ShiftSignupRepository;
 import lol.pbu.kaiju.repository.ShiftSlotRepository;
@@ -23,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,23 +35,27 @@ public class DefaultSignupService implements SignupService {
 
     private static final String SHIFT_NOT_FOUND = "Shift not found";
     private static final String SLOT_NOT_FOUND = "Shift slot not found";
+    private static final String SIGNUP_NOT_FOUND = "Signup not found.";
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     private final ShiftRepository shiftRepository;
     private final ShiftSlotRepository shiftSlotRepository;
     private final ShiftSignupRepository shiftSignupRepository;
     private final AuthorizationService authorizationService;
+    private final ManagementTokenService managementTokenService;
 
     public DefaultSignupService(
             ShiftRepository shiftRepository,
             ShiftSlotRepository shiftSlotRepository,
             ShiftSignupRepository shiftSignupRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ManagementTokenService managementTokenService
     ) {
         this.shiftRepository = shiftRepository;
         this.shiftSlotRepository = shiftSlotRepository;
         this.shiftSignupRepository = shiftSignupRepository;
         this.authorizationService = authorizationService;
+        this.managementTokenService = managementTokenService;
     }
 
     @Override
@@ -90,11 +97,90 @@ public class DefaultSignupService implements SignupService {
         ensureNoDuplicateSignup(shiftId, slot, actor, request);
         ensureCapacityAvailable(shift, slot, groupSize);
 
-        ShiftSignup signup = actor != null
-                ? ShiftSignup.forUser(shift, slot, actor, groupSize, normalizedKey)
-                : ShiftSignup.forGuest(shift, slot, request.guestName(), request.guestEmail(), groupSize, normalizedKey, null);
+        String rawToken = null;
+        ShiftSignup signup;
+        if (actor != null) {
+            signup = ShiftSignup.forUser(shift, slot, actor, groupSize, normalizedKey);
+        } else {
+            rawToken = managementTokenService.generateToken();
+            String tokenHash = managementTokenService.hashToken(rawToken);
+            signup = ShiftSignup.forGuest(
+                    shift,
+                    slot,
+                    request.guestName(),
+                    request.guestEmail(),
+                    groupSize,
+                    normalizedKey,
+                    tokenHash
+            );
+        }
         ShiftSignup saved = shiftSignupRepository.save(signup);
-        return new BookingResult(ShiftSignupView.from(saved), false);
+        return new BookingResult(ShiftSignupView.from(saved, rawToken), false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public ManagedSignupView getManagedSignup(@Nullable String token) {
+        String tokenHash = requireTokenHash(token);
+        ShiftSignup signup = loadManagedSignup(tokenHash);
+        return ManagedSignupView.from(signup);
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ManagedSignupView cancelManagedSignup(@Nullable String token) {
+        String tokenHash = requireTokenHash(token);
+        if (shiftSignupRepository.lockByManagementTokenHashForUpdate(tokenHash).isEmpty()) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
+        ShiftSignup signup = loadManagedSignup(tokenHash);
+        if (signup.status() == SignupStatus.CANCELLED) {
+            return ManagedSignupView.from(signup);
+        }
+        if (signup.status() != SignupStatus.REGISTERED) {
+            throw new HttpStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot cancel a signup with status " + signup.status() + "."
+            );
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        Shift shift = signup.shift();
+        ShiftSlot slot = signup.slot();
+        if (shift.endTime() == null || !shift.endTime().isAfter(now)) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Cannot cancel a signup for a shift that has already ended."
+            );
+        }
+        if (slot != null && (slot.endTime() == null || !slot.endTime().isAfter(now))) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Cannot cancel a signup for a shift slot that has already ended."
+            );
+        }
+        shiftSignupRepository.markCancelled(signup.id(), now);
+        return ManagedSignupView.from(signup.withStatus(SignupStatus.CANCELLED, now));
+    }
+
+    private String requireTokenHash(@Nullable String token) {
+        String normalized = Location.normalizeText(token);
+        if (normalized == null) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Management token is required.");
+        }
+        return managementTokenService.hashToken(normalized);
+    }
+
+    private ShiftSignup loadManagedSignup(String tokenHash) {
+        ShiftSignup signup = shiftSignupRepository.findByManagementTokenHash(tokenHash)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
+        Shift shift = signup.shift();
+        Project project = shift != null ? shift.project() : null;
+        if (project == null || !authorizationService.canViewProject(null, project)) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
+        return signup;
     }
 
     @Nullable

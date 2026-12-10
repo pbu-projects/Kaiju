@@ -2,6 +2,7 @@ package lol.pbu.kaiju.service;
 
 import lol.pbu.kaiju.dto.CreateShiftSignupRequest;
 import lol.pbu.kaiju.model.BookingResult;
+import lol.pbu.kaiju.model.ManagedSignupView;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -16,4 +17,10 @@ public interface SignupService {
             @Nullable UUID actorUserId,
             @Nullable String idempotencyKey
     );
+
+    @NonNull
+    ManagedSignupView getManagedSignup(@Nullable String token);
+
+    @NonNull
+    ManagedSignupView cancelManagedSignup(@Nullable String token);
 }

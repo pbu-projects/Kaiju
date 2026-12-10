@@ -18,6 +18,7 @@ import lol.pbu.kaiju.model.ShiftSignupView
 import lol.pbu.kaiju.model.SignupStatus
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.ShiftSignupRepository
+import lol.pbu.kaiju.service.ManagementTokenService
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -37,6 +38,9 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
 
     @Inject
     ShiftController shiftController
+
+    @Inject
+    ManagementTokenService managementTokenService
 
     private Map createSignupFixture(Map opts = [:]) {
         boolean isPublic = opts.containsKey("isPublic") ? opts.isPublic as boolean : true
@@ -152,6 +156,8 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
             groupSize() == 1
             status() == SignupStatus.REGISTERED
             createdAt() != null
+            managementToken() != null
+            !managementToken().isBlank()
         }
 
         and: "the signup is stored in the database"
@@ -162,6 +168,8 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
             guestEmail() == "alex.rivera@example.com"
             groupSize() == 1
             status() == SignupStatus.REGISTERED
+            managementTokenHash() == managementTokenService.hashToken(body.managementToken())
+            managementTokenHash() != body.managementToken()
         }
     }
 
@@ -216,6 +224,7 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
             guestEmail() == null
             groupSize() == 2
             status() == SignupStatus.REGISTERED
+            managementToken() == null
         }
     }
 
@@ -258,9 +267,11 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
         then: "the first call returns 201, the replay returns 200 with the same ID, and spots are counted once"
         verifyAll {
             first.status == HttpStatus.CREATED
+            asUser ? first.body().managementToken() == null : (first.body().managementToken() != null && !first.body().managementToken().isBlank())
             second.status == HttpStatus.OK
             second.body().id() == first.body().id()
             second.body().groupSize() == expectedGroupSize
+            second.body().managementToken() == null
             shiftSignupRepository.sumActiveGroupSizeByShiftId(shift.id()) == expectedGroupSize
         }
 
@@ -289,6 +300,7 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
         verifyAll {
             replay.status == HttpStatus.OK
             replay.body().id() == first.body().id()
+            replay.body().managementToken() == null
             shiftSignupRepository.sumActiveGroupSizeByShiftId(shift.id()) == 2
         }
     }
