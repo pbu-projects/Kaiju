@@ -62,12 +62,12 @@ public interface ShiftSlotRepository extends CrudRepository<ShiftSlot, UUID> {
     Optional<ShiftSlot> findById(@NonNull UUID id);
 
     @Query("""
-            SELECT ss.slot_id AS slot_id, COUNT(*) AS count
+            SELECT ss.slot_id AS slot_id, COALESCE(SUM(ss.group_size), 0) AS count
             FROM shift_signups ss
-            INNER JOIN users u ON u.id = ss.user_id
+            LEFT JOIN users u ON u.id = ss.user_id
             WHERE ss.slot_id IN (:slotIds)
               AND ss.status IN ('REGISTERED', 'ATTENDED')
-              AND u.deleted_at IS NULL
+              AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
             GROUP BY ss.slot_id
             """)
     List<ShiftSlotSignupCount> countActiveSignupsBySlotIds(@NonNull List<UUID> slotIds);
