@@ -6,7 +6,7 @@ info:
   contact:
     name: Peanut Butter Unicorn
     url: https://kaiju.pbu.lol
-  version: 0.0.6
+  version: 0.1.0
 servers:
 - url: /
   description: Current Server
@@ -1465,6 +1465,47 @@ paths:
       responses:
         "200":
           description: deleteShift 200 response
+  /shifts/{id}/signups:
+    post:
+      summary: Signs up a signed-in volunteer or guest for a shift or one of its time
+        slots.
+      description: "Signs up a signed-in volunteer or guest for a shift or one of\
+        \ its time slots. Returns 201 CREATED for a new signup, or 200 OK when retrying\
+        \ with the same Idempotency-Key and request. Throws 400 BAD_REQUEST if the\
+        \ input is invalid, the project is not open, or the shift or slot has ended.\
+        \ Throws 401 UNAUTHORIZED if the signed-in user account cannot be found. Throws\
+        \ 404 NOT_FOUND if the shift or slot does not exist or is hidden from the\
+        \ caller. Throws 409 CONFLICT if an active signup already exists, spots are\
+        \ full, or the Idempotency-Key was used for a different request."
+      operationId: createSignup
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        description: optional key to safely retry the same signup
+        schema:
+          type: string
+          nullable: true
+      requestBody:
+        description: the signup details
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShiftSignupRequest"
+        required: true
+      responses:
+        "200":
+          description: the created or matching signup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftSignupView"
   /shifts/{id}/slots:
     get:
       summary: Lists the time slots for a shift in start-time order.
@@ -1588,6 +1629,60 @@ paths:
       responses:
         "200":
           description: deleteShiftSlot 200 response
+  /signups/manage:
+    get:
+      summary: Looks up a guest signup and its shift details using its private management
+        token.
+      description: Looks up a guest signup and its shift details using its private
+        management token. Throws 400 BAD_REQUEST if the token is missing or blank.
+        Throws 404 NOT_FOUND if no active project signup matches the token.
+      operationId: getManagedSignup
+      parameters:
+      - name: token
+        in: query
+        description: the private management token
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      responses:
+        "200":
+          description: the signup and shift details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedSignupView"
+  /signups/manage/cancel:
+    post:
+      summary: Cancels a guest signup using its private management token.
+      description: Cancels a guest signup using its private management token. Accepts
+        the token as a query parameter or in the request body. Calling cancel again
+        on an already cancelled signup returns the cancelled signup without error.
+        Throws 400 BAD_REQUEST if the token is missing or the shift or slot has already
+        ended. Throws 404 NOT_FOUND if no active project signup matches the token.
+        Throws 409 CONFLICT if the signup status cannot be cancelled.
+      operationId: cancelManagedSignup
+      parameters:
+      - name: token
+        in: query
+        description: optional management token from the query string
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      requestBody:
+        description: optional request body holding the management token
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelSignupRequest"
+      responses:
+        "200":
+          description: the updated signup details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedSignupView"
   /tags:
     get:
       summary: Retrieves a paginated list of tags.
@@ -1735,6 +1830,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+  /users/me/claim-signups:
+    post:
+      summary: Links any unclaimed guest signups with the signed-in user's verified
+        email to their account.
+      description: Links any unclaimed guest signups with the signed-in user's verified
+        email to their account. Skips active guest signups that conflict with an existing
+        active signup on the same shift or slot. Throws 403 FORBIDDEN if the caller's
+        email is not verified.
+      operationId: claimSignups
+      responses:
+        "200":
+          description: counts of claimed and skipped signups along with the claimed
+            signup views
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimSignupsResult"
   /users/{id}:
     get:
       operationId: getUser
@@ -1897,6 +2009,31 @@ components:
           minLength: 1
           type: string
           x-size-message: Boundary name must be between 1 and 255 characters.
+    CancelSignupRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          nullable: true
+      description: Request body for cancelling a guest signup using its private management
+        token.
+    ClaimSignupsResult:
+      required:
+      - claimedCount
+      - claimedSignups
+      - skippedConflicts
+      type: object
+      properties:
+        claimedCount:
+          type: integer
+          format: int32
+        skippedConflicts:
+          type: integer
+          format: int32
+        claimedSignups:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShiftSignupView"
     ContributionType:
       type: string
       enum:
@@ -2261,6 +2398,31 @@ components:
             type: string
             format: uuid
           x-size-message: A shift cannot have more than 50 tags.
+    CreateShiftSignupRequest:
+      type: object
+      properties:
+        slotId:
+          type: string
+          format: uuid
+          nullable: true
+        guestName:
+          maxLength: 150
+          type: string
+          nullable: true
+          x-size-message: Guest name must be at most 150 characters.
+        guestEmail:
+          maxLength: 255
+          type: string
+          format: email
+          nullable: true
+          x-pattern-message: Guest email must be a valid email address.
+          x-size-message: Guest email must be at most 255 characters.
+        groupSize:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+          x-minimum-message: Group size must be at least 1.
     CreateShiftSlotRequest:
       required:
       - endTime
@@ -2886,6 +3048,104 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShiftSlotView"
+    ManagedSignupView:
+      required:
+      - createdAt
+      - groupSize
+      - id
+      - isVirtual
+      - projectId
+      - projectTitle
+      - shiftEndTime
+      - shiftId
+      - shiftStartTime
+      - status
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/SignupStatus"
+        groupSize:
+          type: integer
+          format: int32
+        guestName:
+          type: string
+          nullable: true
+        guestEmail:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        projectId:
+          type: string
+          format: uuid
+        projectTitle:
+          type: string
+        projectSlug:
+          type: string
+          nullable: true
+        organizationName:
+          type: string
+          nullable: true
+        shiftId:
+          type: string
+          format: uuid
+        shiftStartTime:
+          type: string
+          format: date-time
+        shiftEndTime:
+          type: string
+          format: date-time
+        isVirtual:
+          type: boolean
+        slotId:
+          type: string
+          format: uuid
+          nullable: true
+        slotTitle:
+          type: string
+          nullable: true
+        slotStartTime:
+          type: string
+          format: date-time
+          nullable: true
+        slotEndTime:
+          type: string
+          format: date-time
+          nullable: true
+        venueName:
+          type: string
+          nullable: true
+        venueAddressLine:
+          type: string
+          nullable: true
+        venueCity:
+          type: string
+          nullable: true
+        venueStateProvince:
+          type: string
+          nullable: true
+        venuePostalCode:
+          type: string
+          nullable: true
+        venueCountryCode:
+          type: string
+          nullable: true
+        venueTimezone:
+          type: string
+          nullable: true
+        preparationNotes:
+          type: string
+          nullable: true
+      description: Safe booking details returned when a guest views or cancels a signup
+        using a management token.
     Organization:
       required:
       - id
@@ -3817,6 +4077,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tag"
+    ShiftSignupView:
+      required:
+      - createdAt
+      - groupSize
+      - id
+      - shiftId
+      - status
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        shiftId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+          nullable: true
+        userId:
+          type: string
+          format: uuid
+          nullable: true
+        guestName:
+          type: string
+          nullable: true
+        guestEmail:
+          type: string
+          nullable: true
+        groupSize:
+          type: integer
+          format: int32
+        status:
+          $ref: "#/components/schemas/SignupStatus"
+        createdAt:
+          type: string
+          format: date-time
+        managementToken:
+          type: string
+          nullable: true
     ShiftSlotView:
       required:
       - endTime
@@ -3896,6 +4196,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShiftSlotView"
+    SignupStatus:
+      type: string
+      enum:
+      - REGISTERED
+      - CANCELLED
+      - ATTENDED
+      - NO_SHOW
     Slice_AdministrativeRegionAuditLog_:
       required:
       - content
