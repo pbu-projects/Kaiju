@@ -5,13 +5,128 @@ This is the backend service for Volunteer Monster. It helps connect volunteers w
 ## Project Status
 
 > [!NOTE]
-> **Work in Progress**: We are still building Kaiju. We will add setup and run guides here as things settle down.
+> **Work in Progress**: We are still building Kaiju. Use the Docker guide below to run the API locally with PostgreSQL and Authentik.
 
-## Web Prototype
+<details>
+<summary><b>Run with Docker</b>: Start Kaiju, PostgreSQL (PostGIS), and Authentik with Docker Compose.</summary>
+<dl>
+<dd>
 
-The responsive React and Next.js website lives in [`web/`](web/README.md). It includes the JustServe home, opportunity discovery, project details, saved opportunities, and a complete preview signup and cancellation flow. See its README for Node.js setup, production commands, asset sources, and browser checks.
+Save this as `compose.yml` in the Kaiju repo root (so `./database/authentik-blueprints.yaml` exists, or use [`database/compose.yml`](database/compose.yml) for the database and Authentik services alone) and run `docker compose up`. If `ghcr.io/pbu-projects/kaiju:latest` is private, you can either run `docker login ghcr.io` or build the image locally first with `./gradlew dockerBuildNative -x internalStartTestResourcesService -x verifyAuthentikAvailable` and run `docker tag kaiju:latest ghcr.io/pbu-projects/kaiju:latest` (or change `image:` in `compose.yml` to `kaiju:latest`):
 
-The website currently uses sample data and browser-local preview state. Live Kaiju authentication, availability, and booking integration are described in the [frontend implementation plan](web/docs/first-flow-plan.adoc).
+```yaml
+services:
+  db:
+    image: postgis/postgis:15-3.5
+    environment:
+      POSTGRES_USER: kaiju
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: volunteer_monster
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -d volunteer_monster -U kaiju"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  authentik-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: changeme
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -d authentik -U authentik"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  authentik-redis:
+    image: redis:alpine
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2025.6
+    command: server
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: changeme
+      AUTHENTIK_SECRET_KEY: kaiju-test-authentik-secret-key-32chars
+      AUTHENTIK_BOOTSTRAP__BLUEPRINT_FILES: /blueprints/kaiju-test-personas.yaml
+    ports:
+      - "9000:9000"
+    volumes:
+      - ./database/authentik-blueprints.yaml:/blueprints/kaiju-test-personas.yaml:ro,z
+    healthcheck:
+      test: ["CMD", "/ak-root/.venv/bin/python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/application/o/kaiju/.well-known/openid-configuration')"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2025.6
+    command: worker
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: changeme
+      AUTHENTIK_SECRET_KEY: kaiju-test-authentik-secret-key-32chars
+      AUTHENTIK_BOOTSTRAP__BLUEPRINT_FILES: /blueprints/kaiju-test-personas.yaml
+    volumes:
+      - ./database/authentik-blueprints.yaml:/blueprints/kaiju-test-personas.yaml:ro,z
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+      authentik-redis:
+        condition: service_healthy
+
+  kaiju:
+    image: ghcr.io/pbu-projects/kaiju:latest
+    environment:
+      DATASOURCES_DEFAULT_URL: jdbc:postgresql://db:5432/volunteer_monster
+      DB_USERNAME: kaiju
+      DB_PASSWORD: changeme
+      OAUTH_ISSUER: http://authentik-server:9000/application/o/kaiju/
+      MICRONAUT_SECURITY_TOKEN_JWT_CLAIMS_VALIDATORS_ISSUER: http://localhost:9000/application/o/kaiju/
+      MICRONAUT_SECURITY_TOKEN_JWT_CLAIMS_VALIDATORS_OPENID_IDTOKEN: "false"
+      OAUTH_CLIENT_ID: kaiju-client
+      OAUTH_CLIENT_SECRET: kaiju-secret
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      authentik-server:
+        condition: service_healthy
+      authentik-worker:
+        condition: service_started
+```
+
+### Connecting a Frontend
+
+1. **API Base URL**: Point your frontend at `http://localhost:8080` (use a dev proxy or enable [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) with `MICRONAUT_SERVER_CORS_ENABLED=true` if calling directly from a browser on another port). Kaiju runs Flyway migrations automatically on startup.
+2. **Sign-In ([OpenID Connect (OIDC)](https://openid.net/developers/how-connect-works/))**: Point your server-side OIDC client (such as Next.js) at `http://localhost:9000/application/o/kaiju/` with client ID `kaiju-client` and client secret `kaiju-secret` (loaded from [`database/authentik-blueprints.yaml`](database/authentik-blueprints.yaml)).
+3. **Callback URLs & Admin**: The blueprint allows `http://localhost:<port>/oauth/callback/authentik`. To add callback URLs or manage users, sign in to Authentik at `http://localhost:9000/if/admin/` with `sarah.admin1@kaiju.local` / `KaijuCommunity2026!`.
+
+</dd>
+</dl>
+</details>
 
 ## Why Volunteer Monster?
 
@@ -71,26 +186,7 @@ When a big event or storm brings thousands of volunteers to the site at the same
 - **App Framework**: [Micronaut 5](https://micronaut.io/) (Java 25)
 - **Testing**: [Spock](https://spockframework.org/) and [Testcontainers](https://testcontainers.com/) with real PostgreSQL and PostGIS databases. See [Testing Guidelines](./TESTING.md).
 - **Database**: PostgreSQL and PostGIS using [Flyway](https://documentation.red-gate.com/fd) and [HikariCP](https://micronaut-projects.github.io/micronaut-sql/latest/guide/index.html#jdbc). See [Tables, Spatial Data & Search](./database/README.md) and [Platform Architecture Guide](./src/docs/asciidoc/architecture.adoc).
-- **Sign-In & Security**: [Micronaut Security](https://micronaut-projects.github.io/micronaut-security/latest/guide/index.html) login tokens with [authentik](https://goauthentik.io/).
+- **Sign-In & Security**: [Micronaut Security](https://micronaut-projects.github.io/micronaut-security/latest/guide/index.html) login tokens with [Authentik](https://goauthentik.io/).
 - **Data & Checks**: Java 25 Records with [Micronaut Serialization](https://micronaut-projects.github.io/micronaut-serialization/latest/guide/) and [Jakarta Validation](https://micronaut-projects.github.io/micronaut-validation/latest/guide/).
 - **Build Tools**: Gradle with [Micronaut AOT](https://micronaut-projects.github.io/micronaut-aot/latest/guide/) and [GraalVM](https://graalvm.github.io/native-build-tools/latest/gradle-plugin.html).
 - **Want to Help?** See [Contributing](./CONTRIBUTING.md).
-
-<details>
-<summary><b>Watch Our Tests Run</b>: See Spock and Testcontainers start a real database and run security tests in about a minute.</summary>
-<dl>
-<dd>
-
-![Live terminal recording of Spock and Testcontainers running auth tests](./testing-call.gif)
-
-#### Why This Matters
-
-* **Real Database Tests**: We test against a real database, not fake ones. One Gradle command starts a real [PostgreSQL](https://www.postgresql.org/) and [PostGIS](https://postgis.net/) database with [Testcontainers](https://testcontainers.com/).
-* **Auto Database Setup**: [Flyway](https://documentation.red-gate.com/fd) sets up all tables, map indexes, sample users, and time zones on its own.
-* **Thorough Checks**: The tests check who is allowed to view or change data across regions, groups, and map areas.
-* **Done in About a Minute**: The video is sped up a little, but the timer in the terminal shows the whole run takes about a minute from start to finish.
-* **One Easy Command**: You do not need to set up a database by hand, and nothing is left behind when the tests finish.
-
-</dd>
-</dl>
-</details>
