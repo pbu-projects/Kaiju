@@ -97,6 +97,78 @@ jobs:
             build/native/nativeCompile/kaiju-linux-amd64-*.tar.gz
           if-no-files-found: error
 
+  docker-native-release:
+    name: Build Native Docker Image
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          ref: ${{ needs.prepare-release.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Set up GraalVM JDK
+        uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+        with:
+          version: '25.6.5.1'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@6cfc8b8e8bb586cc164bef1c478c1eea3a4d6a19 # v4.4.2
+
+      - name: Build Native Docker Image
+        env:
+          KAIJU_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: ./gradlew dockerBuildNative -x internalStartTestResourcesService -x verifyAuthentikAvailable --no-daemon "-PkaijuVersion=${KAIJU_VERSION}"
+
+      - name: Tag and Package Native Docker Image
+        env:
+          KAIJU_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TAG_NAME: ${{ needs.prepare-release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag kaiju:latest "kaiju:${TAG_NAME}"
+          docker tag kaiju:latest "${IMAGE_REPO}:${KAIJU_VERSION}"
+          if [[ "${TAG_NAME}" != *-* ]]; then
+            docker tag kaiju:latest "${IMAGE_REPO}:latest"
+          fi
+          mkdir -p build/docker-release
+          docker save "kaiju:${TAG_NAME}" "kaiju:latest" | gzip > "build/docker-release/kaiju-docker-native-linux-amd64-${TAG_NAME}.tar.gz"
+
+      - name: Push Native Docker Image to GHCR
+        continue-on-error: true
+        env:
+          KAIJU_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TAG_NAME: ${{ needs.prepare-release.outputs.tag_name }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          push_images() {
+            printf '%s\n' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_ACTOR}" --password-stdin || return 1
+            docker push "${IMAGE_REPO}:${KAIJU_VERSION}" || return 1
+            if [[ "${TAG_NAME}" != *-* ]]; then
+              docker push "${IMAGE_REPO}:latest" || return 1
+            fi
+          }
+          if ! push_images; then
+            echo "::warning::Skipping GHCR push because login or push failed."
+          fi
+
+      - name: Upload Docker native image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-docker-native
+          path: build/docker-release/kaiju-docker-native-linux-amd64-*.tar.gz
+          if-no-files-found: error
+
   pdf-release:
     name: Compile Documentation PDFs
     needs: prepare-release
@@ -131,7 +203,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [prepare-release, native-release, pdf-release]
+    needs: [prepare-release, native-release, docker-native-release, pdf-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -140,6 +212,12 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-native
+          path: release-assets
+
+      - name: Download Docker native artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-docker-native
           path: release-assets
 
       - name: Download PDF artifacts
@@ -160,4 +238,5 @@ jobs:
             release-assets/libs/kaiju-*-all.jar
             release-assets/native/nativeCompile/kaiju-linux-amd64
             release-assets/native/nativeCompile/kaiju-linux-amd64-*.tar.gz
+            release-assets/kaiju-docker-native-linux-amd64-*.tar.gz
             release-assets/*.pdf
