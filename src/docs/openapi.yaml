@@ -6,7 +6,7 @@ info:
   contact:
     name: Peanut Butter Unicorn
     url: https://kaiju.pbu.lol
-  version: 0.1.1
+  version: 0.1.2
 servers:
 - url: /
   description: Current Server
