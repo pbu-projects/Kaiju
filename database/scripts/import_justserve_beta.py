@@ -3,20 +3,30 @@
 US organizations, locations, projects, project_locations, and shifts into volunteer_db.
 """
 
+import argparse
+import gzip
 import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 import urllib.request
+from datetime import datetime, timezone
 
+DEFAULT_FILE = "/data/justserve-projects.sql.gz"
 GRAPHQL_URL = "https://beta.justserve.org/graphql"
-FALLBACK_ORG_ID = "99999999-0000-0000-0000-000000000001"
+US_MIN_LAT, US_MAX_LAT = 17.0, 72.0
+US_MIN_LON, US_MAX_LON = -180.0, -64.0
+SOLO_ORG_NAMESPACE = uuid.UUID("6f1c2d3e-0000-4000-8000-00000000f4ce")
+FAKE_FIRST_NAMES = ["Patty", "Sam", "Alex", "Jordan", "Casey", "Riley", "Morgan", "Taylor"]
 PAGE_SIZE = 100
 SLEEP_BETWEEN_PAGES_SEC = 0.4
 
+DB_HOST = os.environ.get("PGHOST", "")
 DB_CONTAINER = os.environ.get("DB_CONTAINER", "volunteer_db")
 DB_USERNAME = os.environ.get("DB_USERNAME", "jimmy")
 DB_NAME = os.environ.get("DB_NAME", "volunteer_monster")
@@ -83,6 +93,23 @@ query($page: Int!, $pageSize: Int!) {
   }
 }
 """
+
+
+def to_float(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def in_united_states(lat: float | None, lon: float | None) -> bool:
+    return lat is not None and lon is not None and US_MIN_LAT <= lat <= US_MAX_LAT and US_MIN_LON <= lon <= US_MAX_LON
+
+
+def solo_org(project_id) -> tuple[str, str]:
+    org_id = uuid.uuid5(SOLO_ORG_NAMESPACE, str(project_id))
+    first_name = FAKE_FIRST_NAMES[org_id.int % len(FAKE_FIRST_NAMES)]
+    return str(org_id), f"{first_name} McFakeName"
 
 
 def fetch_page(page: int, retries: int = 4) -> dict:
@@ -153,17 +180,29 @@ def map_project_type(loc_type: str | None) -> str:
     return "STANDARD"
 
 
+def psql_cmd() -> list[str]:
+    if DB_HOST:
+        return ["psql", "-h", DB_HOST, "-U", DB_USERNAME, "-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-q"]
+    return ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", DB_USERNAME, "-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-q"]
+
+
 def run_psql(sql: str) -> None:
-    proc = subprocess.run(
-        ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", DB_USERNAME, "-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-q"],
-        input=sql.encode("utf-8"),
-        capture_output=True,
-    )
+    proc = subprocess.run(psql_cmd(), input=sql.encode("utf-8"), capture_output=True)
     if proc.returncode != 0:
         raise RuntimeError(f"psql failed: {proc.stderr.decode('utf-8')[:600]}")
 
 
-def build_batch_sql(projects: list[dict]) -> tuple[str, int, int, int, int]:
+def is_past(end_ts: str) -> bool:
+    try:
+        dt = datetime.fromisoformat(end_ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt < datetime.now(timezone.utc)
+    except (ValueError, TypeError):
+        return False
+
+
+def build_batch_sql(projects: list[dict], include_past: bool = True) -> tuple[str, int, int, int, int]:
     stmts = ["BEGIN;"]
     org_count = 0
     loc_count = 0
@@ -179,22 +218,21 @@ def build_batch_sql(projects: list[dict]) -> tuple[str, int, int, int, int]:
             continue
 
         orgs = p.get("organizations") or []
-        org_id = FALLBACK_ORG_ID
-        if orgs:
-            o = orgs[0]
-            oid = o.get("id")
-            oname = (o.get("name") or "").strip()
-            if oid and oname:
-                org_id = oid
-                website = o.get("website") or (f"https://www.justserve.org/{o['url']}" if o.get("url") else None)
-                ver_status = "VERIFIED" if o.get("isVerified") else "UNVERIFIED"
-                is_pub = "FALSE" if o.get("unlisted") else "TRUE"
-                stmts.append(
-                    f"INSERT INTO organizations (id, name, website_url, is_public, verification_status) "
-                    f"VALUES ({sql_str(oid)}::uuid, {sql_str(oname, 255)}, {sql_str(website, 255)}, {is_pub}, {sql_str(ver_status)}) "
-                    f"ON CONFLICT (id) DO NOTHING;"
-                )
-                org_count += 1
+        o = orgs[0] if orgs else {}
+        oid = o.get("id")
+        oname = (o.get("name") or "").strip()
+        if oid and oname:
+            website, is_pub = o.get("website"), "FALSE" if o.get("unlisted") else "TRUE"
+        else:
+            oid, oname = solo_org(pid)
+            website, is_pub = None, "FALSE"
+        org_id = oid
+        stmts.append(
+            f"INSERT INTO organizations (id, name, website_url, is_public, verification_status) "
+            f"VALUES ({sql_str(oid)}::uuid, {sql_str(oname, 255)}, {sql_str(website, 255)}, {is_pub}, 'UNVERIFIED') "
+            f"ON CONFLICT (id) DO NOTHING;"
+        )
+        org_count += 1
 
         loc_candidates = []
         if p.get("projectEventLocation"):
@@ -207,11 +245,9 @@ def build_batch_sql(projects: list[dict]) -> tuple[str, int, int, int, int]:
         seen_locs = set()
         for loc in loc_candidates:
             lid = loc.get("id")
-            lat = loc.get("latitude")
-            lon = loc.get("longitude")
-            if not lid or lat is None or lon is None or lid in seen_locs:
-                continue
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            lat = to_float(loc.get("latitude"))
+            lon = to_float(loc.get("longitude"))
+            if not lid or lid in seen_locs or not in_united_states(lat, lon):
                 continue
             seen_locs.add(lid)
             if primary_loc_id is None:
@@ -263,6 +299,8 @@ def build_batch_sql(projects: list[dict]) -> tuple[str, int, int, int, int]:
             end_ts = ev.get("endDateTimeOffset") or ev.get("end")
             if not eid or not start_ts or not end_ts:
                 continue
+            if not include_past and is_past(end_ts):
+                continue
             ev_loc_id = (ev.get("projectEventLocation") or {}).get("id")
             if ev_loc_id not in seen_locs:
                 ev_loc_id = primary_loc_id
@@ -282,46 +320,71 @@ def build_batch_sql(projects: list[dict]) -> tuple[str, int, int, int, int]:
     return "\n".join(stmts), org_count, loc_count, proj_count, shift_count
 
 
-def main() -> None:
-    run_psql(
-        f"INSERT INTO organizations (id, name, website_url, is_public, verification_status) "
-        f"VALUES ('{FALLBACK_ORG_ID}'::uuid, 'JustServe Community', 'https://www.justserve.org', TRUE, 'VERIFIED') "
-        f"ON CONFLICT (id) DO NOTHING;"
-    )
-
+def export_file(path: str, include_past: bool) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    temp_path = path + ".part"
     page = 1
     total_projects = 0
-    total_orgs = 0
-    total_locs = 0
     total_shifts = 0
 
-    while True:
-        data = fetch_page(page)
-        if data.get("errors"):
-            print(f"Page {page} GraphQL errors: {data['errors']}", file=sys.stderr)
-        projs = (data.get("data") or {}).get("projects") or []
-        total_avail = (data.get("data") or {}).get("projectsCount")
-        if page == 1:
-            print(f"Total active projects reported by beta.justserve.org: {total_avail}")
-        if not projs:
-            break
+    try:
+        with gzip.open(temp_path, "wt", encoding="utf-8") as out:
+            while True:
+                data = fetch_page(page)
+                if data.get("errors"):
+                    print(f"Page {page} GraphQL errors: {data['errors']}", file=sys.stderr)
+                projs = (data.get("data") or {}).get("projects") or []
+                if page == 1:
+                    print(f"Total active projects reported by beta.justserve.org: {(data.get('data') or {}).get('projectsCount')}")
+                if not projs:
+                    break
 
-        sql, oc, lc, pc, sc = build_batch_sql(projs)
-        if pc > 0:
-            run_psql(sql)
-        total_orgs += oc
-        total_locs += lc
-        total_projects += pc
-        total_shifts += sc
+                sql, _, _, project_count, shift_count = build_batch_sql(projs, include_past)
+                if project_count > 0:
+                    out.write(sql + "\n")
+                total_projects += project_count
+                total_shifts += shift_count
 
-        if page % 10 == 0 or len(projs) < PAGE_SIZE:
-            print(f"  Page {page} (fetched {len(projs)}): imported US projects={total_projects}, locs={total_locs}, shifts={total_shifts}")
-        if len(projs) < PAGE_SIZE:
-            break
-        page += 1
-        time.sleep(SLEEP_BETWEEN_PAGES_SEC)
+                if page % 10 == 0 or len(projs) < PAGE_SIZE:
+                    print(f"  Page {page}: saved projects={total_projects}, shifts={total_shifts}")
+                if len(projs) < PAGE_SIZE:
+                    break
+                page += 1
+                time.sleep(SLEEP_BETWEEN_PAGES_SEC)
 
-    print(f"Done! Imported US projects={total_projects}, orgs={total_orgs}, locs={total_locs}, shifts={total_shifts}")
+        os.replace(temp_path, path)
+    except BaseException:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
+    print(f"Saved {total_projects} projects and {total_shifts} shifts to {path}")
+
+
+def load_file(path: str) -> None:
+    proc = subprocess.Popen(psql_cmd(), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None and proc.stderr is not None
+    try:
+        with gzip.open(path, "rb") as source:
+            shutil.copyfileobj(source, proc.stdin)
+    finally:
+        proc.stdin.close()
+    stderr = proc.stderr.read()
+    if proc.wait() != 0:
+        raise RuntimeError(f"psql failed: {stderr.decode('utf-8', errors='replace')[:600]}")
+    print(f"Loaded {path}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Save or load JustServe seed data.")
+    parser.add_argument("action", choices=["export", "load"])
+    parser.add_argument("--file", default=DEFAULT_FILE)
+    parser.add_argument("--include-past", action="store_true", help="keep shifts that already ended")
+    args = parser.parse_args()
+
+    if args.action == "export":
+        export_file(args.file, args.include_past)
+    else:
+        load_file(args.file)
 
 
 if __name__ == "__main__":

@@ -31,3 +31,7 @@ out/
 __pycache__/
 *.py[cod]
 bin/
+
+# Local seed snapshots
+database/data/*
+!database/data/.gitkeep

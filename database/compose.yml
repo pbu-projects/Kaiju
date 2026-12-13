@@ -122,6 +122,37 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ── Optional Seed Helper (loads local snapshot or fetches fresh JustServe data) ──
+  seed:
+    image: python:3.12-alpine
+    profiles: ["seed"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PGHOST: db
+      PGPASSWORD: ${DB_PASSWORD:-changeme}
+      DB_USERNAME: ${DB_USERNAME:-jimmy}
+      DB_NAME: volunteer_monster
+    volumes:
+      - ./scripts:/scripts:ro,z
+      - ./data:/data:z
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        apk add --no-cache postgresql-client >/dev/null
+        FILE=/data/justserve-projects.sql.gz
+        if [ "$$1" = "refresh" ] || [ ! -f "$$FILE" ]; then
+          python3 /scripts/import_justserve_beta.py export --file "$$FILE"
+        fi
+        python3 /scripts/import_justserve_beta.py load --file "$$FILE"
+      - seed
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pg_data:
   authentik_pg_data:
