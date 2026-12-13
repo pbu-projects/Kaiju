@@ -176,26 +176,17 @@ public class NotificationOutboxRepository {
         this.jdbcOperations = jdbcOperations;
     }
 
-    public Optional<UUID> insertIfAbsent(
-            NotificationEventType eventType,
-            @Nullable UUID signupId,
-            @Nullable String dedupeKey,
-            String recipientEmail,
-            String subject,
-            @Nullable String bodyText,
-            @Nullable String bodyHtml,
-            OffsetDateTime nextRetryAt
-    ) {
+    public Optional<UUID> insertIfAbsent(NewNotificationOutbox entry) {
         return jdbcOperations.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(INSERT_IF_ABSENT_SQL)) {
-                stmt.setString(1, eventType.name());
-                setUuidOrNull(stmt, 2, signupId);
-                setStringOrNull(stmt, 3, dedupeKey);
-                stmt.setString(4, recipientEmail);
-                stmt.setString(5, subject);
-                setStringOrNull(stmt, 6, bodyText);
-                setStringOrNull(stmt, 7, bodyHtml);
-                stmt.setObject(8, toUtc(nextRetryAt));
+                stmt.setString(1, entry.eventType().name());
+                setUuidOrNull(stmt, 2, entry.signupId());
+                setStringOrNull(stmt, 3, entry.dedupeKey());
+                stmt.setString(4, entry.message().recipientEmail());
+                stmt.setString(5, entry.message().subject());
+                setStringOrNull(stmt, 6, entry.message().bodyText());
+                setStringOrNull(stmt, 7, entry.message().bodyHtml());
+                stmt.setObject(8, toUtc(entry.nextRetryAt()));
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (rs.next()) {
                         return Optional.ofNullable(rs.getObject("id", UUID.class));

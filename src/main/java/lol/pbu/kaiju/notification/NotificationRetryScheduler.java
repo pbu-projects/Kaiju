@@ -68,7 +68,7 @@ public class NotificationRetryScheduler {
                     );
                 }
         );
-        if (claimed == null || claimed.isEmpty()) {
+        if (claimed.isEmpty()) {
             return;
         }
         List<CompletableFuture<Void>> futures = claimed.stream()
@@ -94,11 +94,11 @@ public class NotificationRetryScheduler {
     )
     public void cleanupExpiredNotifications() {
         OffsetDateTime cutoff = nowUtc().minusDays(properties.retentionDays());
-        Integer deleted = transactionOperations.execute(
+        int deleted = transactionOperations.execute(
                 TransactionDefinition.of(Propagation.REQUIRES_NEW),
                 status -> outboxRepository.deleteExpiredCompleted(cutoff, properties.maxAttempts())
         );
-        if (deleted != null && deleted > 0) {
+        if (deleted > 0) {
             LOG.info("Cleaned up {} expired notification outbox row(s).", deleted);
         }
     }

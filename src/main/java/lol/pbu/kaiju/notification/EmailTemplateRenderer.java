@@ -32,7 +32,7 @@ public class EmailTemplateRenderer {
 
     static final int MAX_SUBJECT_LENGTH = 255;
 
-    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\r\\n\\u0000-\\u001F\\u007F]+");
+    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\u0000-\\u001F\\u007F]+");
     private static final Pattern WHITESPACE_RUNS = Pattern.compile("\\s{2,}");
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US);
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
@@ -156,11 +156,11 @@ public class EmailTemplateRenderer {
         }
 
         boolean virtualShift = shift.isVirtual() || location == null;
-        String locationName = !virtualShift
-                ? Objects.requireNonNullElse(Location.normalizeText(location.name()), "Site location")
-                : null;
-        String locationAddress = !virtualShift ? formatLocationAddress(location) : null;
-        String accessibilityNotes = !virtualShift ? Location.normalizeText(location.accessibilityNotes()) : null;
+        String locationName = virtualShift
+                ? null
+                : Objects.requireNonNullElse(Location.normalizeText(location.name()), "Site location");
+        String locationAddress = virtualShift ? null : formatLocationAddress(location);
+        String accessibilityNotes = virtualShift ? null : Location.normalizeText(location.accessibilityNotes());
         String preparationNotes = Location.normalizeText(project.preparationNotes());
         String safeManageUrl = sanitizeHttpUrl(manageUrl);
 

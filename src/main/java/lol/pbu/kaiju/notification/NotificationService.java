@@ -13,6 +13,7 @@ import jakarta.inject.Singleton;
 import lol.pbu.kaiju.domain.NotificationOutbox;
 import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.model.NotificationEventType;
+import lol.pbu.kaiju.repository.NewNotificationOutbox;
 import lol.pbu.kaiju.repository.NotificationOutboxRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,16 +95,13 @@ public class NotificationService {
         if (!properties.enabled()) {
             return;
         }
-        Optional<UUID> insertedId = outboxRepository.insertIfAbsent(
+        Optional<UUID> insertedId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                 eventType,
                 signupId,
                 dedupeKey,
-                message.recipientEmail(),
-                message.subject(),
-                message.bodyText(),
-                message.bodyHtml(),
+                message,
                 nowUtc()
-        );
+        ));
         insertedId.ifPresent(id -> eventPublisher.publishEvent(new NotificationQueuedEvent(id)));
     }
 
@@ -205,7 +203,7 @@ public class NotificationService {
     }
 
     static Duration computeBackoff(int attemptCount) {
-        int exponent = Math.max(0, Math.min(attemptCount - 1, 10));
+        int exponent = Math.clamp(attemptCount - 1L, 0, 10);
         Duration backoff = BASE_BACKOFF.multipliedBy(1L << exponent);
         return backoff.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff;
     }

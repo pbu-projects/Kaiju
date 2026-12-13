@@ -7,6 +7,7 @@ import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.domain.NotificationOutbox
 import lol.pbu.kaiju.model.NotificationEventType
 import lol.pbu.kaiju.model.NotificationStatus
+import lol.pbu.kaiju.notification.EmailMessage
 
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -24,16 +25,19 @@ class NotificationOutboxRepositorySpec extends BaseControllerSpec {
     TransactionOperations<Connection> transactionOperations
 
     private UUID insertTracked(Map opts = [:]) {
-        UUID id = outboxRepository.insertIfAbsent(
-                (opts.eventType ?: NotificationEventType.BOOKING_CONFIRMED) as NotificationEventType,
-                opts.signupId as UUID,
-                opts.dedupeKey as String,
+        EmailMessage message = new EmailMessage(
                 (opts.recipient ?: "volunteer@example.com") as String,
                 (opts.subject ?: "Booking confirmed") as String,
                 opts.containsKey("bodyText") ? opts.bodyText as String : "Plain body with token=secret-123",
-                opts.containsKey("bodyHtml") ? opts.bodyHtml as String : "<p>HTML body with token=secret-123</p>",
+                opts.containsKey("bodyHtml") ? opts.bodyHtml as String : "<p>HTML body with token=secret-123</p>"
+        )
+        UUID id = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
+                (opts.eventType ?: NotificationEventType.BOOKING_CONFIRMED) as NotificationEventType,
+                opts.signupId as UUID,
+                opts.dedupeKey as String,
+                message,
                 (opts.nextRetryAt ?: OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)) as OffsetDateTime
-        ).orElseThrow()
+        )).orElseThrow()
         dataBuilder.trackNotificationOutbox(id)
         return id
     }
@@ -45,37 +49,28 @@ class NotificationOutboxRepositorySpec extends BaseControllerSpec {
 
         when: "inserting the same dedupe key twice in a single transaction"
         Map result = transactionOperations.executeWrite { status ->
-            Optional<UUID> first = outboxRepository.insertIfAbsent(
+            Optional<UUID> first = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                     NotificationEventType.SHIFT_REMINDER,
                     null,
                     dedupeKey,
-                    "one@example.com",
-                    "Reminder",
-                    "Body 1",
-                    "<p>Body 1</p>",
+                    new EmailMessage("one@example.com", "Reminder", "Body 1", "<p>Body 1</p>"),
                     now
-            )
+            ))
             first.ifPresent { dataBuilder.trackNotificationOutbox(it) }
-            Optional<UUID> second = outboxRepository.insertIfAbsent(
+            Optional<UUID> second = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                     NotificationEventType.SHIFT_REMINDER,
                     null,
                     dedupeKey,
-                    "one@example.com",
-                    "Reminder",
-                    "Body 2",
-                    "<p>Body 2</p>",
+                    new EmailMessage("one@example.com", "Reminder", "Body 2", "<p>Body 2</p>"),
                     now
-            )
-            Optional<UUID> thirdNullDedupe = outboxRepository.insertIfAbsent(
+            ))
+            Optional<UUID> thirdNullDedupe = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                     NotificationEventType.BOOKING_CONFIRMED,
                     null,
                     null,
-                    "two@example.com",
-                    "Confirmed",
-                    "Body 3",
-                    "<p>Body 3</p>",
+                    new EmailMessage("two@example.com", "Confirmed", "Body 3", "<p>Body 3</p>"),
                     now
-            )
+            ))
             thirdNullDedupe.ifPresent { dataBuilder.trackNotificationOutbox(it) }
             return [first: first, second: second, third: thirdNullDedupe]
         }

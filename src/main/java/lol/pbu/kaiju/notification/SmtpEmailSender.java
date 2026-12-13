@@ -16,6 +16,7 @@ import jakarta.mail.internet.MimeMultipart;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Date;
 import java.util.Properties;
 
@@ -45,7 +46,7 @@ public class SmtpEmailSender implements EmailSender {
             mimeMessage.setFrom(from);
             mimeMessage.setRecipient(Message.RecipientType.TO, recipient);
             mimeMessage.setSubject(subject, StandardCharsets.UTF_8.name());
-            mimeMessage.setSentDate(new Date());
+            mimeMessage.setSentDate(Date.from(Instant.now()));
 
             String bodyText = message.bodyText() != null ? message.bodyText() : "";
             String bodyHtml = message.bodyHtml();

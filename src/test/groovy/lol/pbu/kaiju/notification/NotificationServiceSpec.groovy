@@ -9,6 +9,7 @@ import lol.pbu.kaiju.controller.BaseControllerSpec
 import lol.pbu.kaiju.domain.NotificationOutbox
 import lol.pbu.kaiju.model.NotificationEventType
 import lol.pbu.kaiju.model.NotificationStatus
+import lol.pbu.kaiju.repository.NewNotificationOutbox
 import lol.pbu.kaiju.repository.NotificationOutboxRepository
 import spock.util.concurrent.PollingConditions
 
@@ -229,17 +230,12 @@ class NotificationServiceSpec extends BaseControllerSpec {
     def "concurrent claim and retry workers send the same outbox item at most once"() {
         given: "a pending outbox row inserted directly"
         String recipient = "race-${UUID.randomUUID()}@example.com"
-        UUID outboxId = outboxRepository.insertIfAbsent(
-                NotificationEventType.BOOKING_CONFIRMED,
-                null,
+        UUID outboxId = insertTrackedOutbox(
                 "race:${UUID.randomUUID()}",
                 recipient,
                 "Race Test",
-                "Body",
-                "<p>Body</p>",
                 OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(1)
-        ).orElseThrow()
-        dataBuilder.trackNotificationOutbox(outboxId)
+        )
 
         when: "8 concurrent workers race deliverOutboxItem and pollDueNotifications"
         int workers = 8
@@ -250,17 +246,7 @@ class NotificationServiceSpec extends BaseControllerSpec {
         try {
             workers.times { idx ->
                 pool.submit {
-                    ready.countDown()
-                    start.await(5, TimeUnit.SECONDS)
-                    try {
-                        if (idx % 2 == 0) {
-                            notificationService.deliverOutboxItem(outboxId)
-                        } else {
-                            retryScheduler.pollDueNotifications()
-                        }
-                    } finally {
-                        done.countDown()
-                    }
+                    runRaceWorker(idx, ready, start, done, outboxId)
                 }
             }
             assert ready.await(5, TimeUnit.SECONDS)
@@ -281,17 +267,7 @@ class NotificationServiceSpec extends BaseControllerSpec {
         given: "an old SENT outbox row past the retention window"
         String recipient = "cleanup-${UUID.randomUUID()}@example.com"
         OffsetDateTime oldTime = OffsetDateTime.now(ZoneOffset.UTC).minusDays(45)
-        UUID oldId = outboxRepository.insertIfAbsent(
-                NotificationEventType.BOOKING_CONFIRMED,
-                null,
-                "cleanup:${UUID.randomUUID()}",
-                recipient,
-                "Old Sent",
-                "Body",
-                "<p>Body</p>",
-                oldTime
-        ).orElseThrow()
-        dataBuilder.trackNotificationOutbox(oldId)
+        UUID oldId = insertTrackedOutbox("cleanup:${UUID.randomUUID()}", recipient, "Old Sent", oldTime)
         def claimedOld = outboxRepository.claimById(oldId, oldTime, oldTime.plusMinutes(2), 3).get()
         outboxRepository.markSent(oldId, claimedOld.lockedUntil(), oldTime)
 
@@ -311,19 +287,9 @@ class NotificationServiceSpec extends BaseControllerSpec {
         recordingEmailSender.failingRecipients.add(failRecipient)
 
         OffsetDateTime past = OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(10)
-        UUID failId = outboxRepository.insertIfAbsent(
-                NotificationEventType.BOOKING_CONFIRMED, null, "bf:${UUID.randomUUID()}",
-                failRecipient, "Fail", "Body", "<p>Body</p>", past
-        ).orElseThrow()
-        UUID okId1 = outboxRepository.insertIfAbsent(
-                NotificationEventType.BOOKING_CONFIRMED, null, "bo1:${UUID.randomUUID()}",
-                okRecipient1, "Ok 1", "Body", "<p>Body</p>", past
-        ).orElseThrow()
-        UUID okId2 = outboxRepository.insertIfAbsent(
-                NotificationEventType.BOOKING_CONFIRMED, null, "bo2:${UUID.randomUUID()}",
-                okRecipient2, "Ok 2", "Body", "<p>Body</p>", past
-        ).orElseThrow()
-        [failId, okId1, okId2].each { dataBuilder.trackNotificationOutbox(it) }
+        UUID failId = insertTrackedOutbox("bf:${UUID.randomUUID()}", failRecipient, "Fail", past)
+        UUID okId1 = insertTrackedOutbox("bo1:${UUID.randomUUID()}", okRecipient1, "Ok 1", past)
+        UUID okId2 = insertTrackedOutbox("bo2:${UUID.randomUUID()}", okRecipient2, "Ok 2", past)
 
         and: "a pre-expired claimed item passed directly to deliverClaimedItem"
         String expiredRecipient = "expired-lease-${UUID.randomUUID()}@example.com"
@@ -360,6 +326,38 @@ class NotificationServiceSpec extends BaseControllerSpec {
             recordingEmailSender.sent.count { it.recipientEmail() == okRecipient1 } == 1
             recordingEmailSender.sent.count { it.recipientEmail() == okRecipient2 } == 1
             recordingEmailSender.sent.every { it.recipientEmail() != failRecipient && it.recipientEmail() != expiredRecipient }
+        }
+    }
+
+    private UUID insertTrackedOutbox(String dedupeKey, String recipient, String subject, OffsetDateTime nextRetryAt) {
+        UUID id = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
+                NotificationEventType.BOOKING_CONFIRMED,
+                null,
+                dedupeKey,
+                new EmailMessage(recipient, subject, "Body", "<p>Body</p>"),
+                nextRetryAt
+        )).orElseThrow()
+        dataBuilder.trackNotificationOutbox(id)
+        return id
+    }
+
+    private void runRaceWorker(
+            int idx,
+            CountDownLatch ready,
+            CountDownLatch start,
+            CountDownLatch done,
+            UUID outboxId
+    ) {
+        ready.countDown()
+        start.await(5, TimeUnit.SECONDS)
+        try {
+            if (idx % 2 == 0) {
+                notificationService.deliverOutboxItem(outboxId)
+            } else {
+                retryScheduler.pollDueNotifications()
+            }
+        } finally {
+            done.countDown()
         }
     }
 
