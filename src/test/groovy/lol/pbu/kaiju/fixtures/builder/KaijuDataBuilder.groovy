@@ -6,6 +6,7 @@ import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
 import lol.pbu.kaiju.domain.AdministrativeRegion
 import lol.pbu.kaiju.domain.Boundary
 import lol.pbu.kaiju.domain.Location
+import lol.pbu.kaiju.domain.NotificationOutbox
 import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.OrganizationUser
 import lol.pbu.kaiju.domain.Project
@@ -49,6 +50,7 @@ class KaijuDataBuilder {
     final Set<UUID> trackedShiftIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedShiftSlotIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedShiftSignupIds = ConcurrentHashMap.newKeySet()
+    final Set<UUID> trackedNotificationOutboxIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedProjectIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedOrganizationIds = ConcurrentHashMap.newKeySet()
     final Set<UUID> trackedRegionIds = ConcurrentHashMap.newKeySet()
@@ -232,6 +234,12 @@ class KaijuDataBuilder {
         }
     }
 
+    void trackNotificationOutbox(UUID id) {
+        if (id != null) {
+            trackedNotificationOutboxIds.add(id)
+        }
+    }
+
     void trackShiftSignup(UUID shiftId, UUID userId) {
         if (shiftId != null && userId != null) {
             trackedShiftSignups.add([shiftId: shiftId, userId: userId])
@@ -281,6 +289,8 @@ class KaijuDataBuilder {
             trackShift(entity.id())
         } else if (entity instanceof ShiftSignup) {
             trackShiftSignup(entity.id())
+        } else if (entity instanceof NotificationOutbox) {
+            trackNotificationOutbox(entity.id())
         } else if (entity instanceof ShiftSlot) {
             trackShiftSlot(entity.id())
         } else if (entity instanceof ShiftSlotView) {
@@ -544,6 +554,7 @@ class KaijuDataBuilder {
                 return
             }
             try (Connection conn = rawDataSource.connection) {
+                deleteSingle(conn, "DELETE FROM notification_outbox WHERE id = ?", trackedNotificationOutboxIds)
                 deletePairs(conn, "DELETE FROM shift_signups WHERE shift_id = ? AND user_id = ?", trackedShiftSignups, "shiftId", "userId")
                 deleteSingle(conn, "DELETE FROM shift_signups WHERE id = ?", trackedShiftSignupIds)
                 deleteSingle(conn, "DELETE FROM shift_slots WHERE id = ?", trackedShiftSlotIds)
@@ -581,6 +592,7 @@ class KaijuDataBuilder {
         trackedShiftIds.clear()
         trackedShiftSlotIds.clear()
         trackedShiftSignupIds.clear()
+        trackedNotificationOutboxIds.clear()
         trackedProjectIds.clear()
         trackedOrganizationIds.clear()
         trackedRegionIds.clear()

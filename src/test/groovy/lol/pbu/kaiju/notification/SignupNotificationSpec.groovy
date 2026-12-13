@@ -1,0 +1,195 @@
+package lol.pbu.kaiju.notification
+
+import io.micronaut.context.annotation.Property
+import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpResponse
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.MutableHttpRequest
+import io.micronaut.test.annotation.MockBean
+import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import jakarta.inject.Inject
+import lol.pbu.kaiju.controller.BaseControllerSpec
+import lol.pbu.kaiju.domain.Location
+import lol.pbu.kaiju.domain.Organization
+import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.Shift
+import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ManagedSignupView
+import lol.pbu.kaiju.model.NotificationEventType
+import lol.pbu.kaiju.model.NotificationStatus
+import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.ShiftSignupView
+import lol.pbu.kaiju.model.SignupStatus
+import lol.pbu.kaiju.repository.NotificationOutboxRepository
+import spock.util.concurrent.PollingConditions
+
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.CopyOnWriteArrayList
+
+@Property(name = "kaiju.notifications.enabled", value = "true")
+@Property(name = "kaiju.notifications.retry-poll-interval", value = "1h")
+@Property(name = "kaiju.notifications.cleanup-interval", value = "24h")
+@MicronautTest(transactional = false)
+class SignupNotificationSpec extends BaseControllerSpec {
+
+    @Inject
+    NotificationOutboxRepository outboxRepository
+
+    RecordingSender recordingSender = new RecordingSender()
+
+    @MockBean(EmailSender)
+    EmailSender emailSender() {
+        return recordingSender
+    }
+
+    def setup() {
+        recordingSender.sent.clear()
+    }
+
+    private Shift createPublicShift() {
+        Organization org = dataBuilder.organization()
+                .withName("Notify Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        Location location = dataBuilder.location()
+                .withName("Denver Pantry")
+                .withAddress("450 Oak Ave", "Denver", "CO", "80203", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Park Cleanup ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Help clean the park.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        return dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(start, start.plusHours(3))
+                .withCapacity(10)
+                .persist()
+    }
+
+    def "sends guest booking confirmation with management link and sends cancellation once only"() {
+        given: "an active public shift"
+        Shift shift = createPublicShift()
+        String guestEmail = "guest-${UUID.randomUUID().toString().take(8)}@example.com"
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "a guest books the shift"
+        HttpResponse<ShiftSignupView> bookResponse = client.exchange(
+                HttpRequest.POST("/shifts/${shift.id()}/signups", [
+                        guestName : "Alex Rivera",
+                        guestEmail: guestEmail,
+                        groupSize : 2
+                ]),
+                ShiftSignupView
+        )
+        ShiftSignupView booking = bookResponse.body()
+        dataBuilder.trackShiftSignup(booking.id())
+
+        then: "confirmation email is sent with the guest management URL and outbox bodies are scrubbed"
+        bookResponse.status == HttpStatus.CREATED
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == guestEmail } == 1
+        }
+        EmailMessage confirmedEmail = recordingSender.sent.find { it.recipientEmail() == guestEmail }
+        verifyAll(confirmedEmail) {
+            subject().startsWith("Booking confirmed: ")
+            bodyText().contains("Hello Alex Rivera,")
+            bodyText().contains("/signups/manage?token=${booking.managementToken()}")
+            bodyText().contains("2 volunteers")
+            bodyHtml().contains("/signups/manage?token=${booking.managementToken()}")
+        }
+        conditions.eventually {
+            def rows = outboxRepository.findBySignupId(booking.id())
+            rows.size() == 1 && rows[0].status() == NotificationStatus.SENT && rows[0].bodyText() == null
+        }
+
+        when: "cancelling the guest signup twice with the management token"
+        HttpResponse<ManagedSignupView> firstCancel = client.exchange(
+                HttpRequest.POST("/signups/manage/cancel", [token: booking.managementToken()]),
+                ManagedSignupView
+        )
+        HttpResponse<ManagedSignupView> secondCancel = client.exchange(
+                HttpRequest.POST("/signups/manage/cancel", [token: booking.managementToken()]),
+                ManagedSignupView
+        )
+
+        then: "only one cancellation email is sent"
+        verifyAll {
+            firstCancel.status == HttpStatus.OK
+            firstCancel.body().status() == SignupStatus.CANCELLED
+            secondCancel.status == HttpStatus.OK
+            secondCancel.body().status() == SignupStatus.CANCELLED
+        }
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == guestEmail } == 2
+        }
+        Thread.sleep(200)
+        def allForGuest = recordingSender.sent.findAll { it.recipientEmail() == guestEmail }
+        def outboxRows = outboxRepository.findBySignupId(booking.id())
+        verifyAll {
+            allForGuest.size() == 2
+            allForGuest[1].subject().startsWith("Booking cancelled: ")
+            allForGuest[1].bodyText().contains("has been cancelled")
+            outboxRows*.eventType() == [NotificationEventType.BOOKING_CONFIRMED, NotificationEventType.BOOKING_CANCELLED]
+            outboxRows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
+        }
+    }
+
+    def "sends user booking confirmation without guest token and avoids duplicates on idempotent replay"() {
+        given: "a signed-in volunteer and a public shift"
+        Shift shift = createPublicShift()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        String idempotencyKey = "idem-${UUID.randomUUID()}"
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "posting the same user signup twice with the same Idempotency-Key"
+        MutableHttpRequest<Object> req1 = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+                .header("Idempotency-Key", idempotencyKey)
+        asStandardUser(req1, volunteer.id().toString())
+        HttpResponse<ShiftSignupView> firstResp = client.exchange(req1, ShiftSignupView)
+        dataBuilder.trackShiftSignup(firstResp.body().id())
+
+        MutableHttpRequest<Object> req2 = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+                .header("Idempotency-Key", idempotencyKey)
+        asStandardUser(req2, volunteer.id().toString())
+        HttpResponse<ShiftSignupView> replayResp = client.exchange(req2, ShiftSignupView)
+
+        then: "only one confirmation email is queued and sent, with no guest management link"
+        verifyAll {
+            firstResp.status == HttpStatus.CREATED
+            replayResp.status == HttpStatus.OK
+            replayResp.body().id() == firstResp.body().id()
+        }
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+        Thread.sleep(200)
+        def sentToUser = recordingSender.sent.findAll { it.recipientEmail() == volunteer.email() }
+        def outboxRows = outboxRepository.findBySignupId(firstResp.body().id())
+        verifyAll {
+            sentToUser.size() == 1
+            sentToUser[0].bodyText().startsWith("Hello,\n")
+            !sentToUser[0].bodyText().contains("/signups/manage")
+            !sentToUser[0].bodyHtml().contains("/signups/manage")
+            outboxRows.size() == 1
+            outboxRows[0].status() == NotificationStatus.SENT
+        }
+    }
+
+    static class RecordingSender implements EmailSender {
+        final List<EmailMessage> sent = new CopyOnWriteArrayList<>()
+
+        @Override
+        void send(EmailMessage message) {
+            sent.add(message)
+        }
+    }
+}

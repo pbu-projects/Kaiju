@@ -84,3 +84,28 @@ micrometer:
         enabled: true
       client:
         enabled: true
+kaiju:
+  notifications:
+    enabled: ${KAIJU_NOTIFICATIONS_ENABLED:false}
+    from-address: ${KAIJU_NOTIFICATIONS_FROM_ADDRESS:`noreply@volunteer.monster`}
+    from-name: ${KAIJU_NOTIFICATIONS_FROM_NAME:Volunteer Monster}
+    public-base-url: ${KAIJU_NOTIFICATIONS_PUBLIC_BASE_URL:`http://localhost:8080`}
+    manage-path: ${KAIJU_NOTIFICATIONS_MANAGE_PATH:/signups/manage}
+    max-attempts: ${KAIJU_NOTIFICATIONS_MAX_ATTEMPTS:5}
+    lease-duration: ${KAIJU_NOTIFICATIONS_LEASE_DURATION:2m}
+    max-concurrent-sends: ${KAIJU_NOTIFICATIONS_MAX_CONCURRENT_SENDS:8}
+    retry-poll-interval: ${KAIJU_NOTIFICATIONS_RETRY_POLL_INTERVAL:30s}
+    cleanup-interval: ${KAIJU_NOTIFICATIONS_CLEANUP_INTERVAL:24h}
+    reminder-lead-time: ${KAIJU_NOTIFICATIONS_REMINDER_LEAD_TIME:24h}
+    reminder-poll-interval: ${KAIJU_NOTIFICATIONS_REMINDER_POLL_INTERVAL:15m}
+    retention-days: ${KAIJU_NOTIFICATIONS_RETENTION_DAYS:30}
+    smtp:
+      host: ${KAIJU_NOTIFICATIONS_SMTP_HOST:localhost}
+      port: ${KAIJU_NOTIFICATIONS_SMTP_PORT:1025}
+      username: ${KAIJU_NOTIFICATIONS_SMTP_USERNAME:}
+      password: ${KAIJU_NOTIFICATIONS_SMTP_PASSWORD:}
+      auth: ${KAIJU_NOTIFICATIONS_SMTP_AUTH:false}
+      starttls: ${KAIJU_NOTIFICATIONS_SMTP_STARTTLS:false}
+      connection-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_CONNECTION_TIMEOUT_MS:5000}
+      read-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_READ_TIMEOUT_MS:10000}
+      write-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_WRITE_TIMEOUT_MS:10000}

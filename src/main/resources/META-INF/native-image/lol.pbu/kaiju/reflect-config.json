@@ -1,0 +1,54 @@
+[
+  {
+    "name": "org.eclipse.angus.activation.MailcapRegistryProviderImpl",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.activation.MimeTypeRegistryProviderImpl",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.handlers.text_plain",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.handlers.text_html",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.handlers.text_xml",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.handlers.multipart_mixed",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.handlers.message_rfc822",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.smtp.SMTPTransport",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.smtp.SMTPSSLTransport",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.smtp.SMTPProvider",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.smtp.SMTPSSLProvider",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.smtp.SMTPSaslAuthenticator",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.eclipse.angus.mail.util.MailStreamProvider",
+    "allPublicConstructors": true
+  }
+]

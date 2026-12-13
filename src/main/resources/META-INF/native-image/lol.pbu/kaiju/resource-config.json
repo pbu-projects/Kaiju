@@ -1,0 +1,30 @@
+{
+  "resources": {
+    "includes": [
+      {
+        "pattern": "\\QMETA-INF/mailcap\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/jakarta.mailcap\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/jakarta.mailcap.default\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/jakarta.mimetypes.default\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/jakarta.mail.Provider\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/jakarta.mail.util.StreamProvider\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/jakarta.activation.spi.MailcapRegistryProvider\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/jakarta.activation.spi.MimeTypeRegistryProvider\\E"
+      }
+    ]
+  }
+}

@@ -60,6 +60,8 @@ dependencies {
     implementation("io.micronaut:micronaut-management")
     implementation("io.micronaut.micrometer:micronaut-micrometer-core")
     implementation("io.micronaut.micrometer:micronaut-micrometer-observation-http")
+    implementation("jakarta.mail:jakarta.mail-api:${project.properties["jakartaMailVersion"]}")
+    implementation("org.eclipse.angus:angus-mail:${project.properties["angusMailVersion"]}")
 
     runtimeOnly("ch.qos.logback:logback-classic")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
@@ -70,6 +72,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.testcontainers:testcontainers-spock")
     testImplementation("net.datafaker:datafaker:${project.properties["datafakerVersion"]}")
+    testImplementation("com.icegreen:greenmail:${project.properties["greenmailVersion"]}")
     testImplementation("ch.qos.logback:logback-classic")
     testRuntimeOnly("ch.qos.logback:logback-classic")
     testResourcesService("ch.qos.logback:logback-classic")

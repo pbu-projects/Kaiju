@@ -17,6 +17,7 @@ import lol.pbu.kaiju.model.ManagedSignupView;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftSignupView;
 import lol.pbu.kaiju.model.SignupStatus;
+import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.repository.ShiftRepository;
 import lol.pbu.kaiju.repository.ShiftSignupRepository;
 import lol.pbu.kaiju.repository.ShiftSlotRepository;
@@ -46,19 +47,22 @@ public class DefaultSignupService implements SignupService {
     private final ShiftSignupRepository shiftSignupRepository;
     private final AuthorizationService authorizationService;
     private final ManagementTokenService managementTokenService;
+    private final NotificationService notificationService;
 
     public DefaultSignupService(
             ShiftRepository shiftRepository,
             ShiftSlotRepository shiftSlotRepository,
             ShiftSignupRepository shiftSignupRepository,
             AuthorizationService authorizationService,
-            ManagementTokenService managementTokenService
+            ManagementTokenService managementTokenService,
+            NotificationService notificationService
     ) {
         this.shiftRepository = shiftRepository;
         this.shiftSlotRepository = shiftSlotRepository;
         this.shiftSignupRepository = shiftSignupRepository;
         this.authorizationService = authorizationService;
         this.managementTokenService = managementTokenService;
+        this.notificationService = notificationService;
     }
 
     @Override
@@ -118,6 +122,7 @@ public class DefaultSignupService implements SignupService {
             );
         }
         ShiftSignup saved = shiftSignupRepository.save(signup);
+        notificationService.queueBookingConfirmation(saved, rawToken);
         return new BookingResult(ShiftSignupView.from(saved, rawToken), false);
     }
 
@@ -164,7 +169,9 @@ public class DefaultSignupService implements SignupService {
             );
         }
         shiftSignupRepository.markCancelled(signup.id(), now);
-        return ManagedSignupView.from(signup.withStatus(SignupStatus.CANCELLED, now));
+        ShiftSignup cancelled = signup.withStatus(SignupStatus.CANCELLED, now);
+        notificationService.queueBookingCancellation(cancelled);
+        return ManagedSignupView.from(cancelled);
     }
 
     @Override

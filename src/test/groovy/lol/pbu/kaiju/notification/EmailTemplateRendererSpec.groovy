@@ -1,0 +1,348 @@
+package lol.pbu.kaiju.notification
+
+import lol.pbu.kaiju.domain.Location
+import lol.pbu.kaiju.domain.Organization
+import lol.pbu.kaiju.domain.Project
+import lol.pbu.kaiju.domain.Shift
+import lol.pbu.kaiju.domain.ShiftSignup
+import lol.pbu.kaiju.domain.ShiftSlot
+import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ProjectStatus
+import lol.pbu.kaiju.model.ProjectType
+import lol.pbu.kaiju.model.SignupStatus
+import lol.pbu.kaiju.model.UserRole
+import lol.pbu.kaiju.model.VerificationStatus
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.PrecisionModel
+import spock.lang.Specification
+import spock.lang.Unroll
+
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+
+class EmailTemplateRendererSpec extends Specification {
+
+    private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory(new PrecisionModel(), 4326)
+
+    EmailTemplateRenderer renderer = new EmailTemplateRenderer(new NotificationProperties(
+            true,
+            "noreply@volunteer.monster",
+            "Volunteer Monster",
+            "https://volunteer.monster/",
+            "/signups/manage",
+            5,
+            Duration.ofMinutes(2),
+            8,
+            Duration.ofSeconds(30),
+            Duration.ofHours(24),
+            Duration.ofHours(24),
+            Duration.ofMinutes(15),
+            30,
+            SmtpProperties.defaults()
+    ))
+
+    private static Organization buildOrg(String name = "Helping Hands", String websiteUrl = "https://helpinghands.org") {
+        new Organization(
+                UUID.randomUUID(),
+                name,
+                websiteUrl,
+                null,
+                true,
+                VerificationStatus.VERIFIED,
+                null,
+                List.of()
+        )
+    }
+
+    private static Location buildLocation(String timezone = "America/Denver", String state = "CO", String postal = "80203") {
+        new Location(
+                UUID.randomUUID(),
+                "Denver Hub",
+                "450 Oak Ave",
+                "Denver",
+                state,
+                postal,
+                "US",
+                GEOMETRY_FACTORY.createPoint(new Coordinate(-104.9903, 39.7392)),
+                timezone,
+                "Ramp at east entrance."
+        )
+    }
+
+    private static Project buildProject(Organization org, String title = "Community Food Pantry", String prepNotes = "Bring closed-toe shoes.") {
+        new Project(
+                UUID.randomUUID(),
+                org,
+                null,
+                title,
+                "Sorting and packing boxes.",
+                ProjectType.STANDARD,
+                ProjectStatus.ACTIVE,
+                OffsetDateTime.now(ZoneOffset.UTC),
+                null,
+                null,
+                List.of(),
+                List.of(),
+                null,
+                null,
+                null,
+                10,
+                null,
+                prepNotes,
+                List.of()
+        )
+    }
+
+    def "renders user confirmation without name or guest token and falls back when address parts are null"() {
+        given: "an authenticated user signup at a location with null state and postal code"
+        def org = buildOrg()
+        def project = buildProject(org)
+        def location = buildLocation("America/Denver", null, null)
+        def shiftStart = OffsetDateTime.of(2026, 7, 15, 15, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, false, location, shiftStart, shiftStart.plusHours(3), 10, List.of())
+        def user = new User(UUID.randomUUID(), "volunteer@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
+        def signup = ShiftSignup.forUser(shift, null, user, 2, null).withId(UUID.randomUUID())
+
+        when: "rendering booking confirmation without a guest manage URL"
+        EmailMessage msg = renderer.renderBookingConfirmation(signup, null)
+
+        then: "greeting uses fallback, local Denver time is shown, and no manage link or literal null appears"
+        verifyAll(msg) {
+            recipientEmail() == "volunteer@example.com"
+            subject() == "Booking confirmed: Community Food Pantry"
+            bodyText().startsWith("Hello,\n")
+            bodyText().contains("9:00 AM - 12:00 PM MDT")
+            bodyText().contains("Denver Hub - 450 Oak Ave, Denver, US")
+            !bodyText().contains("null")
+            !bodyText().contains("/signups/manage")
+            bodyText().contains("2 volunteers")
+            bodyHtml().contains("Hello,")
+            bodyHtml().contains("9:00 AM - 12:00 PM MDT")
+            !bodyHtml().contains("Manage or Cancel Signup")
+            !bodyHtml().contains("null")
+        }
+    }
+
+    def "uses slot times and slot title instead of parent shift times when slot is booked"() {
+        given: "a guest signup on a specific 2-hour slot inside an 8-hour shift"
+        def org = buildOrg()
+        def project = buildProject(org)
+        def location = buildLocation("America/New_York", "NY", "10001")
+        def shiftStart = OffsetDateTime.of(2026, 7, 15, 13, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, false, location, shiftStart, shiftStart.plusHours(8), 20, List.of())
+        def slot = ShiftSlot.forCreation("Afternoon Packing", shiftStart.plusHours(4), shiftStart.plusHours(6), 5, null)
+                .withId(UUID.randomUUID())
+                .withShift(shift)
+        def signup = ShiftSignup.forGuest(shift, slot, "Alex Rivera", "alex@example.com", 1, null, "hash")
+                .withId(UUID.randomUUID())
+
+        when: "rendering booking confirmation with a guest manage URL"
+        EmailMessage msg = renderer.renderBookingConfirmation(signup, "https://volunteer.monster/signups/manage?token=abc-123")
+
+        then: "slot title, slot window in EDT, and manage URL are included"
+        verifyAll(msg) {
+            recipientEmail() == "alex@example.com"
+            bodyText().contains("Hello Alex Rivera,")
+            bodyText().contains("Slot: Afternoon Packing")
+            bodyText().contains("1:00 PM - 3:00 PM EDT")
+            !bodyText().contains("9:00 AM")
+            bodyText().contains("1 volunteer\n")
+            bodyText().contains("https://volunteer.monster/signups/manage?token=abc-123")
+            bodyHtml().contains("Afternoon Packing")
+            bodyHtml().contains("1:00 PM - 3:00 PM EDT")
+            bodyHtml().contains("https://volunteer.monster/signups/manage?token=abc-123")
+        }
+    }
+
+    def "renders virtual shifts without location and falls back to UTC with zone label for invalid timezones"() {
+        given: "a virtual shift and a physical shift with an invalid timezone"
+        def org = buildOrg()
+        def project = buildProject(org)
+        def shiftStart = OffsetDateTime.of(2026, 7, 15, 18, 0, 0, 0, ZoneOffset.UTC)
+        def virtualShift = new Shift(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def virtualSignup = ShiftSignup.forGuest(virtualShift, null, "Sam", "sam@example.com", 1, null, "h1").withId(UUID.randomUUID())
+
+        def badZoneLocation = buildLocation("Mars/Olympus", "CO", "80203")
+        def badZoneShift = new Shift(UUID.randomUUID(), project, false, badZoneLocation, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def badZoneSignup = ShiftSignup.forGuest(badZoneShift, null, "Sam", "sam@example.com", 1, null, "h2").withId(UUID.randomUUID())
+
+        when: "rendering both confirmations"
+        EmailMessage virtualMsg = renderer.renderBookingConfirmation(virtualSignup, "https://volunteer.monster/signups/manage?token=v1")
+        EmailMessage badZoneMsg = renderer.renderBookingConfirmation(badZoneSignup, "https://volunteer.monster/signups/manage?token=b1")
+
+        then: "virtual shift renders remote label in UTC and invalid timezone falls back to UTC"
+        verifyAll(virtualMsg) {
+            bodyText().contains("Where: Virtual / Remote")
+            bodyText().contains("6:00 PM - 8:00 PM UTC")
+            bodyHtml().contains("Virtual / Remote")
+            bodyHtml().contains("6:00 PM - 8:00 PM UTC")
+        }
+        verifyAll(badZoneMsg) {
+            bodyText().contains("6:00 PM - 8:00 PM UTC")
+            bodyHtml().contains("6:00 PM - 8:00 PM UTC")
+        }
+    }
+
+    def "escapes HTML without double-escaping plain text and strips CR LF control characters"() {
+        given: "a project title and guest name containing HTML tags, ampersands, and CR/LF header injection"
+        def org = buildOrg("Parks & Rec", "https://parks.example.org")
+        def project = buildProject(org, "River <script>alert(1)</script>\r\nBcc: evil@attacker.com & Cleanup")
+        def shiftStart = OffsetDateTime.of(2026, 8, 1, 16, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def signup = ShiftSignup.forGuest(shift, null, "Jo\r\nX-Injected: yes", "jo@example.com", 1, null, "h1")
+                .withId(UUID.randomUUID())
+
+        when: "rendering booking confirmation"
+        EmailMessage msg = renderer.renderBookingConfirmation(signup, null)
+
+        then: "headers contain no CR/LF, HTML is escaped, and plain text is not double-escaped"
+        verifyAll(msg) {
+            !subject().contains("\r")
+            !subject().contains("\n")
+            !recipientEmail().contains("\r")
+            !recipientEmail().contains("\n")
+            bodyText().contains("Parks & Rec")
+            !bodyText().contains("&amp;")
+            bodyText().contains("Hello Jo X-Injected: yes,")
+            bodyHtml().contains("Parks &amp; Rec")
+            bodyHtml().contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+            !bodyHtml().contains("<script>")
+        }
+    }
+
+    def "truncates subject safely for max-length 255-character project titles"() {
+        given: "a project with a 255-character title"
+        def org = buildOrg()
+        def longTitle = "A" * 255
+        def project = buildProject(org, longTitle)
+        def shiftStart = OffsetDateTime.of(2026, 8, 1, 16, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def signup = ShiftSignup.forGuest(shift, null, "Taylor", "taylor@example.com", 1, null, "h1")
+                .withId(UUID.randomUUID())
+
+        when: "rendering confirmation and cancellation emails"
+        EmailMessage confirmed = renderer.renderBookingConfirmation(signup, null)
+        EmailMessage cancelled = renderer.renderBookingCancellation(
+                signup.withStatus(SignupStatus.CANCELLED, OffsetDateTime.now(ZoneOffset.UTC))
+        )
+
+        then: "subjects are capped at 255 chars with ellipsis while full title remains in body"
+        verifyAll {
+            confirmed.subject().length() == EmailTemplateRenderer.MAX_SUBJECT_LENGTH
+            confirmed.subject().endsWith("...")
+            confirmed.bodyText().contains(longTitle)
+            cancelled.subject().length() == EmailTemplateRenderer.MAX_SUBJECT_LENGTH
+            cancelled.subject().endsWith("...")
+            cancelled.bodyText().contains(longTitle)
+        }
+    }
+
+    @Unroll
+    def "rejects unsafe organization website URL '#unsafeUrl'"() {
+        given: "an organization with an unsafe website URL"
+        def org = buildOrg("Sketchy Org", unsafeUrl)
+        def project = buildProject(org)
+        def shiftStart = OffsetDateTime.of(2026, 8, 1, 16, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def signup = ShiftSignup.forGuest(shift, null, "Pat", "pat@example.com", 1, null, "h1")
+                .withId(UUID.randomUUID())
+
+        when: "rendering confirmation and cancellation emails"
+        EmailMessage confirmed = renderer.renderBookingConfirmation(signup, null)
+        EmailMessage cancelled = renderer.renderBookingCancellation(signup)
+
+        then: "unsafe URL is never rendered as an href or link"
+        verifyAll {
+            !confirmed.bodyHtml().contains(unsafeUrl)
+            !confirmed.bodyText().contains(unsafeUrl)
+            !cancelled.bodyHtml().contains(unsafeUrl)
+            !cancelled.bodyText().contains(unsafeUrl)
+        }
+
+        where:
+        unsafeUrl << [
+                "javascript:alert(1)",
+                "JAVASCRIPT:alert('xss')",
+                "data:text/html,<script>alert(1)</script>",
+                "ftp://example.org/file",
+                "https://evil.com\" onclick=\"alert(1)"
+        ]
+    }
+
+    @Unroll
+    def "validates NotificationProperties when enabled for #scenario"() {
+        when: "constructing NotificationProperties with enabled=true"
+        new NotificationProperties(
+                true,
+                fromAddress,
+                "Volunteer Monster",
+                publicBaseUrl,
+                "/signups/manage",
+                5,
+                Duration.ofMinutes(2),
+                8,
+                Duration.ofSeconds(30),
+                Duration.ofHours(24),
+                Duration.ofHours(24),
+                Duration.ofMinutes(15),
+                retentionDays,
+                new SmtpProperties("smtp.example.org", smtpPort, smtpUser, smtpPass, smtpAuth, false, connectMs, readMs, writeMs)
+        )
+
+        then: "IllegalArgumentException is thrown"
+        thrown(IllegalArgumentException)
+
+        where:
+        scenario                     | fromAddress                             | publicBaseUrl               | retentionDays | smtpPort | smtpAuth | smtpUser | smtpPass | connectMs | readMs | writeMs
+        "invalid fromAddress"        | "not-an-email"                          | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "fromAddress display name"   | "Monster <noreply@volunteer.monster>"   | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "fromAddress with CRLF"      | "noreply@volunteer.monster\r\nBcc: x"   | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid publicBaseUrl"      | "noreply@volunteer.monster"             | "ftp://volunteer.monster"   | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "retentionDays <= lead time" | "noreply@volunteer.monster"             | "https://volunteer.monster" | 1             | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid SMTP port 0"        | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 0        | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid SMTP port 70000"    | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 70000    | false    | null     | null     | 5000      | 10000  | 10000
+        "auth missing username"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 587      | true     | null     | "secret" | 5000      | 10000  | 10000
+        "auth missing password"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 587      | true     | "user"   | "   "    | 5000      | 10000  | 10000
+        "non-positive connect timeout" | "noreply@volunteer.monster"           | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 0         | 10000  | 10000
+        "non-positive read timeout"  | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | -1     | 10000
+        "non-positive write timeout" | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 0
+    }
+
+    def "formats multi-day shifts across dates and defaults blank location name to Site location"() {
+        given: "an overnight shift spanning two local dates at a location with a blank name"
+        def org = buildOrg()
+        def project = buildProject(org)
+        def location = new Location(
+                UUID.randomUUID(),
+                "   ",
+                "100 Main St",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                GEOMETRY_FACTORY.createPoint(new Coordinate(-104.9903, 39.7392)),
+                "America/Denver",
+                null
+        )
+        def start = OffsetDateTime.of(2026, 7, 19, 3, 0, 0, 0, ZoneOffset.UTC) // 9:00 PM MDT Jul 18
+        def end = start.plusHours(4)                                           // 1:00 AM MDT Jul 19
+        def shift = new Shift(UUID.randomUUID(), project, false, location, start, end, 10, List.of())
+        def signup = ShiftSignup.forGuest(shift, null, "Casey", "casey@example.com", 1, null, "h1")
+                .withId(UUID.randomUUID())
+
+        when: "rendering booking confirmation"
+        EmailMessage msg = renderer.renderBookingConfirmation(signup, null)
+
+        then: "date range spans both dates and blank location name defaults to Site location in HTML and text"
+        verifyAll(msg) {
+            bodyText().contains("Date: Sat, Jul 18, 2026 - Sun, Jul 19, 2026")
+            bodyText().contains("Time: Sat, Jul 18, 2026, 9:00 PM - Sun, Jul 19, 2026, 1:00 AM MDT")
+            bodyText().contains("Where: Site location - 100 Main St, Denver, CO 80202, US")
+            bodyHtml().contains("Sat, Jul 18, 2026 - Sun, Jul 19, 2026")
+            bodyHtml().contains("Sat, Jul 18, 2026, 9:00 PM - Sun, Jul 19, 2026, 1:00 AM MDT")
+            bodyHtml().contains("Site location")
+        }
+    }
+}

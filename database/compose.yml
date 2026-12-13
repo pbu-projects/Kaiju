@@ -122,6 +122,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ── Mailpit (local dev SMTP trap + web UI) ────────────────────────────────
+  mailpit:
+    image: axllent/mailpit
+    container_name: volunteer_mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    restart: unless-stopped
+
   # ── Optional Seed Helper (loads local snapshot or fetches fresh JustServe data) ──
   seed:
     image: python:3.12-alpine
