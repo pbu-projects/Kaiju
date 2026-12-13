@@ -16,13 +16,18 @@ import jakarta.mail.internet.MimeMultipart;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.Date;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.Properties;
 
 @Singleton
 @Requires(property = "kaiju.notifications.enabled", value = "true")
 public class SmtpEmailSender implements EmailSender {
+
+    private static final DateTimeFormatter EMAIL_DATE_FORMAT =
+            DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss Z", Locale.US);
 
     private final NotificationProperties properties;
     private final Session session;
@@ -46,7 +51,7 @@ public class SmtpEmailSender implements EmailSender {
             mimeMessage.setFrom(from);
             mimeMessage.setRecipient(Message.RecipientType.TO, recipient);
             mimeMessage.setSubject(subject, StandardCharsets.UTF_8.name());
-            mimeMessage.setSentDate(Date.from(Instant.now()));
+            mimeMessage.setHeader("Date", EMAIL_DATE_FORMAT.format(OffsetDateTime.now(ZoneOffset.UTC)));
 
             String bodyText = message.bodyText() != null ? message.bodyText() : "";
             String bodyHtml = message.bodyHtml();

@@ -59,6 +59,8 @@ class SmtpEmailSenderSpec extends Specification {
             mime.from[0].toString().contains("Volunteer Monster")
             mime.from[0].toString().contains("noreply@volunteer.monster")
             mime.allRecipients[0].toString() == "alex@example.com"
+            mime.sentDate != null
+            mime.getHeader("Date", null).endsWith("+0000")
             multipart.count == 2
             multipart.getBodyPart(0).isMimeType("text/plain")
             multipart.getBodyPart(0).content.toString().contains("See you at Café & Park!")
