@@ -32,12 +32,12 @@ test-resources:
       image-name: postgis/postgis:15-3.5
       db-name: volunteer_monster
       username: jimmy
-      password: warm-farts-smell-worse
+      password: test-password-change-me
     postgis:
       image-name: postgis/postgis:15-3.5
       db-name: volunteer_monster
       username: jimmy
-      password: warm-farts-smell-worse
+      password: test-password-change-me
     keycloak:
       enabled: false
 
