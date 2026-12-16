@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 @Singleton
@@ -233,7 +234,7 @@ public class NotificationService {
             NotificationEventType eventType,
             @Nullable UUID signupId,
             List<String> recipients,
-            Function<String, String> dedupeKeyFn,
+            UnaryOperator<String> dedupeKeyFn,
             Function<String, EmailMessage> messageFn
     ) {
         if (recipients.isEmpty()) {

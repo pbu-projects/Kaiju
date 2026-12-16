@@ -24,7 +24,6 @@ import lol.pbu.kaiju.model.NotificationStatus
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.ShiftSignupView
-import lol.pbu.kaiju.model.SignupStatus
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.NotificationOutboxRepository
