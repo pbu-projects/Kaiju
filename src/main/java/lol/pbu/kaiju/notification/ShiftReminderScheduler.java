@@ -63,7 +63,8 @@ public class ShiftReminderScheduler {
         UUID afterSignupId = null;
         long totalQueued = 0;
 
-        for (int batch = 0; batch < maxBatches; batch++) {
+        boolean hasMore = true;
+        for (int batch = 0; batch < maxBatches && hasMore; batch++) {
             List<UpcomingShiftReminder> dueReminders = shiftReminderRepository.findDueReminders(
                     now,
                     windowEnd,
@@ -71,18 +72,16 @@ public class ShiftReminderScheduler {
                     afterSignupId,
                     batchSize
             );
-            if (dueReminders.isEmpty()) {
-                break;
-            }
             totalQueued += dueReminders.stream()
                     .filter(this::queueReminderSafely)
                     .count();
             if (dueReminders.size() < batchSize) {
-                break;
+                hasMore = false;
+            } else {
+                UpcomingShiftReminder last = dueReminders.getLast();
+                afterStartTime = last.startTime();
+                afterSignupId = last.signupId();
             }
-            UpcomingShiftReminder last = dueReminders.getLast();
-            afterStartTime = last.startTime();
-            afterSignupId = last.signupId();
         }
         if (totalQueued > 0) {
             LOG.info("Queued {} shift reminder notification(s).", totalQueued);

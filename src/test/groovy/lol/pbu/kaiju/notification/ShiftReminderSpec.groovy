@@ -425,29 +425,7 @@ class ShiftReminderSpec extends BaseControllerSpec {
         def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
 
         when: "8 virtual threads call enqueueDueReminders concurrently"
-        int workers = 8
-        def ready = new CountDownLatch(workers)
-        def start = new CountDownLatch(1)
-        def done = new CountDownLatch(workers)
-        def pool = Executors.newVirtualThreadPerTaskExecutor()
-        try {
-            workers.times {
-                pool.submit {
-                    ready.countDown()
-                    start.await(5, TimeUnit.SECONDS)
-                    try {
-                        reminderScheduler.enqueueDueReminders()
-                    } finally {
-                        done.countDown()
-                    }
-                }
-            }
-            assert ready.await(5, TimeUnit.SECONDS)
-            start.countDown()
-            assert done.await(10, TimeUnit.SECONDS)
-        } finally {
-            pool.close()
-        }
+        runConcurrentEnqueue(8)
         trackOutboxForSignup(signup.id())
 
         then: "ON CONFLICT DO NOTHING ensures exactly one outbox row and one email sent"
@@ -708,6 +686,33 @@ class ShiftReminderSpec extends BaseControllerSpec {
             bodyHtml() == null
             lastError() == "Skipped: signup is no longer eligible for reminder"
             recordingSender.sent.every { it.recipientEmail() != recipient }
+        }
+    }
+
+    private void runConcurrentEnqueue(int workers) {
+        def ready = new CountDownLatch(workers)
+        def start = new CountDownLatch(1)
+        def done = new CountDownLatch(workers)
+        def pool = Executors.newVirtualThreadPerTaskExecutor()
+        try {
+            workers.times {
+                pool.submit { runEnqueueWorker(ready, start, done) }
+            }
+            assert ready.await(5, TimeUnit.SECONDS)
+            start.countDown()
+            assert done.await(10, TimeUnit.SECONDS)
+        } finally {
+            pool.close()
+        }
+    }
+
+    private void runEnqueueWorker(CountDownLatch ready, CountDownLatch start, CountDownLatch done) {
+        ready.countDown()
+        start.await(5, TimeUnit.SECONDS)
+        try {
+            reminderScheduler.enqueueDueReminders()
+        } finally {
+            done.countDown()
         }
     }
 
