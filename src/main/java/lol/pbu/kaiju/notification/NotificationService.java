@@ -15,6 +15,8 @@ import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.model.NotificationEventType;
 import lol.pbu.kaiju.repository.NewNotificationOutbox;
 import lol.pbu.kaiju.repository.NotificationOutboxRepository;
+import lol.pbu.kaiju.repository.ShiftReminderRepository;
+import lol.pbu.kaiju.repository.UpcomingShiftReminder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +41,7 @@ public class NotificationService {
 
     private final NotificationProperties properties;
     private final NotificationOutboxRepository outboxRepository;
+    private final ShiftReminderRepository shiftReminderRepository;
     private final EmailTemplateRenderer templateRenderer;
     private final EmailSender emailSender;
     private final ApplicationEventPublisher<NotificationQueuedEvent> eventPublisher;
@@ -49,6 +52,7 @@ public class NotificationService {
     public NotificationService(
             NotificationProperties properties,
             NotificationOutboxRepository outboxRepository,
+            ShiftReminderRepository shiftReminderRepository,
             EmailTemplateRenderer templateRenderer,
             EmailSender emailSender,
             ApplicationEventPublisher<NotificationQueuedEvent> eventPublisher,
@@ -57,6 +61,7 @@ public class NotificationService {
     ) {
         this.properties = properties;
         this.outboxRepository = outboxRepository;
+        this.shiftReminderRepository = shiftReminderRepository;
         this.templateRenderer = templateRenderer;
         this.emailSender = emailSender;
         this.eventPublisher = eventPublisher;
@@ -86,14 +91,24 @@ public class NotificationService {
         queueEmail(NotificationEventType.BOOKING_CANCELLED, signup.id(), dedupeKey, message);
     }
 
-    public void queueEmail(
+    public boolean queueShiftReminder(UpcomingShiftReminder reminder) {
+        if (!properties.enabled()) {
+            return false;
+        }
+        Objects.requireNonNull(reminder, "Shift reminder is required.");
+        EmailMessage message = templateRenderer.renderShiftReminder(reminder);
+        String dedupeKey = reminder.signupId() != null ? "SHIFT_REMINDER:" + reminder.signupId() : null;
+        return queueEmail(NotificationEventType.SHIFT_REMINDER, reminder.signupId(), dedupeKey, message).isPresent();
+    }
+
+    public Optional<UUID> queueEmail(
             NotificationEventType eventType,
             @Nullable UUID signupId,
             @Nullable String dedupeKey,
             EmailMessage message
     ) {
         if (!properties.enabled()) {
-            return;
+            return Optional.empty();
         }
         Optional<UUID> insertedId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                 eventType,
@@ -103,6 +118,7 @@ public class NotificationService {
                 nowUtc()
         ));
         insertedId.ifPresent(id -> eventPublisher.publishEvent(new NotificationQueuedEvent(id)));
+        return insertedId;
     }
 
     @TransactionalEventListener
@@ -121,7 +137,21 @@ public class NotificationService {
     }
 
     public void deliverOutboxItem(UUID outboxId) {
-        Optional<NotificationOutbox> claimed = transactionOperations.execute(
+        withSendPermit(
+                () -> claimByIdInNewTx(outboxId).ifPresent(this::deliverClaimedItemWithPermit),
+                () -> LOG.warn("Interrupted while waiting to claim outbox item {}.", outboxId)
+        );
+    }
+
+    public void deliverClaimedItem(NotificationOutbox item) {
+        withSendPermit(
+                () -> deliverClaimedItemWithPermit(item),
+                () -> recordFailureInNewTx(item, new IllegalStateException("Email send interrupted before completion."))
+        );
+    }
+
+    private Optional<NotificationOutbox> claimByIdInNewTx(UUID outboxId) {
+        return transactionOperations.execute(
                 TransactionDefinition.of(Propagation.REQUIRES_NEW),
                 status -> {
                     OffsetDateTime now = nowUtc();
@@ -133,35 +163,18 @@ public class NotificationService {
                     );
                 }
         );
-        claimed.ifPresent(this::deliverClaimedItem);
     }
 
-    public void deliverClaimedItem(NotificationOutbox item) {
+    private void withSendPermit(Runnable action, Runnable onInterrupted) {
         boolean acquired = false;
         boolean interrupted = false;
         try {
             sendSemaphore.acquire();
             acquired = true;
-            if (item.lockedUntil() == null || !item.lockedUntil().isAfter(nowUtc())) {
-                LOG.warn("Skipping outbox notification {} because its processing lease expired at {}",
-                        item.id(), item.lockedUntil());
-                return;
-            }
-            EmailMessage message = new EmailMessage(
-                    item.recipientEmail(),
-                    item.subject(),
-                    Objects.requireNonNullElse(item.bodyText(), ""),
-                    item.bodyHtml()
-            );
-            emailSender.send(message);
-            markSentInNewTx(item);
+            action.run();
         } catch (InterruptedException _) {
             interrupted = true;
-            recordFailureInNewTx(item, new IllegalStateException("Email send interrupted before completion."));
-        } catch (Exception e) {
-            LOG.warn("Failed sending outbox notification {} (attempt {}): {}",
-                    item.id(), item.attemptCount() + 1, e.getMessage());
-            recordFailureInNewTx(item, e);
+            onInterrupted.run();
         } finally {
             if (acquired) {
                 sendSemaphore.release();
@@ -172,10 +185,77 @@ public class NotificationService {
         }
     }
 
+    private void deliverClaimedItemWithPermit(NotificationOutbox item) {
+        try {
+            OffsetDateTime now = nowUtc();
+            if (item.lockedUntil() == null || !item.lockedUntil().isAfter(now)) {
+                LOG.warn("Skipping outbox notification {} because its processing lease expired at {}",
+                        item.id(), item.lockedUntil());
+                return;
+            }
+            EmailMessage message = resolveMessageForDelivery(item, now);
+            if (message == null) {
+                return;
+            }
+            emailSender.send(message);
+            markSentInNewTx(item);
+        } catch (Exception e) {
+            LOG.warn("Failed sending outbox notification {} (attempt {}): {}",
+                    item.id(), item.attemptCount() + 1, e.getMessage());
+            recordFailureInNewTx(item, e);
+        }
+    }
+
+    @Nullable
+    private EmailMessage resolveMessageForDelivery(NotificationOutbox item, OffsetDateTime now) {
+        if (item.eventType() != NotificationEventType.SHIFT_REMINDER) {
+            return new EmailMessage(
+                    item.recipientEmail(),
+                    item.subject(),
+                    Objects.requireNonNullElse(item.bodyText(), ""),
+                    item.bodyHtml()
+            );
+        }
+        if (item.signupId() == null) {
+            skipIneligibleReminder(item, now);
+            return null;
+        }
+        Optional<UpcomingShiftReminder> freshReminder = shiftReminderRepository.findEligibleReminder(
+                item.signupId(),
+                now,
+                now.plus(properties.reminderLeadTime())
+        );
+        if (freshReminder.isEmpty()) {
+            skipIneligibleReminder(item, now);
+            return null;
+        }
+        return templateRenderer.renderShiftReminder(freshReminder.get());
+    }
+
+    private void skipIneligibleReminder(NotificationOutbox item, OffsetDateTime now) {
+        LOG.info("Skipping shift reminder outbox item {} for signup {} because it is no longer eligible.",
+                item.id(), item.signupId());
+        markSkippedIneligibleInNewTx(item, now);
+    }
+
     private void markSentInNewTx(NotificationOutbox item) {
         transactionOperations.execute(
                 TransactionDefinition.of(Propagation.REQUIRES_NEW),
                 status -> outboxRepository.markSent(item.id(), item.lockedUntil(), nowUtc())
+        );
+    }
+
+    private void markSkippedIneligibleInNewTx(NotificationOutbox item, OffsetDateTime now) {
+        transactionOperations.execute(
+                TransactionDefinition.of(Propagation.REQUIRES_NEW),
+                status -> outboxRepository.markFailed(
+                        item.id(),
+                        item.lockedUntil(),
+                        item.attemptCount(),
+                        now,
+                        "Skipped: signup is no longer eligible for reminder",
+                        true
+                )
         );
     }
 

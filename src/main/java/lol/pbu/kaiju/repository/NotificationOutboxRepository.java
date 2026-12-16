@@ -150,7 +150,7 @@ public class NotificationOutboxRepository {
     private static final String DELETE_EXPIRED_COMPLETED_SQL = """
             DELETE FROM notification_outbox
             WHERE (status = 'SENT' AND COALESCE(sent_at, created_at) < ?)
-               OR (status = 'FAILED' AND attempt_count >= ? AND next_retry_at < ?)
+               OR (status = 'FAILED' AND (attempt_count >= ? OR body_text IS NULL) AND next_retry_at < ?)
             """;
 
     private static final String FIND_BY_ID_SQL = """

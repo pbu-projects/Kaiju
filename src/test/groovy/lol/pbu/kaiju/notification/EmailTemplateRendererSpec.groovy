@@ -12,6 +12,7 @@ import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.SignupStatus
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
+import lol.pbu.kaiju.repository.UpcomingShiftReminder
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.PrecisionModel
@@ -343,6 +344,185 @@ class EmailTemplateRendererSpec extends Specification {
             bodyHtml().contains("Sat, Jul 18, 2026 - Sun, Jul 19, 2026")
             bodyHtml().contains("Sat, Jul 18, 2026, 9:00 PM - Sun, Jul 19, 2026, 1:00 AM MDT")
             bodyHtml().contains("Site location")
+        }
+    }
+
+    def "renders shift reminder for guest slot signup without management link and escapes HTML"() {
+        given: "an upcoming slot signup reminder with accessibility and prep notes"
+        def start = OffsetDateTime.of(2026, 7, 15, 17, 0, 0, 0, ZoneOffset.UTC) // 1:00 PM EDT
+        def reminder = new UpcomingShiftReminder(
+                UUID.randomUUID(),
+                "alex@example.com",
+                "Alex <script>Rivera</script>",
+                2,
+                "Park & Trail Cleanup",
+                "Bring water bottle.",
+                "Helping Hands",
+                "https://helpinghands.org",
+                "Afternoon Slot",
+                start,
+                start.plusHours(2),
+                false,
+                "City Park Pavilion",
+                "100 Park Rd",
+                "Albany",
+                "NY",
+                "12207",
+                "US",
+                "America/New_York",
+                "Paved path from parking lot."
+        )
+
+        when: "rendering the shift reminder"
+        EmailMessage msg = renderer.renderShiftReminder(reminder)
+
+        then: "subject, details, and HTML escaping are applied without any management link"
+        verifyAll(msg) {
+            recipientEmail() == "alex@example.com"
+            subject() == "Shift reminder: Park & Trail Cleanup"
+            bodyText().contains("Hello Alex <script>Rivera</script>,")
+            bodyText().contains("Slot: Afternoon Slot")
+            bodyText().contains("1:00 PM - 3:00 PM EDT")
+            bodyText().contains("City Park Pavilion - 100 Park Rd, Albany, NY 12207, US")
+            bodyText().contains("2 volunteers")
+            bodyText().contains("Paved path from parking lot.")
+            bodyText().contains("Bring water bottle.")
+            !bodyText().contains("/signups/manage")
+            !bodyText().contains("null")
+            bodyHtml().contains("Upcoming volunteer shift")
+            bodyHtml().contains("Park &amp; Trail Cleanup")
+            bodyHtml().contains("&lt;script&gt;Rivera&lt;/script&gt;")
+            !bodyHtml().contains("<script>")
+            !bodyHtml().contains("/signups/manage")
+            !bodyHtml().contains("Manage or Cancel Signup")
+        }
+    }
+
+    def "renders virtual user shift reminder with safe greeting and filters unsafe org URL"() {
+        given: "a virtual member signup reminder with null guestName and unsafe org URL"
+        def start = OffsetDateTime.of(2026, 7, 15, 18, 0, 0, 0, ZoneOffset.UTC)
+        def reminder = new UpcomingShiftReminder(
+                UUID.randomUUID(),
+                "member@example.com",
+                null,
+                1,
+                "A" * 255,
+                null,
+                "Remote Org",
+                "javascript:alert(1)",
+                null,
+                start,
+                start.plusHours(1),
+                true,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+
+        when: "rendering the shift reminder"
+        EmailMessage msg = renderer.renderShiftReminder(reminder)
+
+        then: "fallback greeting, virtual location, UTC time, truncated subject, and no unsafe URL are rendered"
+        verifyAll(msg) {
+            recipientEmail() == "member@example.com"
+            subject().length() == EmailTemplateRenderer.MAX_SUBJECT_LENGTH
+            subject().endsWith("...")
+            bodyText().startsWith("Hello,\n")
+            bodyText().contains("Where: Virtual / Remote")
+            bodyText().contains("6:00 PM - 7:00 PM UTC")
+            bodyText().contains("1 volunteer\n")
+            !bodyText().contains("javascript:")
+            !bodyHtml().contains("javascript:")
+            !bodyHtml().contains("null")
+        }
+    }
+
+    @Unroll
+    def "renderShiftReminder rejects missing or control-only recipientEmail '#label'"() {
+        given: "an UpcomingShiftReminder with an invalid recipientEmail"
+        def start = OffsetDateTime.of(2026, 7, 15, 18, 0, 0, 0, ZoneOffset.UTC)
+        def reminder = new UpcomingShiftReminder(
+                UUID.randomUUID(),
+                badEmail,
+                null,
+                1,
+                "Park Cleanup",
+                null,
+                "Helping Hands",
+                null,
+                null,
+                start,
+                start.plusHours(2),
+                true,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+
+        when: "rendering the shift reminder"
+        renderer.renderShiftReminder(reminder)
+
+        then: "IllegalArgumentException is thrown"
+        thrown(IllegalArgumentException)
+
+        where:
+        label          | badEmail
+        "null"         | null
+        "empty"        | ""
+        "whitespace"   | "   \t  "
+        "crlf"         | "\r\n\t"
+        "control only" | "\u0007\u001B\u007F"
+    }
+
+    def "renderShiftReminder suppresses populated location fields when virtualShift is true"() {
+        given: "a virtual shift reminder that still has physical location fields populated"
+        def start = OffsetDateTime.of(2026, 7, 15, 18, 0, 0, 0, ZoneOffset.UTC)
+        def reminder = new UpcomingShiftReminder(
+                UUID.randomUUID(),
+                "virtual@example.com",
+                "Sam",
+                1,
+                "Remote Phone Bank",
+                null,
+                "Civic Action",
+                null,
+                null,
+                start,
+                start.plusHours(2),
+                true,
+                "Secret HQ",
+                "999 Hidden Ln",
+                "Denver",
+                "CO",
+                "80202",
+                "US",
+                "America/Denver",
+                "Freight elevator in back"
+        )
+
+        when: "rendering the shift reminder"
+        EmailMessage msg = renderer.renderShiftReminder(reminder)
+
+        then: "virtual label is shown and all physical location and accessibility fields are suppressed"
+        verifyAll(msg) {
+            bodyText().contains("Where: Virtual / Remote")
+            !bodyText().contains("Secret HQ")
+            !bodyText().contains("999 Hidden Ln")
+            !bodyText().contains("Freight elevator in back")
+            bodyHtml().contains("Virtual / Remote")
+            !bodyHtml().contains("Secret HQ")
+            !bodyHtml().contains("999 Hidden Ln")
+            !bodyHtml().contains("Freight elevator in back")
         }
     }
 }

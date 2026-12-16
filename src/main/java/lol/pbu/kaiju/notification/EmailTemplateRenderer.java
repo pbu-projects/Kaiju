@@ -2,6 +2,7 @@ package lol.pbu.kaiju.notification;
 
 import gg.jte.generated.precompiled.emails.JtebookingcancelledGenerated;
 import gg.jte.generated.precompiled.emails.JtebookingconfirmedGenerated;
+import gg.jte.generated.precompiled.emails.JteshiftreminderGenerated;
 import gg.jte.html.OwaspHtmlTemplateOutput;
 import gg.jte.output.StringOutput;
 import io.micronaut.core.annotation.Nullable;
@@ -12,6 +13,7 @@ import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.domain.ShiftSlot;
+import lol.pbu.kaiju.repository.UpcomingShiftReminder;
 
 import java.net.URI;
 import java.time.DateTimeException;
@@ -62,6 +64,20 @@ public class EmailTemplateRenderer {
         String bodyText = buildBookingCancelledText(view);
         StringOutput htmlOutput = new StringOutput();
         JtebookingcancelledGenerated.render(new OwaspHtmlTemplateOutput(htmlOutput), null, view);
+        return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
+    }
+
+    public EmailMessage renderShiftReminder(UpcomingShiftReminder reminder) {
+        Objects.requireNonNull(reminder, "Shift reminder is required.");
+        String recipientEmail = sanitizeHeaderText(reminder.recipientEmail());
+        if (recipientEmail == null) {
+            throw new IllegalArgumentException("Recipient email is required to render shift reminder.");
+        }
+        BookingEmailView view = buildView(reminder);
+        String subject = buildSubject("Shift reminder: ", view.projectTitle());
+        String bodyText = buildShiftReminderText(view);
+        StringOutput htmlOutput = new StringOutput();
+        JteshiftreminderGenerated.render(new OwaspHtmlTemplateOutput(htmlOutput), null, view);
         return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
     }
 
@@ -125,24 +141,73 @@ public class EmailTemplateRenderer {
         Organization organization = project.organization();
         Location location = shift.location();
 
-        String recipientName = signup.user() != null ? null : sanitizeHeaderText(signup.guestName());
+        return buildEmailView(new EmailViewInput(
+                signup.user() != null ? null : signup.guestName(),
+                project.title(),
+                organization != null ? organization.name() : null,
+                organization != null ? organization.websiteUrl() : null,
+                slot != null ? slot.title() : null,
+                slot != null ? slot.startTime() : shift.startTime(),
+                slot != null ? slot.endTime() : shift.endTime(),
+                shift.isVirtual() || location == null,
+                location != null ? location.name() : null,
+                location != null ? location.addressLine() : null,
+                location != null ? location.city() : null,
+                location != null ? location.stateProvince() : null,
+                location != null ? location.postalCode() : null,
+                location != null ? location.countryCode() : null,
+                location != null ? location.timezone() : null,
+                location != null ? location.accessibilityNotes() : null,
+                signup.groupSize(),
+                project.preparationNotes(),
+                manageUrl,
+                cancelledAt
+        ));
+    }
+
+    private BookingEmailView buildView(UpcomingShiftReminder reminder) {
+        return buildEmailView(new EmailViewInput(
+                reminder.guestName(),
+                reminder.projectTitle(),
+                reminder.organizationName(),
+                reminder.organizationWebsiteUrl(),
+                reminder.slotTitle(),
+                reminder.startTime(),
+                reminder.endTime(),
+                reminder.virtualShift(),
+                reminder.locationName(),
+                reminder.addressLine(),
+                reminder.city(),
+                reminder.stateProvince(),
+                reminder.postalCode(),
+                reminder.countryCode(),
+                reminder.timezone(),
+                reminder.accessibilityNotes(),
+                reminder.groupSize(),
+                reminder.preparationNotes(),
+                null,
+                null
+        ));
+    }
+
+    private BookingEmailView buildEmailView(EmailViewInput input) {
+        String recipientName = sanitizeHeaderText(input.guestName());
         String greeting = recipientName != null ? "Hello " + recipientName + "," : "Hello,";
 
         String projectTitle = Objects.requireNonNullElse(
-                sanitizeHeaderText(project.title()),
+                sanitizeHeaderText(input.projectTitle()),
                 "Volunteer Opportunity"
         );
-        String orgName = organization != null
-                ? Objects.requireNonNullElse(sanitizeHeaderText(organization.name()), "Partner Organization")
-                : "Partner Organization";
-        String orgWebsiteUrl = organization != null ? sanitizeHttpUrl(organization.websiteUrl()) : null;
-        String slotTitle = slot != null ? sanitizeHeaderText(slot.title()) : null;
+        String orgName = Objects.requireNonNullElse(
+                sanitizeHeaderText(input.organizationName()),
+                "Partner Organization"
+        );
+        String orgWebsiteUrl = sanitizeHttpUrl(input.organizationWebsiteUrl());
+        String slotTitle = sanitizeHeaderText(input.slotTitle());
 
-        OffsetDateTime start = slot != null ? slot.startTime() : shift.startTime();
-        OffsetDateTime end = slot != null ? slot.endTime() : shift.endTime();
-        ZoneId zoneId = resolveZoneId(location != null ? location.timezone() : null);
-        ZonedDateTime localStart = start.atZoneSameInstant(zoneId);
-        ZonedDateTime localEnd = end.atZoneSameInstant(zoneId);
+        ZoneId zoneId = resolveZoneId(input.timezone());
+        ZonedDateTime localStart = input.startTime().atZoneSameInstant(zoneId);
+        ZonedDateTime localEnd = input.endTime().atZoneSameInstant(zoneId);
         String zoneLabel = formatZoneLabel(zoneId, localStart);
 
         String dateRangeLabel;
@@ -155,18 +220,26 @@ public class EmailTemplateRenderer {
             timeRangeLabel = DATE_TIME_FORMAT.format(localStart) + " - " + DATE_TIME_FORMAT.format(localEnd) + " " + zoneLabel;
         }
 
-        boolean virtualShift = shift.isVirtual() || location == null;
+        boolean virtualShift = input.virtualShift();
         String locationName = virtualShift
                 ? null
-                : Objects.requireNonNullElse(Location.normalizeText(location.name()), "Site location");
-        String locationAddress = virtualShift ? null : formatLocationAddress(location);
-        String accessibilityNotes = virtualShift ? null : Location.normalizeText(location.accessibilityNotes());
-        String preparationNotes = Location.normalizeText(project.preparationNotes());
-        String safeManageUrl = sanitizeHttpUrl(manageUrl);
+                : Objects.requireNonNullElse(Location.normalizeText(input.locationName()), "Site location");
+        String locationAddress = virtualShift
+                ? null
+                : formatLocationAddress(
+                        input.addressLine(),
+                        input.city(),
+                        input.stateProvince(),
+                        input.postalCode(),
+                        input.countryCode()
+                );
+        String accessibilityNotes = virtualShift ? null : Location.normalizeText(input.accessibilityNotes());
+        String preparationNotes = Location.normalizeText(input.preparationNotes());
+        String safeManageUrl = sanitizeHttpUrl(input.manageUrl());
 
         String cancelledAtLabel = null;
-        if (cancelledAt != null) {
-            ZonedDateTime localCancelled = cancelledAt.atZoneSameInstant(zoneId);
+        if (input.cancelledAt() != null) {
+            ZonedDateTime localCancelled = input.cancelledAt().atZoneSameInstant(zoneId);
             cancelledAtLabel = DATE_TIME_FORMAT.format(localCancelled) + " " + formatZoneLabel(zoneId, localCancelled);
         }
 
@@ -182,7 +255,7 @@ public class EmailTemplateRenderer {
                 locationName,
                 locationAddress,
                 accessibilityNotes,
-                signup.groupSize(),
+                input.groupSize(),
                 preparationNotes,
                 safeManageUrl,
                 cancelledAtLabel,
@@ -215,19 +288,25 @@ public class EmailTemplateRenderer {
     }
 
     @Nullable
-    private static String formatLocationAddress(Location location) {
+    private static String formatLocationAddress(
+            @Nullable String addressLine,
+            @Nullable String city,
+            @Nullable String stateProvince,
+            @Nullable String postalCode,
+            @Nullable String countryCode
+    ) {
         String stateAndZip = Stream.of(
-                        Location.normalizeText(location.stateProvince()),
-                        Location.normalizeText(location.postalCode())
+                        Location.normalizeText(stateProvince),
+                        Location.normalizeText(postalCode)
                 )
                 .filter(Objects::nonNull)
                 .collect(Collectors.joining(" "));
 
         List<String> parts = Stream.of(
-                        Location.normalizeText(location.addressLine()),
-                        Location.normalizeText(location.city()),
+                        Location.normalizeText(addressLine),
+                        Location.normalizeText(city),
                         stateAndZip.isEmpty() ? null : stateAndZip,
-                        Location.normalizeText(location.countryCode())
+                        Location.normalizeText(countryCode)
                 )
                 .filter(Objects::nonNull)
                 .toList();
@@ -237,8 +316,24 @@ public class EmailTemplateRenderer {
 
     private static String buildBookingConfirmedText(BookingEmailView view) {
         StringBuilder sb = new StringBuilder();
+        appendIntroAndDetailsText(sb, view, "Your volunteer spot is confirmed for ");
+        if (view.manageUrl() != null) {
+            sb.append("\nManage or cancel your signup:\n").append(view.manageUrl()).append("\n");
+        }
+        sb.append("\nBrowse more opportunities: ").append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static String buildShiftReminderText(BookingEmailView view) {
+        StringBuilder sb = new StringBuilder();
+        appendIntroAndDetailsText(sb, view, "Just a friendly reminder that you are signed up for ");
+        sb.append("\nBrowse more opportunities: ").append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static void appendIntroAndDetailsText(StringBuilder sb, BookingEmailView view, String leadSentence) {
         sb.append(view.greeting()).append("\n\n");
-        sb.append("Your volunteer spot is confirmed for ")
+        sb.append(leadSentence)
                 .append(view.projectTitle())
                 .append(" with ")
                 .append(view.organizationName())
@@ -254,11 +349,6 @@ public class EmailTemplateRenderer {
         if (view.preparationNotes() != null) {
             sb.append("\nWhat to know before you go:\n").append(view.preparationNotes()).append("\n");
         }
-        if (view.manageUrl() != null) {
-            sb.append("\nManage or cancel your signup:\n").append(view.manageUrl()).append("\n");
-        }
-        sb.append("\nBrowse more opportunities: ").append(view.directoryUrl()).append("\n");
-        return sb.toString();
     }
 
     private static String buildBookingCancelledText(BookingEmailView view) {
@@ -295,5 +385,29 @@ public class EmailTemplateRenderer {
         sb.append("Group size: ")
                 .append(view.groupSize())
                 .append(view.groupSize() == 1 ? " volunteer\n" : " volunteers\n");
+    }
+
+    private record EmailViewInput(
+            @Nullable String guestName,
+            String projectTitle,
+            @Nullable String organizationName,
+            @Nullable String organizationWebsiteUrl,
+            @Nullable String slotTitle,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            boolean virtualShift,
+            @Nullable String locationName,
+            @Nullable String addressLine,
+            @Nullable String city,
+            @Nullable String stateProvince,
+            @Nullable String postalCode,
+            @Nullable String countryCode,
+            @Nullable String timezone,
+            @Nullable String accessibilityNotes,
+            int groupSize,
+            @Nullable String preparationNotes,
+            @Nullable String manageUrl,
+            @Nullable OffsetDateTime cancelledAt
+    ) {
     }
 }

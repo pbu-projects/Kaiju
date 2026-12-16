@@ -212,13 +212,14 @@ class NotificationOutboxRepositorySpec extends BaseControllerSpec {
     }
 
     def "deleteExpiredCompleted removes only old SENT and old terminal FAILED rows"() {
-        given: "old/recent SENT rows, old/recent terminal FAILED rows, and an old retryable FAILED row"
+        given: "old/recent SENT rows, old terminal FAILED rows (max attempts and skipped null-body), and an old retryable FAILED row"
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
         OffsetDateTime cutoff = now.minusDays(30)
 
         UUID oldSentId = insertTracked(nextRetryAt: now)
         UUID recentSentId = insertTracked(nextRetryAt: now)
         UUID oldTerminalId = insertTracked(nextRetryAt: now)
+        UUID oldSkippedId = insertTracked(eventType: NotificationEventType.SHIFT_REMINDER, nextRetryAt: now)
         UUID oldRetryableId = insertTracked(nextRetryAt: now)
 
         def cOldSent = outboxRepository.claimById(oldSentId, now, now.plusMinutes(2), 5).get()
@@ -229,6 +230,9 @@ class NotificationOutboxRepositorySpec extends BaseControllerSpec {
 
         def cOldTerm = outboxRepository.claimById(oldTerminalId, now, now.plusMinutes(2), 5).get()
         outboxRepository.markFailed(oldTerminalId, cOldTerm.lockedUntil(), 5, cutoff.minusDays(1), "Dead", true)
+
+        def cOldSkipped = outboxRepository.claimById(oldSkippedId, now, now.plusMinutes(2), 5).get()
+        outboxRepository.markFailed(oldSkippedId, cOldSkipped.lockedUntil(), 1, cutoff.minusDays(1), "Skipped: ineligible", true)
 
         def cOldRetry = outboxRepository.claimById(oldRetryableId, now, now.plusMinutes(2), 5).get()
         outboxRepository.markFailed(oldRetryableId, cOldRetry.lockedUntil(), 2, cutoff.minusDays(1), "Retry later", false)
@@ -244,11 +248,12 @@ class NotificationOutboxRepositorySpec extends BaseControllerSpec {
         when: "running retention cleanup"
         int deleted = outboxRepository.deleteExpiredCompleted(cutoff, 5)
 
-        then: "only oldSentId and oldTerminalId are deleted"
+        then: "oldSentId, oldTerminalId, and oldSkippedId are deleted while recentSentId and oldRetryableId remain"
         verifyAll {
-            deleted >= 2
+            deleted >= 3
             outboxRepository.findById(oldSentId).isEmpty()
             outboxRepository.findById(oldTerminalId).isEmpty()
+            outboxRepository.findById(oldSkippedId).isEmpty()
             outboxRepository.findById(recentSentId).isPresent()
             outboxRepository.findById(oldRetryableId).isPresent()
         }
