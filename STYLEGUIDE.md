@@ -1,6 +1,6 @@
 # Kaiju Style Guide
 
-Where this guide does not state a specific decision, follow the [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html).
+Where this guide does not state a specific decision, follow the [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html). See [AGENTS.md](AGENTS.md) for a quick contributor index, the [Glossary](docs/glossary.md) for domain terms, and [Architecture Decision Records](docs/adr/README.md) for key design decisions.
 
 ---
 
@@ -13,12 +13,13 @@ Name classes, methods, and files so anyone can tell what they do without opening
   * Only add an interface and a `Default<Name>` class when you need multiple implementations or a clear test boundary. Existing `Default*Service` classes (such as `DefaultUserService` and `DefaultShiftService`) predate this rule and stay for their existing interfaces.
 * **No `Dto`, `Utils`, or `Helper` suffixes:**
   * Name read models and value records after what they represent (`Coordinates`, `CoveringRegion`).
-  * Name HTTP request payloads `<Action><Entity>Request` and place them in `lol.pbu.kaiju.dto` (for example, `CreateUserRequest`, `UpdateUserRoleRequest`). Do not put request payloads in `model/` or name them `*Command`.
+  * Name HTTP request payloads `<Action><Entity>Request` (for example, `CreateUserRequest`, `UpdateUserRoleRequest`), not `*Command`. In the existing layered packages, place them in `lol.pbu.kaiju.dto` instead of `model/`. In new feature packages, keep them inside the feature package.
   * Name utility classes after what they provide (`PageRequests` instead of `PageableUtils`).
-* **Package Boundaries (`dto`, `model`, `validation`):**
+* **Existing Layered Package Boundaries (`dto`, `model`, `validation`):** These locations apply to the existing layered packages, which stay as they are unless a move plan is approved:
   * `lol.pbu.kaiju.dto`: HTTP request and response wire payloads (`*Request`, `*Response`, `*Result`, `Coordinates`).
   * `lol.pbu.kaiju.model`: Domain enums, internal query projections, and read/view models (such as `CoveringRegion`, `RegionCoordinateResolution`, `ProjectSearchCard`, `FeaturedProjectView`).
   * `lol.pbu.kaiju.validation`: Bean Validation contracts, constraint annotations, and validators (such as `ShiftLocation`, `ShiftTimeRange`, `ValidShiftLocation`, `ValidShiftLocationValidator`, `ValidTimeRange`, `ValidTimeRangeValidator`).
+* **Package Layout for New Features:** New features should use feature packages (such as `lol.pbu.kaiju.checkin` or `lol.pbu.kaiju.notification`) and keep their own `Request` and `Response` records, view models, enums, and validators inside the feature package (see [ADR 0001](docs/adr/0001-package-by-feature-for-new-code.md)). Keep helpers [package-private](https://docs.oracle.com/javase/tutorial/java/javaOO/accesscontrol.html) (visible only inside their own package) by default, and add a short `package-info.java` to each new main source package.
 * **Spell out non-obvious abbreviations:**
   * Prefer `IdentityProviderRoleMapper` over `IdpRoleMapper`.
   * Standard, well-known abbreviations are fine when they are clearer (for example, `UsSyncResult`).
