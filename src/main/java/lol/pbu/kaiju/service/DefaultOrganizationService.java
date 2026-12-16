@@ -9,6 +9,7 @@ import jakarta.inject.Singleton;
 import lol.pbu.kaiju.domain.Organization;
 import lol.pbu.kaiju.domain.User;
 import lol.pbu.kaiju.model.VerificationStatus;
+import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.repository.OrganizationRepository;
 import lol.pbu.kaiju.repository.UserRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
@@ -56,17 +57,20 @@ public class DefaultOrganizationService implements OrganizationService {
     private final UserRepository userRepository;
     private final AuthorizationService authorizationService;
     private final AuditService auditService;
+    private final NotificationService notificationService;
 
     public DefaultOrganizationService(
             OrganizationRepository organizationRepository,
             UserRepository userRepository,
             AuthorizationService authorizationService,
-            AuditService auditService
+            AuditService auditService,
+            NotificationService notificationService
     ) {
         this.organizationRepository = organizationRepository;
         this.userRepository = userRepository;
         this.authorizationService = authorizationService;
         this.auditService = auditService;
+        this.notificationService = notificationService;
     }
 
     @Override
@@ -164,6 +168,7 @@ public class DefaultOrganizationService implements OrganizationService {
         Organization updated = existing.withVerificationStatus(newStatus);
         Organization saved = organizationRepository.update(updated);
         auditService.recordOrganizationAudit(saved, actor, currentStatus.name(), newStatus.name(), reason);
+        notificationService.queueOrgEndorsementNotices(saved, currentStatus, newStatus, reason);
         return saved;
     }
 }

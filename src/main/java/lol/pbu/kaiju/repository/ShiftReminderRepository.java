@@ -7,6 +7,7 @@ import jakarta.inject.Singleton;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -17,6 +18,8 @@ import java.util.UUID;
 
 @Singleton
 public class ShiftReminderRepository {
+
+    private static final String AND_PREFIX = "  AND ";
 
     private static final String SELECT_PREFIX_SQL = """
             SELECT ss.id AS signup_id,
@@ -59,14 +62,6 @@ public class ShiftReminderRepository {
               AND COALESCE(u.email, ss.guest_email) ~ E'[^[:space:]\\\\x00-\\\\x1F\\\\x7F]'
             """;
 
-    private static final String NOT_ALREADY_QUEUED_SQL = """
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM notification_outbox no
-                  WHERE no.dedupe_key = 'SHIFT_REMINDER:' || ss.id::text
-              )
-            """;
-
     private static final String FIND_DUE_REMINDERS_FIRST_PAGE_SQL = buildDueRemindersSql(false);
     private static final String FIND_DUE_REMINDERS_NEXT_PAGE_SQL = buildDueRemindersSql(true);
 
@@ -92,7 +87,16 @@ public class ShiftReminderRepository {
     }
 
     public List<UpcomingShiftReminder> findDueReminders(OffsetDateTime now, OffsetDateTime windowEnd, int limit) {
-        return findDueReminders(now, windowEnd, null, null, limit);
+        return findDueReminders(now, windowEnd, Duration.ZERO, null, null, limit);
+    }
+
+    public List<UpcomingShiftReminder> findDueReminders(
+            OffsetDateTime now,
+            OffsetDateTime windowEnd,
+            Duration minBookingLeadTime,
+            int limit
+    ) {
+        return findDueReminders(now, windowEnd, minBookingLeadTime, null, null, limit);
     }
 
     public List<UpcomingShiftReminder> findDueReminders(
@@ -102,8 +106,23 @@ public class ShiftReminderRepository {
             @Nullable UUID afterSignupId,
             int limit
     ) {
+        return findDueReminders(now, windowEnd, Duration.ZERO, afterStartTime, afterSignupId, limit);
+    }
+
+    public List<UpcomingShiftReminder> findDueReminders(
+            OffsetDateTime now,
+            OffsetDateTime windowEnd,
+            Duration minBookingLeadTime,
+            @Nullable OffsetDateTime afterStartTime,
+            @Nullable UUID afterSignupId,
+            int limit
+    ) {
         Objects.requireNonNull(now, "Current timestamp is required.");
         Objects.requireNonNull(windowEnd, "Reminder window end is required.");
+        Objects.requireNonNull(minBookingLeadTime, "Minimum booking lead time is required.");
+        if (minBookingLeadTime.isNegative()) {
+            throw new IllegalArgumentException("minBookingLeadTime must not be negative.");
+        }
         if ((afterStartTime == null) != (afterSignupId == null)) {
             throw new IllegalArgumentException("afterStartTime and afterSignupId must both be provided or both be null.");
         }
@@ -113,14 +132,15 @@ public class ShiftReminderRepository {
         OffsetDateTime utcNow = toUtc(now);
         OffsetDateTime utcWindowEnd = toUtc(windowEnd);
         OffsetDateTime utcAfterStartTime = toUtc(afterStartTime);
+        double minLeadSeconds = minBookingLeadTime.toMillis() / 1000.0d;
         boolean hasCursor = utcAfterStartTime != null;
         String sql = hasCursor ? FIND_DUE_REMINDERS_NEXT_PAGE_SQL : FIND_DUE_REMINDERS_FIRST_PAGE_SQL;
 
         return jdbcOperations.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(sql)) {
                 int idx = 1;
-                idx = bindDueBranchParams(stmt, idx, utcNow, utcWindowEnd, utcAfterStartTime);
-                idx = bindDueBranchParams(stmt, idx, utcNow, utcWindowEnd, utcAfterStartTime);
+                idx = bindDueBranchParams(stmt, idx, utcNow, utcWindowEnd, minLeadSeconds, utcAfterStartTime);
+                idx = bindDueBranchParams(stmt, idx, utcNow, utcWindowEnd, minLeadSeconds, utcAfterStartTime);
                 if (hasCursor) {
                     stmt.setObject(idx++, utcAfterStartTime);
                     stmt.setObject(idx++, utcAfterStartTime);
@@ -171,12 +191,15 @@ public class ShiftReminderRepository {
             int startIdx,
             OffsetDateTime utcNow,
             OffsetDateTime utcWindowEnd,
+            double minLeadSeconds,
             @Nullable OffsetDateTime utcAfterStartTime
     ) throws SQLException {
         int idx = startIdx;
         stmt.setObject(idx++, utcNow);
         stmt.setObject(idx++, utcNow);
         stmt.setObject(idx++, utcWindowEnd);
+        stmt.setDouble(idx++, minLeadSeconds);
+        stmt.setDouble(idx++, minLeadSeconds);
         if (utcAfterStartTime != null) {
             stmt.setObject(idx++, utcAfterStartTime);
         }
@@ -213,7 +236,14 @@ public class ShiftReminderRepository {
                 ? "FROM shift_signups ss\nJOIN shift_slots sl ON sl.id = ss.slot_id\nJOIN shifts s ON s.id = ss.shift_id\n"
                 : "FROM shift_signups ss\nJOIN shifts s ON s.id = ss.shift_id\n";
         String slotPredicate = slotBranch ? "WHERE ss.slot_id IS NOT NULL\n" : "WHERE ss.slot_id IS NULL\n";
-        String cursorFloorPredicate = withCursor ? "  AND " + timeColumn + " >= ?\n" : "";
+        String cursorFloorPredicate = withCursor ? AND_PREFIX + timeColumn + " >= ?\n" : "";
+        String notAlreadyQueuedPredicate = """
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM notification_outbox no
+                      WHERE no.dedupe_key = 'SHIFT_REMINDER:' || ss.id::text || ':' || FLOOR(EXTRACT(EPOCH FROM %s))::bigint::text
+                  )
+                """.formatted(timeColumn);
 
         return SELECT_PREFIX_SQL
                 + slotColumns
@@ -222,10 +252,11 @@ public class ShiftReminderRepository {
                 + COMMON_TAIL_JOINS_SQL
                 + slotPredicate
                 + COMMON_ELIGIBILITY_FILTERS_SQL
-                + "  AND " + timeColumn + " > ?\n"
-                + "  AND " + timeColumn + " <= ?\n"
+                + AND_PREFIX + timeColumn + " > ?\n"
+                + AND_PREFIX + timeColumn + " <= ?\n"
+                + AND_PREFIX + "(? <= 0 OR " + timeColumn + " - ss.created_at >= make_interval(secs => ?))\n"
                 + cursorFloorPredicate
-                + NOT_ALREADY_QUEUED_SQL;
+                + notAlreadyQueuedPredicate;
     }
 
     private static UpcomingShiftReminder mapRow(ResultSet rs) throws SQLException {

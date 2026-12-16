@@ -22,6 +22,7 @@ import lol.pbu.kaiju.model.SignupStatus
 import lol.pbu.kaiju.model.VerificationStatus
 import lol.pbu.kaiju.repository.NewNotificationOutbox
 import lol.pbu.kaiju.repository.NotificationOutboxRepository
+import lol.pbu.kaiju.repository.NotificationRecipientRepository
 import lol.pbu.kaiju.repository.ShiftReminderRepository
 import lol.pbu.kaiju.repository.ShiftSignupRepository
 import lol.pbu.kaiju.repository.ShiftSlotRepository
@@ -64,6 +65,9 @@ class ShiftReminderSpec extends BaseControllerSpec {
 
     @Inject
     NotificationOutboxRepository outboxRepository
+
+    @Inject
+    NotificationRecipientRepository recipientRepository
 
     @Inject
     ShiftSignupRepository shiftSignupRepository
@@ -235,16 +239,19 @@ class ShiftReminderSpec extends BaseControllerSpec {
         trackOutboxForSignup(guestSignup.id())
 
         then: "each recipient receives exactly one reminder email and outbox rows are SENT and scrubbed"
+        List<NotificationOutbox> memberOutbox = []
+        List<NotificationOutbox> guestOutbox = []
         conditions.eventually {
-            recordingSender.sent.count { it.recipientEmail() == member.email() } == 1 &&
-                    recordingSender.sent.count { it.recipientEmail() == guestSignup.guestEmail() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == member.email() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == guestSignup.guestEmail() } == 1
+            memberOutbox = outboxRepository.findBySignupId(memberSignup.id())
+            guestOutbox = outboxRepository.findBySignupId(guestSignup.id())
+            assert memberOutbox.size() == 1 && memberOutbox[0].status() == NotificationStatus.SENT
+            assert guestOutbox.size() == 1 && guestOutbox[0].status() == NotificationStatus.SENT
         }
-        Thread.sleep(150)
 
         def memberEmails = recordingSender.sent.findAll { it.recipientEmail() == member.email() }
         def guestEmails = recordingSender.sent.findAll { it.recipientEmail() == guestSignup.guestEmail() }
-        def memberOutbox = outboxRepository.findBySignupId(memberSignup.id())
-        def guestOutbox = outboxRepository.findBySignupId(guestSignup.id())
 
         verifyAll {
             memberEmails.size() == 1
@@ -262,14 +269,14 @@ class ShiftReminderSpec extends BaseControllerSpec {
 
             memberOutbox.size() == 1
             memberOutbox[0].eventType() == NotificationEventType.SHIFT_REMINDER
-            memberOutbox[0].dedupeKey() == "SHIFT_REMINDER:${memberSignup.id()}"
+            memberOutbox[0].dedupeKey() == "SHIFT_REMINDER:${memberSignup.id()}:${(memberScenario.shift as Shift).startTime().toEpochSecond()}"
             memberOutbox[0].status() == NotificationStatus.SENT
             memberOutbox[0].bodyText() == null
             memberOutbox[0].bodyHtml() == null
 
             guestOutbox.size() == 1
             guestOutbox[0].eventType() == NotificationEventType.SHIFT_REMINDER
-            guestOutbox[0].dedupeKey() == "SHIFT_REMINDER:${guestSignup.id()}"
+            guestOutbox[0].dedupeKey() == "SHIFT_REMINDER:${guestSignup.id()}:${(guestSlotScenario.slot as ShiftSlot).startTime().toEpochSecond()}"
             guestOutbox[0].status() == NotificationStatus.SENT
             guestOutbox[0].bodyText() == null
             guestOutbox[0].bodyHtml() == null
@@ -336,7 +343,7 @@ class ShiftReminderSpec extends BaseControllerSpec {
         trackOutboxForSignup(signup.id())
         conditions.eventually {
             def rows = outboxRepository.findBySignupId(signup.id())
-            rows.size() == 1 && rows[0].status() == NotificationStatus.FAILED && rows[0].attemptCount() == 1
+            assert rows.size() == 1 && rows[0].status() == NotificationStatus.FAILED && rows[0].attemptCount() == 1
         }
         NotificationOutbox failedRow = outboxRepository.findBySignupId(signup.id()).first()
 
@@ -371,6 +378,7 @@ class ShiftReminderSpec extends BaseControllerSpec {
         "org is expired"                        | { OffsetDateTime t -> [guest: false, shiftStart: t.plusHours(6)] }                       | { ShiftReminderSpec s, ShiftSignup su, Shift sh, ShiftSlot sl, Project p, Organization o, User u, OffsetDateTime t -> s.expireOrganization(o.id(), t.minusMinutes(1)) } as Closure
         "user is deleted"                       | { OffsetDateTime t -> [guest: false, shiftStart: t.plusHours(6)] }                       | { ShiftReminderSpec s, ShiftSignup su, Shift sh, ShiftSlot sl, Project p, Organization o, User u, OffsetDateTime t -> s.markUserDeleted(u.id(), t) } as Closure
         "shift postponed past reminderLeadTime" | { OffsetDateTime t -> [guest: false, shiftStart: t.plusHours(6)] }                       | { ShiftReminderSpec s, ShiftSignup su, Shift sh, ShiftSlot sl, Project p, Organization o, User u, OffsetDateTime t -> s.executeSql("UPDATE shifts SET start_time = ?, end_time = ? WHERE id = ?", t.plusHours(30), t.plusHours(33), sh.id()) } as Closure
+        "shift rescheduled within lead time"    | { OffsetDateTime t -> [guest: false, shiftStart: t.plusHours(6)] }                       | { ShiftReminderSpec s, ShiftSignup su, Shift sh, ShiftSlot sl, Project p, Organization o, User u, OffsetDateTime t -> s.executeSql("UPDATE shifts SET start_time = ?, end_time = ? WHERE id = ?", t.plusHours(10), t.plusHours(13), sh.id()) } as Closure
     }
 
     def "re-renders shift reminder from fresh data on retry when details change within lead time"() {
@@ -392,7 +400,7 @@ class ShiftReminderSpec extends BaseControllerSpec {
         trackOutboxForSignup(signup.id())
         conditions.eventually {
             def rows = outboxRepository.findBySignupId(signup.id())
-            rows.size() == 1 && rows[0].status() == NotificationStatus.FAILED
+            assert rows.size() == 1 && rows[0].status() == NotificationStatus.FAILED
         }
         NotificationOutbox failedRow = outboxRepository.findBySignupId(signup.id()).first()
 
@@ -429,11 +437,12 @@ class ShiftReminderSpec extends BaseControllerSpec {
         trackOutboxForSignup(signup.id())
 
         then: "ON CONFLICT DO NOTHING ensures exactly one outbox row and one email sent"
+        List<NotificationOutbox> outboxRows = []
         conditions.eventually {
-            recordingSender.sent.count { it.recipientEmail() == user.email() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == user.email() } == 1
+            outboxRows = outboxRepository.findBySignupId(signup.id())
+            assert outboxRows.size() == 1 && outboxRows[0].status() == NotificationStatus.SENT
         }
-        Thread.sleep(150)
-        def outboxRows = outboxRepository.findBySignupId(signup.id())
         verifyAll {
             recordingSender.sent.count { it.recipientEmail() == user.email() } == 1
             outboxRows.size() == 1
@@ -536,8 +545,7 @@ class ShiftReminderSpec extends BaseControllerSpec {
         ShiftSignup poisonSignup = scenarios[1].signup as ShiftSignup
         NotificationService failingForOne = new NotificationService(
                 notificationProperties,
-                outboxRepository,
-                shiftReminderRepository,
+                new NotificationRepositories(outboxRepository, recipientRepository, shiftReminderRepository),
                 templateRenderer,
                 recordingSender,
                 Stub(ApplicationEventPublisher),
@@ -612,14 +620,14 @@ class ShiftReminderSpec extends BaseControllerSpec {
                 Duration.ofSeconds(30),
                 Duration.ofHours(24),
                 Duration.ofHours(24),
+                Duration.ofHours(2),
                 Duration.ofMinutes(15),
                 30,
                 SmtpProperties.defaults()
         )
         def disabledService = new NotificationService(
                 disabledProperties,
-                outboxRepository,
-                shiftReminderRepository,
+                new NotificationRepositories(outboxRepository, recipientRepository, shiftReminderRepository),
                 templateRenderer,
                 recordingSender,
                 Stub(ApplicationEventPublisher),
@@ -686,6 +694,91 @@ class ShiftReminderSpec extends BaseControllerSpec {
             bodyHtml() == null
             lastError() == "Skipped: signup is no longer eligible for reminder"
             recordingSender.sent.every { it.recipientEmail() != recipient }
+        }
+    }
+
+    def "skips last-minute bookings within reminderMinBookingLeadTime buffer"() {
+        given: "a last-minute signup created 90m before start and an earlier signup created 3h before start"
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+        def lastMinuteShiftScenario = createReminderScenario(guest: false, shiftStart: now.plusMinutes(90))
+        def lastMinuteSlotScenario = createReminderScenario(
+                guest: true,
+                shiftStart: now.plusMinutes(60),
+                slotStart: now.plusMinutes(90)
+        )
+        def eligibleScenario = createReminderScenario(guest: false, shiftStart: now.plusHours(3))
+
+        ShiftSignup lastMinuteShiftSignup = lastMinuteShiftScenario.signup as ShiftSignup
+        ShiftSignup lastMinuteSlotSignup = lastMinuteSlotScenario.signup as ShiftSignup
+        ShiftSignup eligibleSignup = eligibleScenario.signup as ShiftSignup
+        User eligibleUser = eligibleScenario.user as User
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "running enqueueDueReminders with the 2h minimum booking lead time"
+        reminderScheduler.enqueueDueReminders()
+        trackOutboxForSignup(lastMinuteShiftSignup.id())
+        trackOutboxForSignup(lastMinuteSlotSignup.id())
+        trackOutboxForSignup(eligibleSignup.id())
+
+        then: "only the signup created at least 2h before start receives a reminder"
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == eligibleUser.email() } == 1
+            def eligibleOutbox = outboxRepository.findBySignupId(eligibleSignup.id())
+            assert eligibleOutbox.size() == 1 && eligibleOutbox[0].status() == NotificationStatus.SENT
+        }
+        verifyAll {
+            outboxRepository.findBySignupId(lastMinuteShiftSignup.id()).isEmpty()
+            outboxRepository.findBySignupId(lastMinuteSlotSignup.id()).isEmpty()
+            outboxRepository.findBySignupId(eligibleSignup.id()).size() == 1
+            recordingSender.sent.every { it.recipientEmail() != (lastMinuteShiftScenario.user as User).email() }
+            recordingSender.sent.every { it.recipientEmail() != lastMinuteSlotSignup.guestEmail() }
+        }
+    }
+
+    def "sends a new reminder when a shift is rescheduled to a new start time"() {
+        given: "a signup whose initial shift reminder was already sent"
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+        OffsetDateTime initialStart = now.plusHours(6)
+        def created = createReminderScenario(guest: false, shiftStart: initialStart)
+        Shift shift = created.shift as Shift
+        ShiftSignup signup = created.signup as ShiftSignup
+        User user = created.user as User
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        reminderScheduler.enqueueDueReminders()
+        trackOutboxForSignup(signup.id())
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == user.email() } == 1
+            def initialOutbox = outboxRepository.findBySignupId(signup.id())
+            assert initialOutbox.size() == 1 && initialOutbox[0].status() == NotificationStatus.SENT
+        }
+
+        when: "the shift is rescheduled to a new start time inside the reminder window and scheduler runs again"
+        OffsetDateTime rescheduledStart = now.plusHours(10)
+        executeSql(
+                "UPDATE shifts SET start_time = ?, end_time = ? WHERE id = ?",
+                rescheduledStart,
+                rescheduledStart.plusHours(3),
+                shift.id()
+        )
+        reminderScheduler.enqueueDueReminders()
+        trackOutboxForSignup(signup.id())
+
+        then: "a second reminder is queued and delivered with the new start time dedupe key"
+        List<NotificationOutbox> outboxRows = []
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == user.email() } == 2
+            outboxRows = outboxRepository.findBySignupId(signup.id())
+            assert outboxRows.size() == 2
+            assert outboxRows.every { it.status() == NotificationStatus.SENT }
+        }
+        verifyAll {
+            outboxRows.size() == 2
+            outboxRows*.dedupeKey() as Set == [
+                    "SHIFT_REMINDER:${signup.id()}:${initialStart.toEpochSecond()}",
+                    "SHIFT_REMINDER:${signup.id()}:${rescheduledStart.toEpochSecond()}"
+            ] as Set
+            outboxRows.every { it.status() == NotificationStatus.SENT }
         }
     }
 

@@ -27,6 +27,7 @@ import lol.pbu.kaiju.model.ProjectType
 import lol.pbu.kaiju.model.ShiftView
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
+import lol.pbu.kaiju.notification.NotificationService
 import lol.pbu.kaiju.repository.AdministrativeRegionRepository
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
@@ -70,6 +71,9 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
 
     @Inject
     UserRepository userRepository
+
+    @Inject
+    NotificationService notificationService
 
     def "ManagingRegion | rejects creation when managing region does not exist"() {
         given: "an organization and creator user"
@@ -294,6 +298,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 unitRelationService,
                 unitAccessService,
                 mockAudit,
+                notificationService,
                 mockTxOps
         )
 

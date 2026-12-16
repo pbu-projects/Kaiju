@@ -23,6 +23,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.domain.AdministrativeRegion;
 import lol.pbu.kaiju.domain.Boundary;
 import lol.pbu.kaiju.domain.Location;
@@ -248,9 +249,13 @@ public class ProjectController {
      * Deletes a project by its ID after validating that it exists.
      */
     @Delete("/{id}")
-    public void deleteProject(@PathVariable UUID id, Principal principal) {
+    public void deleteProject(
+            @PathVariable UUID id,
+            @Nullable @Size(max = 2000) @QueryValue String message,
+            Principal principal
+    ) {
         UUID userId = UUID.fromString(principal.getName());
-        projectService.deleteProject(id, userId);
+        projectService.deleteProject(id, userId, message);
     }
 
     /**

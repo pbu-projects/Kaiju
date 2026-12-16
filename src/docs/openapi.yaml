@@ -1151,6 +1151,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: message
+        in: query
+        explode: false
+        schema:
+          maxLength: 2000
+          type: string
+          nullable: true
       responses:
         "200":
           description: deleteProject 200 response

@@ -29,6 +29,7 @@ class SmtpEmailSenderSpec extends Specification {
                 Duration.ofSeconds(30),
                 Duration.ofHours(24),
                 Duration.ofHours(24),
+                Duration.ofHours(2),
                 Duration.ofMinutes(15),
                 30,
                 new SmtpProperties("127.0.0.1", port, user, pass, auth, false, 1500, 1500, 1500)
@@ -121,6 +122,7 @@ class SmtpEmailSenderSpec extends Specification {
                 Duration.ofSeconds(30),
                 Duration.ofHours(24),
                 Duration.ofHours(24),
+                Duration.ofHours(2),
                 Duration.ofMinutes(15),
                 30,
                 new SmtpProperties("smtp.example.org", 587, null, null, false, true, 5000, 10000, 10000)

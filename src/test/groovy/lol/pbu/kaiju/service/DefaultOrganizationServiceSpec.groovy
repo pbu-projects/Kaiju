@@ -11,6 +11,7 @@ import lol.pbu.kaiju.domain.Organization
 import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.model.VerificationStatus
+import lol.pbu.kaiju.notification.NotificationService
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
 import lol.pbu.kaiju.repository.OrganizationRepository
@@ -32,6 +33,9 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
     @Inject
     OrganizationRepository organizationRepository
+
+    @Inject
+    NotificationService notificationService
 
     @Unroll
     def "createOrganization fails with #expectedStatus when #scenario"() {
@@ -255,7 +259,13 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 new GeometryFactory()
         )
         AuditService mockAudit = Mock(AuditService)
-        DefaultOrganizationService unitService = new DefaultOrganizationService(mockOrgRepo, mockUserRepo, unitAuth, mockAudit)
+        DefaultOrganizationService unitService = new DefaultOrganizationService(
+                mockOrgRepo,
+                mockUserRepo,
+                unitAuth,
+                mockAudit,
+                notificationService
+        )
 
         UUID actorId = UUID.randomUUID()
         UUID orgId = UUID.randomUUID()

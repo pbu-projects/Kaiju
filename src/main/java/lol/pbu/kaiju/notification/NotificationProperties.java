@@ -25,6 +25,7 @@ public record NotificationProperties(
         @Bindable(defaultValue = "30s") Duration retryPollInterval,
         @Bindable(defaultValue = "24h") Duration cleanupInterval,
         @Bindable(defaultValue = "24h") Duration reminderLeadTime,
+        @Bindable(defaultValue = "2h") Duration reminderMinBookingLeadTime,
         @Bindable(defaultValue = "15m") Duration reminderPollInterval,
         @Bindable(defaultValue = "30") int retentionDays,
         SmtpProperties smtp
@@ -42,20 +43,22 @@ public record NotificationProperties(
         retryPollInterval = retryPollInterval != null ? retryPollInterval : Duration.ofSeconds(30);
         cleanupInterval = cleanupInterval != null ? cleanupInterval : Duration.ofHours(24);
         reminderLeadTime = reminderLeadTime != null ? reminderLeadTime : Duration.ofHours(24);
+        reminderMinBookingLeadTime = reminderMinBookingLeadTime != null ? reminderMinBookingLeadTime : Duration.ofHours(2);
         reminderPollInterval = reminderPollInterval != null ? reminderPollInterval : Duration.ofMinutes(15);
         smtp = smtp != null ? smtp : SmtpProperties.defaults();
 
         if (enabled) {
-            validateEnabledConfig(
-                    fromAddress,
-                    publicBaseUrl,
+            validateFromAddress(fromAddress);
+            validatePublicBaseUrl(publicBaseUrl);
+            validateTimingAndRetryConfig(
                     maxAttempts,
                     leaseDuration,
                     maxConcurrentSends,
                     reminderLeadTime,
-                    retentionDays,
-                    smtp
+                    reminderMinBookingLeadTime,
+                    retentionDays
             );
+            validateSmtpConfig(smtp);
         }
     }
 
@@ -68,18 +71,14 @@ public record NotificationProperties(
         return publicBaseUrl + "/projects";
     }
 
-    private static void validateEnabledConfig(
-            String fromAddress,
-            String publicBaseUrl,
+    private static void validateTimingAndRetryConfig(
             int maxAttempts,
             Duration leaseDuration,
             int maxConcurrentSends,
             Duration reminderLeadTime,
-            int retentionDays,
-            SmtpProperties smtp
+            Duration reminderMinBookingLeadTime,
+            int retentionDays
     ) {
-        validateFromAddress(fromAddress);
-        validatePublicBaseUrl(publicBaseUrl);
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("kaiju.notifications.max-attempts must be at least 1.");
         }
@@ -89,9 +88,18 @@ public record NotificationProperties(
         if (maxConcurrentSends < 1) {
             throw new IllegalArgumentException("kaiju.notifications.max-concurrent-sends must be at least 1.");
         }
+        if (reminderMinBookingLeadTime.isNegative()
+                || reminderMinBookingLeadTime.compareTo(reminderLeadTime) >= 0) {
+            throw new IllegalArgumentException(
+                    "kaiju.notifications.reminder-min-booking-lead-time must be non-negative and less than reminder-lead-time."
+            );
+        }
         if (retentionDays < 1 || Duration.ofDays(retentionDays).compareTo(reminderLeadTime) <= 0) {
             throw new IllegalArgumentException("kaiju.notifications.retention-days must exceed reminder-lead-time.");
         }
+    }
+
+    private static void validateSmtpConfig(SmtpProperties smtp) {
         if (smtp.host() == null) {
             throw new IllegalArgumentException("kaiju.notifications.smtp.host is required when notifications are enabled.");
         }

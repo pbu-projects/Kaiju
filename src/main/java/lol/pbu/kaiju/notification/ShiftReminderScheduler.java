@@ -68,6 +68,7 @@ public class ShiftReminderScheduler {
             List<UpcomingShiftReminder> dueReminders = shiftReminderRepository.findDueReminders(
                     now,
                     windowEnd,
+                    properties.reminderMinBookingLeadTime(),
                     afterStartTime,
                     afterSignupId,
                     batchSize

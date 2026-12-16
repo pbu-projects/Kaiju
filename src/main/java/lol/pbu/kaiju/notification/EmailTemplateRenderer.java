@@ -1,7 +1,12 @@
 package lol.pbu.kaiju.notification;
 
+import gg.jte.html.HtmlTemplateOutput;
 import gg.jte.generated.precompiled.emails.JtebookingcancelledGenerated;
 import gg.jte.generated.precompiled.emails.JtebookingconfirmedGenerated;
+import gg.jte.generated.precompiled.emails.JteorgendorsementupdatedGenerated;
+import gg.jte.generated.precompiled.emails.JteorganizersignupalertGenerated;
+import gg.jte.generated.precompiled.emails.JteprojectcancelledGenerated;
+import gg.jte.generated.precompiled.emails.JtereviewassignedGenerated;
 import gg.jte.generated.precompiled.emails.JteshiftreminderGenerated;
 import gg.jte.html.OwaspHtmlTemplateOutput;
 import gg.jte.output.StringOutput;
@@ -13,6 +18,9 @@ import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.domain.ShiftSlot;
+import lol.pbu.kaiju.domain.User;
+import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.model.VerificationStatus;
 import lol.pbu.kaiju.repository.UpcomingShiftReminder;
 
 import java.net.URI;
@@ -25,6 +33,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -35,11 +44,16 @@ public class EmailTemplateRenderer {
     static final int MAX_SUBJECT_LENGTH = 255;
 
     private static final Pattern CONTROL_CHARS = Pattern.compile("[\\u0000-\\u001F\\u007F]+");
+    private static final Pattern BODY_CONTROL_CHARS = Pattern.compile("[\\u0000-\\u0009\\u000B-\\u001F\\u007F]+");
     private static final Pattern WHITESPACE_RUNS = Pattern.compile("\\s{2,}");
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US);
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
     private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy, h:mm a", Locale.US);
     private static final DateTimeFormatter ZONE_FORMAT = DateTimeFormatter.ofPattern("z", Locale.US);
+    private static final String DEFAULT_GREETING_PARAGRAPH = "Hello,\n\n";
+    private static final String VIEW_DIRECTORY_PREFIX = "\nView project directory: ";
+    private static final String DEFAULT_LOCATION_NAME = "Site location";
+    private static final String WITH_SEPARATOR = " with ";
 
     private final NotificationProperties properties;
 
@@ -52,9 +66,12 @@ public class EmailTemplateRenderer {
         BookingEmailView view = buildView(signup, manageUrl, null);
         String subject = buildSubject("Booking confirmed: ", view.projectTitle());
         String bodyText = buildBookingConfirmedText(view);
-        StringOutput htmlOutput = new StringOutput();
-        JtebookingconfirmedGenerated.render(new OwaspHtmlTemplateOutput(htmlOutput), null, view);
-        return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
+        return renderHtmlMessage(
+                recipientEmail,
+                subject,
+                bodyText,
+                output -> JtebookingconfirmedGenerated.render(output, null, view)
+        );
     }
 
     public EmailMessage renderBookingCancellation(ShiftSignup signup) {
@@ -62,23 +79,146 @@ public class EmailTemplateRenderer {
         BookingEmailView view = buildView(signup, null, signup.cancelledAt());
         String subject = buildSubject("Booking cancelled: ", view.projectTitle());
         String bodyText = buildBookingCancelledText(view);
-        StringOutput htmlOutput = new StringOutput();
-        JtebookingcancelledGenerated.render(new OwaspHtmlTemplateOutput(htmlOutput), null, view);
-        return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
+        return renderHtmlMessage(
+                recipientEmail,
+                subject,
+                bodyText,
+                output -> JtebookingcancelledGenerated.render(output, null, view)
+        );
     }
 
     public EmailMessage renderShiftReminder(UpcomingShiftReminder reminder) {
         Objects.requireNonNull(reminder, "Shift reminder is required.");
-        String recipientEmail = sanitizeHeaderText(reminder.recipientEmail());
-        if (recipientEmail == null) {
-            throw new IllegalArgumentException("Recipient email is required to render shift reminder.");
-        }
+        String recipientEmail = requireRecipientEmail(
+                reminder.recipientEmail(),
+                "Recipient email is required to render shift reminder."
+        );
         BookingEmailView view = buildView(reminder);
         String subject = buildSubject("Shift reminder: ", view.projectTitle());
         String bodyText = buildShiftReminderText(view);
-        StringOutput htmlOutput = new StringOutput();
-        JteshiftreminderGenerated.render(new OwaspHtmlTemplateOutput(htmlOutput), null, view);
-        return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
+        return renderHtmlMessage(
+                recipientEmail,
+                subject,
+                bodyText,
+                output -> JteshiftreminderGenerated.render(output, null, view)
+        );
+    }
+
+    public EmailMessage renderOrganizerSignupAlert(String recipientEmail, ShiftSignup signup) {
+        String safeRecipient = requireRecipientEmail(
+                recipientEmail,
+                "Recipient email is required to render organizer signup alert."
+        );
+        Objects.requireNonNull(signup, "Signup is required.");
+        OrganizerSignupAlertView view = buildOrganizerSignupAlertView(signup);
+        String subject = buildSubject("New volunteer signup: ", view.projectTitle());
+        String bodyText = buildOrganizerSignupAlertText(view);
+        return renderHtmlMessage(
+                safeRecipient,
+                subject,
+                bodyText,
+                output -> JteorganizersignupalertGenerated.render(output, null, view)
+        );
+    }
+
+    public EmailMessage renderProjectCancellation(
+            String recipientEmail,
+            Project project,
+            @Nullable String customMessage
+    ) {
+        String safeRecipient = requireRecipientEmail(
+                recipientEmail,
+                "Recipient email is required to render project cancellation."
+        );
+        Objects.requireNonNull(project, "Project is required.");
+        Organization organization = project.organization();
+        ProjectCancelledView view = new ProjectCancelledView(
+                safeProjectTitle(project.title()),
+                safeOrganizationName(organization != null ? organization.name() : null),
+                sanitizeHttpUrl(organization != null ? organization.websiteUrl() : null),
+                sanitizeBodyText(customMessage),
+                properties.directoryUrl()
+        );
+        String subject = buildSubject("Project cancelled: ", view.projectTitle());
+        String bodyText = buildProjectCancelledText(view);
+        return renderHtmlMessage(
+                safeRecipient,
+                subject,
+                bodyText,
+                output -> JteprojectcancelledGenerated.render(output, null, view)
+        );
+    }
+
+    public EmailMessage renderReviewAssignment(
+            String recipientEmail,
+            Project project,
+            String regionName,
+            boolean reassigned
+    ) {
+        String safeRecipient = requireRecipientEmail(
+                recipientEmail,
+                "Recipient email is required to render review assignment."
+        );
+        Objects.requireNonNull(project, "Project is required.");
+        Organization organization = project.organization();
+        ReviewAssignedView view = new ReviewAssignedView(
+                safeProjectTitle(project.title()),
+                safeOrganizationName(organization != null ? organization.name() : null),
+                Objects.requireNonNullElse(sanitizeHeaderText(regionName), "Assigned Region"),
+                reassigned,
+                formatProjectStatus(project.status()),
+                properties.directoryUrl()
+        );
+        String prefix = reassigned ? "Project review reassigned: " : "Project review assigned: ";
+        String subject = buildSubject(prefix, view.projectTitle());
+        String bodyText = buildReviewAssignedText(view);
+        return renderHtmlMessage(
+                safeRecipient,
+                subject,
+                bodyText,
+                output -> JtereviewassignedGenerated.render(output, null, view)
+        );
+    }
+
+    public EmailMessage renderOrgEndorsementUpdate(
+            String recipientEmail,
+            Organization organization,
+            VerificationStatus previousStatus,
+            VerificationStatus newStatus,
+            @Nullable String reason
+    ) {
+        String safeRecipient = requireRecipientEmail(
+                recipientEmail,
+                "Recipient email is required to render organization endorsement update."
+        );
+        Objects.requireNonNull(organization, "Organization is required.");
+        Objects.requireNonNull(previousStatus, "Previous status is required.");
+        Objects.requireNonNull(newStatus, "New status is required.");
+        OrgEndorsementView view = new OrgEndorsementView(
+                safeOrganizationName(organization.name()),
+                formatVerificationStatus(previousStatus),
+                formatVerificationStatus(newStatus),
+                sanitizeBodyText(reason),
+                properties.directoryUrl()
+        );
+        String subject = buildSubject("Organization endorsement updated: ", view.organizationName());
+        String bodyText = buildOrgEndorsementText(view);
+        return renderHtmlMessage(
+                safeRecipient,
+                subject,
+                bodyText,
+                output -> JteorgendorsementupdatedGenerated.render(output, null, view)
+        );
+    }
+
+    @Nullable
+    public static String sanitizeBodyText(@Nullable String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String normalizedLineEndings = raw.replace("\r\n", "\n").replace('\r', '\n');
+        String cleaned = BODY_CONTROL_CHARS.matcher(normalizedLineEndings).replaceAll(" ").trim();
+        return cleaned.isEmpty() ? null : cleaned;
     }
 
     @Nullable
@@ -190,40 +330,70 @@ public class EmailTemplateRenderer {
         ));
     }
 
+    private OrganizerSignupAlertView buildOrganizerSignupAlertView(ShiftSignup signup) {
+        Shift shift = Objects.requireNonNull(signup.shift(), "Signup shift is required.");
+        ShiftSlot slot = signup.slot();
+        Project project = Objects.requireNonNull(shift.project(), "Shift project is required.");
+        Organization organization = project.organization();
+        Location location = shift.location();
+
+        User user = signup.user();
+        boolean guestSignup = user == null;
+        String volunteerName = guestSignup ? sanitizeHeaderText(signup.guestName()) : null;
+        String volunteerEmail = user == null
+                ? sanitizeHeaderText(signup.guestEmail())
+                : sanitizeHeaderText(user.email());
+
+        OffsetDateTime startTime = slot != null ? slot.startTime() : shift.startTime();
+        OffsetDateTime endTime = slot != null ? slot.endTime() : shift.endTime();
+        ScheduleLabels schedule = formatSchedule(startTime, endTime, location != null ? location.timezone() : null);
+
+        boolean virtualShift = shift.isVirtual() || location == null;
+        String locationName = virtualShift
+                ? null
+                : Objects.requireNonNullElse(Location.normalizeText(location.name()), DEFAULT_LOCATION_NAME);
+        String locationAddress = virtualShift
+                ? null
+                : formatLocationAddress(
+                        location.addressLine(),
+                        location.city(),
+                        location.stateProvince(),
+                        location.postalCode(),
+                        location.countryCode()
+                );
+
+        return new OrganizerSignupAlertView(
+                safeProjectTitle(project.title()),
+                safeOrganizationName(organization != null ? organization.name() : null),
+                volunteerName,
+                volunteerEmail,
+                guestSignup,
+                signup.groupSize(),
+                sanitizeHeaderText(slot != null ? slot.title() : null),
+                schedule.dateRangeLabel(),
+                schedule.timeRangeLabel(),
+                virtualShift,
+                locationName,
+                locationAddress,
+                properties.directoryUrl()
+        );
+    }
+
     private BookingEmailView buildEmailView(EmailViewInput input) {
         String recipientName = sanitizeHeaderText(input.guestName());
         String greeting = recipientName != null ? "Hello " + recipientName + "," : "Hello,";
 
-        String projectTitle = Objects.requireNonNullElse(
-                sanitizeHeaderText(input.projectTitle()),
-                "Volunteer Opportunity"
-        );
-        String orgName = Objects.requireNonNullElse(
-                sanitizeHeaderText(input.organizationName()),
-                "Partner Organization"
-        );
+        String projectTitle = safeProjectTitle(input.projectTitle());
+        String orgName = safeOrganizationName(input.organizationName());
         String orgWebsiteUrl = sanitizeHttpUrl(input.organizationWebsiteUrl());
         String slotTitle = sanitizeHeaderText(input.slotTitle());
 
-        ZoneId zoneId = resolveZoneId(input.timezone());
-        ZonedDateTime localStart = input.startTime().atZoneSameInstant(zoneId);
-        ZonedDateTime localEnd = input.endTime().atZoneSameInstant(zoneId);
-        String zoneLabel = formatZoneLabel(zoneId, localStart);
-
-        String dateRangeLabel;
-        String timeRangeLabel;
-        if (localStart.toLocalDate().equals(localEnd.toLocalDate())) {
-            dateRangeLabel = DATE_FORMAT.format(localStart);
-            timeRangeLabel = TIME_FORMAT.format(localStart) + " - " + TIME_FORMAT.format(localEnd) + " " + zoneLabel;
-        } else {
-            dateRangeLabel = DATE_FORMAT.format(localStart) + " - " + DATE_FORMAT.format(localEnd);
-            timeRangeLabel = DATE_TIME_FORMAT.format(localStart) + " - " + DATE_TIME_FORMAT.format(localEnd) + " " + zoneLabel;
-        }
+        ScheduleLabels schedule = formatSchedule(input.startTime(), input.endTime(), input.timezone());
 
         boolean virtualShift = input.virtualShift();
         String locationName = virtualShift
                 ? null
-                : Objects.requireNonNullElse(Location.normalizeText(input.locationName()), "Site location");
+                : Objects.requireNonNullElse(Location.normalizeText(input.locationName()), DEFAULT_LOCATION_NAME);
         String locationAddress = virtualShift
                 ? null
                 : formatLocationAddress(
@@ -239,8 +409,10 @@ public class EmailTemplateRenderer {
 
         String cancelledAtLabel = null;
         if (input.cancelledAt() != null) {
-            ZonedDateTime localCancelled = input.cancelledAt().atZoneSameInstant(zoneId);
-            cancelledAtLabel = DATE_TIME_FORMAT.format(localCancelled) + " " + formatZoneLabel(zoneId, localCancelled);
+            ZonedDateTime localCancelled = input.cancelledAt().atZoneSameInstant(schedule.zoneId());
+            cancelledAtLabel = DATE_TIME_FORMAT.format(localCancelled)
+                    + " "
+                    + formatZoneLabel(schedule.zoneId(), localCancelled);
         }
 
         return new BookingEmailView(
@@ -249,8 +421,8 @@ public class EmailTemplateRenderer {
                 orgName,
                 orgWebsiteUrl,
                 slotTitle,
-                dateRangeLabel,
-                timeRangeLabel,
+                schedule.dateRangeLabel(),
+                schedule.timeRangeLabel(),
                 virtualShift,
                 locationName,
                 locationAddress,
@@ -263,13 +435,84 @@ public class EmailTemplateRenderer {
         );
     }
 
-    private static String resolveRecipientEmail(ShiftSignup signup) {
-        String rawEmail = signup.user() != null ? signup.user().email() : signup.guestEmail();
+    private static EmailMessage renderHtmlMessage(
+            String recipientEmail,
+            String subject,
+            String bodyText,
+            Consumer<HtmlTemplateOutput> htmlRenderer
+    ) {
+        StringOutput htmlOutput = new StringOutput();
+        htmlRenderer.accept(new OwaspHtmlTemplateOutput(htmlOutput));
+        return new EmailMessage(recipientEmail, subject, bodyText, htmlOutput.toString());
+    }
+
+    private static String requireRecipientEmail(@Nullable String rawEmail, String errorMessage) {
         String sanitized = sanitizeHeaderText(rawEmail);
         if (sanitized == null) {
-            throw new IllegalArgumentException("Recipient email is required to render signup notification.");
+            throw new IllegalArgumentException(errorMessage);
         }
         return sanitized;
+    }
+
+    private static String safeProjectTitle(@Nullable String rawTitle) {
+        return Objects.requireNonNullElse(sanitizeHeaderText(rawTitle), "Volunteer Opportunity");
+    }
+
+    private static String safeOrganizationName(@Nullable String rawName) {
+        return Objects.requireNonNullElse(sanitizeHeaderText(rawName), "Partner Organization");
+    }
+
+    private static ScheduleLabels formatSchedule(
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            @Nullable String rawTimezone
+    ) {
+        ZoneId zoneId = resolveZoneId(rawTimezone);
+        ZonedDateTime localStart = startTime.atZoneSameInstant(zoneId);
+        ZonedDateTime localEnd = endTime.atZoneSameInstant(zoneId);
+        String zoneLabel = formatZoneLabel(zoneId, localStart);
+
+        if (localStart.toLocalDate().equals(localEnd.toLocalDate())) {
+            return new ScheduleLabels(
+                    zoneId,
+                    DATE_FORMAT.format(localStart),
+                    TIME_FORMAT.format(localStart) + " - " + TIME_FORMAT.format(localEnd) + " " + zoneLabel
+            );
+        }
+        return new ScheduleLabels(
+                zoneId,
+                DATE_FORMAT.format(localStart) + " - " + DATE_FORMAT.format(localEnd),
+                DATE_TIME_FORMAT.format(localStart) + " - " + DATE_TIME_FORMAT.format(localEnd) + " " + zoneLabel
+        );
+    }
+
+    private static String formatProjectStatus(@Nullable ProjectStatus status) {
+        if (status == null) {
+            return "Pending";
+        }
+        return switch (status) {
+            case DRAFT -> "Draft";
+            case PENDING -> "Pending";
+            case PENDING_UPDATE -> "Pending Update";
+            case ACTIVE -> "Active";
+            case FLAGGED -> "Flagged";
+            case REJECTED -> "Rejected";
+        };
+    }
+
+    private static String formatVerificationStatus(VerificationStatus status) {
+        return switch (status) {
+            case UNVERIFIED -> "Unverified";
+            case PENDING_REVIEW -> "Pending Review";
+            case VERIFIED -> "Verified";
+            case SUSPENDED -> "Suspended";
+            case REVOKED -> "Revoked";
+        };
+    }
+
+    private static String resolveRecipientEmail(ShiftSignup signup) {
+        String rawEmail = signup.user() != null ? signup.user().email() : signup.guestEmail();
+        return requireRecipientEmail(rawEmail, "Recipient email is required to render signup notification.");
     }
 
     private static String buildSubject(String prefix, String projectTitle) {
@@ -335,14 +578,14 @@ public class EmailTemplateRenderer {
         sb.append(view.greeting()).append("\n\n");
         sb.append(leadSentence)
                 .append(view.projectTitle())
-                .append(" with ")
+                .append(WITH_SEPARATOR)
                 .append(view.organizationName())
                 .append(".\n");
         if (view.organizationWebsiteUrl() != null) {
             sb.append("Organization website: ").append(view.organizationWebsiteUrl()).append("\n");
         }
         sb.append("\n");
-        appendShiftSummaryText(sb, view);
+        appendShiftSummaryText(sb, ShiftSummary.from(view));
         if (view.accessibilityNotes() != null) {
             sb.append("\nAccessibility notes:\n").append(view.accessibilityNotes()).append("\n");
         }
@@ -356,10 +599,10 @@ public class EmailTemplateRenderer {
         sb.append(view.greeting()).append("\n\n");
         sb.append("Your volunteer signup for ")
                 .append(view.projectTitle())
-                .append(" with ")
+                .append(WITH_SEPARATOR)
                 .append(view.organizationName())
                 .append(" has been cancelled.\n\n");
-        appendShiftSummaryText(sb, view);
+        appendShiftSummaryText(sb, ShiftSummary.from(view));
         if (view.cancelledAtLabel() != null) {
             sb.append("Cancelled at: ").append(view.cancelledAtLabel()).append("\n");
         }
@@ -367,24 +610,134 @@ public class EmailTemplateRenderer {
         return sb.toString();
     }
 
-    private static void appendShiftSummaryText(StringBuilder sb, BookingEmailView view) {
-        if (view.slotTitle() != null) {
-            sb.append("Slot: ").append(view.slotTitle()).append("\n");
+    private static String buildOrganizerSignupAlertText(OrganizerSignupAlertView view) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(DEFAULT_GREETING_PARAGRAPH);
+        sb.append("A new ")
+                .append(view.guestSignup() ? "guest" : "registered")
+                .append(" volunteer signup was recorded for ")
+                .append(view.projectTitle())
+                .append(" (")
+                .append(view.organizationName())
+                .append(").\n\n");
+        if (view.volunteerName() != null) {
+            sb.append("Volunteer: ").append(view.volunteerName()).append("\n");
         }
-        sb.append("Date: ").append(view.dateRangeLabel()).append("\n");
-        sb.append("Time: ").append(view.timeRangeLabel()).append("\n");
-        if (view.virtualShift()) {
+        if (view.volunteerEmail() != null) {
+            sb.append("Email: ").append(view.volunteerEmail()).append("\n");
+        }
+        appendShiftSummaryText(sb, ShiftSummary.from(view));
+        sb.append(VIEW_DIRECTORY_PREFIX).append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static String buildProjectCancelledText(ProjectCancelledView view) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(DEFAULT_GREETING_PARAGRAPH);
+        sb.append("The project ")
+                .append(view.projectTitle())
+                .append(WITH_SEPARATOR)
+                .append(view.organizationName())
+                .append(" has been cancelled.\n");
+        if (view.organizationWebsiteUrl() != null) {
+            sb.append("Organization website: ").append(view.organizationWebsiteUrl()).append("\n");
+        }
+        if (view.customMessage() != null) {
+            sb.append("\nMessage from the organizer:\n").append(view.customMessage()).append("\n");
+        }
+        sb.append("\nBrowse volunteer opportunities: ").append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static String buildReviewAssignedText(ReviewAssignedView view) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(DEFAULT_GREETING_PARAGRAPH);
+        sb.append("The project ")
+                .append(view.projectTitle())
+                .append(" has been ")
+                .append(view.reassigned() ? "reassigned" : "assigned")
+                .append(" to ")
+                .append(view.regionName())
+                .append(" for regional review.\n\n");
+        sb.append("Project: ").append(view.projectTitle()).append("\n");
+        sb.append("Organization: ").append(view.organizationName()).append("\n");
+        sb.append("Region: ").append(view.regionName()).append("\n");
+        sb.append("Status: ").append(view.projectStatusLabel()).append("\n");
+        sb.append(VIEW_DIRECTORY_PREFIX).append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static String buildOrgEndorsementText(OrgEndorsementView view) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(DEFAULT_GREETING_PARAGRAPH);
+        sb.append("The endorsement status for ")
+                .append(view.organizationName())
+                .append(" has been updated.\n\n");
+        sb.append("Organization: ").append(view.organizationName()).append("\n");
+        sb.append("Previous status: ").append(view.previousStatusLabel()).append("\n");
+        sb.append("New status: ").append(view.newStatusLabel()).append("\n");
+        if (view.reason() != null) {
+            sb.append("\nNotes:\n").append(view.reason()).append("\n");
+        }
+        sb.append(VIEW_DIRECTORY_PREFIX).append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static void appendShiftSummaryText(StringBuilder sb, ShiftSummary summary) {
+        if (summary.slotTitle() != null) {
+            sb.append("Slot: ").append(summary.slotTitle()).append("\n");
+        }
+        sb.append("Date: ").append(summary.dateRangeLabel()).append("\n");
+        sb.append("Time: ").append(summary.timeRangeLabel()).append("\n");
+        if (summary.virtualShift()) {
             sb.append("Where: Virtual / Remote\n");
         } else {
-            sb.append("Where: ").append(Objects.requireNonNullElse(view.locationName(), "Site location"));
-            if (view.locationAddress() != null) {
-                sb.append(" - ").append(view.locationAddress());
+            sb.append("Where: ").append(Objects.requireNonNullElse(summary.locationName(), DEFAULT_LOCATION_NAME));
+            if (summary.locationAddress() != null) {
+                sb.append(" - ").append(summary.locationAddress());
             }
             sb.append("\n");
         }
         sb.append("Group size: ")
-                .append(view.groupSize())
-                .append(view.groupSize() == 1 ? " volunteer\n" : " volunteers\n");
+                .append(summary.groupSize())
+                .append(summary.groupSize() == 1 ? " volunteer\n" : " volunteers\n");
+    }
+
+    private record ShiftSummary(
+            @Nullable String slotTitle,
+            String dateRangeLabel,
+            String timeRangeLabel,
+            boolean virtualShift,
+            @Nullable String locationName,
+            @Nullable String locationAddress,
+            int groupSize
+    ) {
+        private static ShiftSummary from(BookingEmailView view) {
+            return new ShiftSummary(
+                    view.slotTitle(),
+                    view.dateRangeLabel(),
+                    view.timeRangeLabel(),
+                    view.virtualShift(),
+                    view.locationName(),
+                    view.locationAddress(),
+                    view.groupSize()
+            );
+        }
+
+        private static ShiftSummary from(OrganizerSignupAlertView view) {
+            return new ShiftSummary(
+                    view.slotTitle(),
+                    view.dateRangeLabel(),
+                    view.timeRangeLabel(),
+                    view.virtualShift(),
+                    view.locationName(),
+                    view.locationAddress(),
+                    view.groupSize()
+            );
+        }
+    }
+
+    private record ScheduleLabels(ZoneId zoneId, String dateRangeLabel, String timeRangeLabel) {
     }
 
     private record EmailViewInput(

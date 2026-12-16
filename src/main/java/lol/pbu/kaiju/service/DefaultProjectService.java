@@ -21,6 +21,7 @@ import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectSearchFilters;
 import lol.pbu.kaiju.model.ProjectStatus;
+import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.repository.ProjectRepository;
 import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.service.ProjectRelationService.PreparedRelations;
@@ -41,6 +42,7 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -58,6 +60,7 @@ public class DefaultProjectService implements ProjectService {
     private static final int MAX_AUTO_SLUG_ATTEMPTS = 5;
     private static final int RANDOM_SLUG_RETRY_THRESHOLD = 2;
     private static final int MAX_IMAGE_URL_LENGTH = 500;
+    private static final int MAX_CANCELLATION_MESSAGE_LENGTH = 2000;
     private static final Pattern DNS_LABEL_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
     private static final Pattern TLD_PATTERN = Pattern.compile("^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$");
 
@@ -66,6 +69,7 @@ public class DefaultProjectService implements ProjectService {
     private final ProjectRelationService projectRelationService;
     private final ProjectAccessService projectAccessService;
     private final AuditService auditService;
+    private final NotificationService notificationService;
     private final TransactionOperations<Connection> transactionOperations;
 
     public DefaultProjectService(
@@ -74,6 +78,7 @@ public class DefaultProjectService implements ProjectService {
             ProjectRelationService projectRelationService,
             ProjectAccessService projectAccessService,
             AuditService auditService,
+            NotificationService notificationService,
             TransactionOperations<Connection> transactionOperations
     ) {
         this.projectRepository = projectRepository;
@@ -81,6 +86,7 @@ public class DefaultProjectService implements ProjectService {
         this.projectRelationService = projectRelationService;
         this.projectAccessService = projectAccessService;
         this.auditService = auditService;
+        this.notificationService = notificationService;
         this.transactionOperations = transactionOperations;
     }
 
@@ -246,6 +252,9 @@ public class DefaultProjectService implements ProjectService {
                 .withBoundaries(synced.boundaries())
                 .withContributions(synced.contributions());
         auditService.recordProjectAudit(created, actor, AuditAction.CREATED);
+        if (created.managingRegion() != null && created.status() == ProjectStatus.PENDING) {
+            notificationService.queueReviewAssignmentNotices(created, created.managingRegion(), false);
+        }
         return created;
     }
 
@@ -317,6 +326,7 @@ public class DefaultProjectService implements ProjectService {
         }
 
         auditService.recordProjectAudit(updated, actor, AuditAction.EDITED);
+        queueReviewNoticeIfAssigned(existing, updated);
         return updated;
     }
 
@@ -505,9 +515,43 @@ public class DefaultProjectService implements ProjectService {
         return first == 0 || (first == 100 && (second & 0xc0) == 64);
     }
 
+    private void queueReviewNoticeIfAssigned(Project existing, Project updated) {
+        if (updated.managingRegion() == null || !isPendingStatus(updated.status())) {
+            return;
+        }
+        UUID existingRegionId = existing.managingRegion() != null ? existing.managingRegion().id() : null;
+        UUID updatedRegionId = updated.managingRegion().id();
+        boolean regionChanged = !Objects.equals(existingRegionId, updatedRegionId);
+        boolean existingPending = isPendingStatus(existing.status());
+        boolean reassigned = existingPending && existingRegionId != null && regionChanged;
+        if (regionChanged || !existingPending) {
+            notificationService.queueReviewAssignmentNotices(updated, updated.managingRegion(), reassigned);
+        }
+    }
+
+    private static boolean isPendingStatus(@Nullable ProjectStatus status) {
+        return status == ProjectStatus.PENDING || status == ProjectStatus.PENDING_UPDATE;
+    }
+
     @Override
     @Transactional
     public void deleteProject(@NonNull UUID id, @NonNull UUID actorUserId) {
+        deleteProject(id, actorUserId, null);
+    }
+
+    @Override
+    @Transactional
+    public void deleteProject(
+            @NonNull UUID id,
+            @NonNull UUID actorUserId,
+            @Nullable String cancellationMessage
+    ) {
+        if (cancellationMessage != null && cancellationMessage.length() > MAX_CANCELLATION_MESSAGE_LENGTH) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Cancellation message must be at most " + MAX_CANCELLATION_MESSAGE_LENGTH + " characters"
+            );
+        }
         User actor = projectAccessService.requireActor(actorUserId);
         Project existing = projectAccessService.requireModifiableProject(
                 projectRepository.findById(id).orElse(null),
@@ -520,6 +564,7 @@ public class DefaultProjectService implements ProjectService {
         );
 
         auditService.recordProjectAudit(deleted, actor, AuditAction.EDITED);
+        notificationService.queueProjectCancellationNotices(deleted, cancellationMessage);
     }
 
     @Override

@@ -6,5 +6,9 @@ import io.micronaut.serde.annotation.Serdeable;
 public enum NotificationEventType {
     BOOKING_CONFIRMED,
     BOOKING_CANCELLED,
-    SHIFT_REMINDER
+    SHIFT_REMINDER,
+    ORGANIZER_SIGNUP_ALERT,
+    PROJECT_CANCELLED,
+    REVIEW_ASSIGNED,
+    ORG_ENDORSEMENT_UPDATED
 }

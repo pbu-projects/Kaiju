@@ -10,26 +10,42 @@ import io.micronaut.transaction.TransactionOperations;
 import io.micronaut.transaction.annotation.TransactionalEventListener;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.domain.AdministrativeRegion;
 import lol.pbu.kaiju.domain.NotificationOutbox;
+import lol.pbu.kaiju.domain.Organization;
+import lol.pbu.kaiju.domain.Project;
+import lol.pbu.kaiju.domain.Shift;
 import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.model.NotificationEventType;
+import lol.pbu.kaiju.model.VerificationStatus;
 import lol.pbu.kaiju.repository.NewNotificationOutbox;
 import lol.pbu.kaiju.repository.NotificationOutboxRepository;
+import lol.pbu.kaiju.repository.NotificationRecipientRepository;
 import lol.pbu.kaiju.repository.ShiftReminderRepository;
 import lol.pbu.kaiju.repository.UpcomingShiftReminder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 @Singleton
 public class NotificationService {
@@ -38,9 +54,11 @@ public class NotificationService {
     private static final Duration BASE_BACKOFF = Duration.ofSeconds(30);
     private static final Duration MAX_BACKOFF = Duration.ofHours(1);
     private static final int MAX_ERROR_LENGTH = 1000;
+    private static final int MAX_DEDUPE_KEY_LENGTH = 255;
 
     private final NotificationProperties properties;
     private final NotificationOutboxRepository outboxRepository;
+    private final NotificationRecipientRepository recipientRepository;
     private final ShiftReminderRepository shiftReminderRepository;
     private final EmailTemplateRenderer templateRenderer;
     private final EmailSender emailSender;
@@ -51,8 +69,7 @@ public class NotificationService {
 
     public NotificationService(
             NotificationProperties properties,
-            NotificationOutboxRepository outboxRepository,
-            ShiftReminderRepository shiftReminderRepository,
+            NotificationRepositories repositories,
             EmailTemplateRenderer templateRenderer,
             EmailSender emailSender,
             ApplicationEventPublisher<NotificationQueuedEvent> eventPublisher,
@@ -60,8 +77,9 @@ public class NotificationService {
             @Named(TaskExecutors.VIRTUAL) ExecutorService virtualExecutor
     ) {
         this.properties = properties;
-        this.outboxRepository = outboxRepository;
-        this.shiftReminderRepository = shiftReminderRepository;
+        this.outboxRepository = repositories.outbox();
+        this.recipientRepository = repositories.recipients();
+        this.shiftReminderRepository = repositories.shiftReminders();
         this.templateRenderer = templateRenderer;
         this.emailSender = emailSender;
         this.eventPublisher = eventPublisher;
@@ -97,8 +115,164 @@ public class NotificationService {
         }
         Objects.requireNonNull(reminder, "Shift reminder is required.");
         EmailMessage message = templateRenderer.renderShiftReminder(reminder);
-        String dedupeKey = reminder.signupId() != null ? "SHIFT_REMINDER:" + reminder.signupId() : null;
+        String dedupeKey = reminder.signupId() != null && reminder.startTime() != null
+                ? "SHIFT_REMINDER:" + reminder.signupId() + ":" + reminder.startTime().toEpochSecond()
+                : null;
         return queueEmail(NotificationEventType.SHIFT_REMINDER, reminder.signupId(), dedupeKey, message).isPresent();
+    }
+
+    public void queueOrganizerSignupAlerts(ShiftSignup signup) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(signup, "Signup is required.");
+        Shift shift = Objects.requireNonNull(signup.shift(), "Signup shift is required.");
+        Project project = Objects.requireNonNull(shift.project(), "Shift project is required.");
+        UUID orgId = project.organization() != null ? project.organization().id() : null;
+        List<String> recipients = recipientRepository.findOrganizerAndSponsorEmails(project.id(), orgId);
+        queueBatch(
+                NotificationEventType.ORGANIZER_SIGNUP_ALERT,
+                signup.id(),
+                recipients,
+                email -> signup.id() != null
+                        ? "ORGANIZER_SIGNUP_ALERT:" + signup.id() + ":" + email.toLowerCase(Locale.ROOT)
+                        : null,
+                email -> templateRenderer.renderOrganizerSignupAlert(email, signup)
+        );
+    }
+
+    public void queueProjectCancellationNotices(Project project, @Nullable String customMessage) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(project, "Project is required.");
+        UUID orgId = project.organization() != null ? project.organization().id() : null;
+        List<String> volunteerEmails = recipientRepository.findProjectVolunteerEmails(project.id());
+        List<String> organizerEmails = recipientRepository.findOrganizerAndSponsorEmails(project.id(), orgId);
+        List<String> recipients = distinctRecipients(Stream.concat(volunteerEmails.stream(), organizerEmails.stream()));
+        queueBatch(
+                NotificationEventType.PROJECT_CANCELLED,
+                null,
+                recipients,
+                email -> project.id() != null
+                        ? "PROJECT_CANCELLED:" + project.id() + ":" + email.toLowerCase(Locale.ROOT)
+                        : null,
+                email -> templateRenderer.renderProjectCancellation(email, project, customMessage)
+        );
+    }
+
+    public void queueReviewAssignmentNotices(
+            Project project,
+            AdministrativeRegion region,
+            boolean reassigned
+    ) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(project, "Project is required.");
+        Objects.requireNonNull(region, "Region is required.");
+        List<String> recipients = recipientRepository.findRegionReviewerEmails(region.id());
+        UUID eventId = UUID.randomUUID();
+        String regionName = Objects.requireNonNullElse(
+                EmailTemplateRenderer.sanitizeHeaderText(region.name()),
+                "Assigned Region"
+        );
+        queueBatch(
+                NotificationEventType.REVIEW_ASSIGNED,
+                null,
+                recipients,
+                email -> project.id() != null && region.id() != null
+                        ? "REVIEW_ASSIGNED:"
+                                + project.id()
+                                + ":"
+                                + region.id()
+                                + ":"
+                                + email.toLowerCase(Locale.ROOT)
+                                + ":"
+                                + eventId
+                        : null,
+                email -> templateRenderer.renderReviewAssignment(email, project, regionName, reassigned)
+        );
+    }
+
+    public void queueOrgEndorsementNotices(
+            Organization organization,
+            VerificationStatus previousStatus,
+            VerificationStatus newStatus,
+            @Nullable String reason
+    ) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(organization, "Organization is required.");
+        Objects.requireNonNull(previousStatus, "Previous status is required.");
+        Objects.requireNonNull(newStatus, "New status is required.");
+        List<String> recipients = recipientRepository.findOrganizationAdminEmails(organization.id());
+        UUID eventId = UUID.randomUUID();
+        queueBatch(
+                NotificationEventType.ORG_ENDORSEMENT_UPDATED,
+                null,
+                recipients,
+                email -> organization.id() != null
+                        ? "ORG_ENDORSEMENT_UPDATED:"
+                                + organization.id()
+                                + ":"
+                                + previousStatus.name()
+                                + ":"
+                                + newStatus.name()
+                                + ":"
+                                + email.toLowerCase(Locale.ROOT)
+                                + ":"
+                                + eventId
+                        : null,
+                email -> templateRenderer.renderOrgEndorsementUpdate(email, organization, previousStatus, newStatus, reason)
+        );
+    }
+
+    private void queueBatch(
+            NotificationEventType eventType,
+            @Nullable UUID signupId,
+            List<String> recipients,
+            Function<String, String> dedupeKeyFn,
+            Function<String, EmailMessage> messageFn
+    ) {
+        if (recipients.isEmpty()) {
+            return;
+        }
+        recipients.forEach(email -> queueEmail(
+                eventType,
+                signupId,
+                capDedupeKey(dedupeKeyFn.apply(email)),
+                messageFn.apply(email)
+        ));
+    }
+
+    private static List<String> distinctRecipients(Stream<String> emails) {
+        Map<String, String> uniqueByLower = new LinkedHashMap<>();
+        emails.map(EmailTemplateRenderer::sanitizeHeaderText)
+                .filter(Objects::nonNull)
+                .forEach(email -> uniqueByLower.putIfAbsent(email.toLowerCase(Locale.ROOT), email));
+        return List.copyOf(uniqueByLower.values());
+    }
+
+    @Nullable
+    private static String capDedupeKey(@Nullable String rawKey) {
+        if (rawKey == null || rawKey.length() <= MAX_DEDUPE_KEY_LENGTH) {
+            return rawKey;
+        }
+        String hash = sha256Hex(rawKey);
+        int prefixLength = MAX_DEDUPE_KEY_LENGTH - hash.length() - 1;
+        return rawKey.substring(0, prefixLength) + ":" + hash;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     public Optional<UUID> queueEmail(
@@ -225,11 +399,28 @@ public class NotificationService {
                 now,
                 now.plus(properties.reminderLeadTime())
         );
-        if (freshReminder.isEmpty()) {
+        if (freshReminder.isEmpty() || isSupersededReminderKey(item.dedupeKey(), freshReminder.get())) {
             skipIneligibleReminder(item, now);
             return null;
         }
         return templateRenderer.renderShiftReminder(freshReminder.get());
+    }
+
+    private static boolean isSupersededReminderKey(@Nullable String dedupeKey, UpcomingShiftReminder reminder) {
+        if (dedupeKey == null || reminder.startTime() == null) {
+            return false;
+        }
+        String prefix = "SHIFT_REMINDER:" + reminder.signupId() + ":";
+        if (!dedupeKey.startsWith(prefix)) {
+            return false;
+        }
+        String suffix = dedupeKey.substring(prefix.length());
+        try {
+            long scheduledEpoch = Long.parseLong(suffix);
+            return scheduledEpoch != reminder.startTime().toEpochSecond();
+        } catch (NumberFormatException _) {
+            return false;
+        }
     }
 
     private void skipIneligibleReminder(NotificationOutbox item, OffsetDateTime now) {

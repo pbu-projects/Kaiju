@@ -123,6 +123,7 @@ public class DefaultSignupService implements SignupService {
         }
         ShiftSignup saved = shiftSignupRepository.save(signup);
         notificationService.queueBookingConfirmation(saved, rawToken);
+        notificationService.queueOrganizerSignupAlerts(saved);
         return new BookingResult(ShiftSignupView.from(saved, rawToken), false);
     }
 

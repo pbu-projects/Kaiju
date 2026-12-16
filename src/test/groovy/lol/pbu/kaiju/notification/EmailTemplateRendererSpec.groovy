@@ -39,6 +39,7 @@ class EmailTemplateRendererSpec extends Specification {
             Duration.ofSeconds(30),
             Duration.ofHours(24),
             Duration.ofHours(24),
+            Duration.ofHours(2),
             Duration.ofMinutes(15),
             30,
             SmtpProperties.defaults()
@@ -287,6 +288,7 @@ class EmailTemplateRendererSpec extends Specification {
                 Duration.ofSeconds(30),
                 Duration.ofHours(24),
                 Duration.ofHours(24),
+                minBookingLeadTime,
                 Duration.ofMinutes(15),
                 retentionDays,
                 new SmtpProperties("smtp.example.org", smtpPort, smtpUser, smtpPass, smtpAuth, false, connectMs, readMs, writeMs)
@@ -296,19 +298,21 @@ class EmailTemplateRendererSpec extends Specification {
         thrown(IllegalArgumentException)
 
         where:
-        scenario                     | fromAddress                             | publicBaseUrl               | retentionDays | smtpPort | smtpAuth | smtpUser | smtpPass | connectMs | readMs | writeMs
-        "invalid fromAddress"        | "not-an-email"                          | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
-        "fromAddress display name"   | "Monster <noreply@volunteer.monster>"   | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
-        "fromAddress with CRLF"      | "noreply@volunteer.monster\r\nBcc: x"   | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
-        "invalid publicBaseUrl"      | "noreply@volunteer.monster"             | "ftp://volunteer.monster"   | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
-        "retentionDays <= lead time" | "noreply@volunteer.monster"             | "https://volunteer.monster" | 1             | 1025     | false    | null     | null     | 5000      | 10000  | 10000
-        "invalid SMTP port 0"        | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 0        | false    | null     | null     | 5000      | 10000  | 10000
-        "invalid SMTP port 70000"    | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 70000    | false    | null     | null     | 5000      | 10000  | 10000
-        "auth missing username"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 587      | true     | null     | "secret" | 5000      | 10000  | 10000
-        "auth missing password"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 587      | true     | "user"   | "   "    | 5000      | 10000  | 10000
-        "non-positive connect timeout" | "noreply@volunteer.monster"           | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 0         | 10000  | 10000
-        "non-positive read timeout"  | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | -1     | 10000
-        "non-positive write timeout" | "noreply@volunteer.monster"             | "https://volunteer.monster" | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 0
+        scenario                     | fromAddress                             | publicBaseUrl               | minBookingLeadTime     | retentionDays | smtpPort | smtpAuth | smtpUser | smtpPass | connectMs | readMs | writeMs
+        "invalid fromAddress"        | "not-an-email"                          | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "fromAddress display name"   | "Monster <noreply@volunteer.monster>"   | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "fromAddress with CRLF"      | "noreply@volunteer.monster\r\nBcc: x"   | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid publicBaseUrl"      | "noreply@volunteer.monster"             | "ftp://volunteer.monster"   | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "negative minBookingLead"    | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofMinutes(-1) | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "minBookingLead >= leadTime" | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(24)   | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "retentionDays <= lead time" | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 1             | 1025     | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid SMTP port 0"        | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 0        | false    | null     | null     | 5000      | 10000  | 10000
+        "invalid SMTP port 70000"    | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 70000    | false    | null     | null     | 5000      | 10000  | 10000
+        "auth missing username"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 587      | true     | null     | "secret" | 5000      | 10000  | 10000
+        "auth missing password"      | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 587      | true     | "user"   | "   "    | 5000      | 10000  | 10000
+        "non-positive connect timeout" | "noreply@volunteer.monster"           | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 0         | 10000  | 10000
+        "non-positive read timeout"  | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | -1     | 10000
+        "non-positive write timeout" | "noreply@volunteer.monster"             | "https://volunteer.monster" | Duration.ofHours(2)    | 30            | 1025     | false    | null     | null     | 5000      | 10000  | 0
     }
 
     def "formats multi-day shifts across dates and defaults blank location name to Site location"() {
@@ -523,6 +527,157 @@ class EmailTemplateRendererSpec extends Specification {
             !bodyHtml().contains("Secret HQ")
             !bodyHtml().contains("999 Hidden Ln")
             !bodyHtml().contains("Freight elevator in back")
+        }
+    }
+
+    def "renders organizer signup alert for guest slot signup and registered shift signup"() {
+        given: "a guest slot signup and a registered user virtual signup"
+        def org = buildOrg("Parks & Rec")
+        def project = buildProject(org, "Park <script>alert(1)</script> Cleanup")
+        def location = buildLocation("America/Denver", "CO", "80203")
+        def shiftStart = OffsetDateTime.of(2026, 7, 15, 15, 0, 0, 0, ZoneOffset.UTC)
+        def shift = new Shift(UUID.randomUUID(), project, false, location, shiftStart, shiftStart.plusHours(4), 10, List.of())
+        def slot = ShiftSlot.forCreation("Morning Setup", shiftStart, shiftStart.plusHours(2), 5, null)
+                .withId(UUID.randomUUID())
+                .withShift(shift)
+        def guestSignup = ShiftSignup.forGuest(shift, slot, "Jordan <img src=x onerror=alert(1)> Lee", "jordan@example.com", 3, null, "hash")
+                .withId(UUID.randomUUID())
+
+        def virtualShift = new Shift(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, List.of())
+        def user = new User(UUID.randomUUID(), "member@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
+        def userSignup = ShiftSignup.forUser(virtualShift, null, user, 1, null).withId(UUID.randomUUID())
+
+        when: "rendering organizer signup alerts"
+        EmailMessage guestAlert = renderer.renderOrganizerSignupAlert("organizer@example.com", guestSignup)
+        EmailMessage userAlert = renderer.renderOrganizerSignupAlert("organizer@example.com", userSignup)
+
+        then: "both render volunteer details, group size, shift/slot times, location, and escape HTML"
+        verifyAll(guestAlert) {
+            recipientEmail() == "organizer@example.com"
+            subject() == "New volunteer signup: Park <script>alert(1)</script> Cleanup"
+            bodyText().contains("Jordan <img src=x onerror=alert(1)> Lee")
+            bodyText().contains("jordan@example.com")
+            bodyText().contains("3 volunteers")
+            bodyText().contains("Slot: Morning Setup")
+            bodyText().contains("9:00 AM - 11:00 AM MDT")
+            bodyText().contains("Denver Hub - 450 Oak Ave, Denver, CO 80203, US")
+            bodyHtml().contains("New volunteer signup")
+            bodyHtml().contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+            bodyHtml().contains("&lt;img src=x onerror=alert(1)&gt;")
+            !bodyHtml().contains("<script>")
+            !bodyHtml().contains("<img ")
+        }
+        verifyAll(userAlert) {
+            recipientEmail() == "organizer@example.com"
+            bodyText().contains("Email: member@example.com")
+            bodyText().contains("1 volunteer\n")
+            bodyText().contains("Where: Virtual / Remote")
+            !bodyText().contains("null")
+            !bodyHtml().contains("null")
+        }
+    }
+
+    def "renders project cancellation notice with and without custom message and escapes XSS"() {
+        given: "a project with an organization and unsafe custom message"
+        def org = buildOrg("City Helpers", "https://cityhelpers.org")
+        def project = buildProject(org, "River Cleanup\r\nX-Header: bad")
+
+        when: "rendering cancellation notices with and without custom message"
+        EmailMessage withMsg = renderer.renderProjectCancellation(
+                "volunteer@example.com",
+                project,
+                "Heavy rain expected.\nPlease join us next week <script>alert(1)</script>."
+        )
+        EmailMessage withoutMsg = renderer.renderProjectCancellation("volunteer@example.com", project, "   ")
+
+        then: "custom message is included when non-blank, sanitized, and XSS-escaped"
+        verifyAll(withMsg) {
+            recipientEmail() == "volunteer@example.com"
+            subject() == "Project cancelled: River Cleanup X-Header: bad"
+            !subject().contains("\r")
+            !subject().contains("\n")
+            bodyText().contains("River Cleanup X-Header: bad")
+            bodyText().contains("Message from the organizer:")
+            bodyText().contains("Heavy rain expected.")
+            bodyText().contains("https://volunteer.monster/projects")
+            bodyHtml().contains("Project cancelled")
+            bodyHtml().contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+            !bodyHtml().contains("<script>")
+        }
+        verifyAll(withoutMsg) {
+            !bodyText().contains("Message from the organizer:")
+            !bodyHtml().contains("Message from the organizer:")
+            !bodyText().contains("null")
+            !bodyHtml().contains("null")
+        }
+    }
+
+    def "renders review assignment and reassignment notices with escaped region and project names"() {
+        given: "a project under review"
+        def org = buildOrg("Metro Care")
+        def project = buildProject(org, "Neighborhood Food Drive")
+
+        when: "rendering initial assignment and reassignment notices"
+        EmailMessage assigned = renderer.renderReviewAssignment("agent@example.com", project, "Front Range <Region>", false)
+        EmailMessage reassigned = renderer.renderReviewAssignment("director@example.com", project, "Western Slope", true)
+
+        then: "subject and body reflect assigned vs reassigned and escape HTML"
+        verifyAll(assigned) {
+            recipientEmail() == "agent@example.com"
+            subject() == "Project review assigned: Neighborhood Food Drive"
+            bodyText().contains("assigned to Front Range <Region> for regional review")
+            bodyText().contains("Organization: Metro Care")
+            bodyHtml().contains("Project review assigned")
+            bodyHtml().contains("Front Range &lt;Region&gt;")
+            !bodyHtml().contains("<Region>")
+        }
+        verifyAll(reassigned) {
+            recipientEmail() == "director@example.com"
+            subject() == "Project review reassigned: Neighborhood Food Drive"
+            bodyText().contains("reassigned to Western Slope for regional review")
+            bodyHtml().contains("Project review reassigned")
+        }
+    }
+
+    def "renders organization endorsement update with and without reason and escapes HTML"() {
+        given: "an organization whose verification status changed"
+        def org = buildOrg("Community Builders <b>Co</b>")
+
+        when: "rendering endorsement updates with and without a reason"
+        EmailMessage withReason = renderer.renderOrgEndorsementUpdate(
+                "admin@example.com",
+                org,
+                VerificationStatus.PENDING_REVIEW,
+                VerificationStatus.VERIFIED,
+                "All 501(c)(3) docs checked <script>bad()</script>."
+        )
+        EmailMessage withoutReason = renderer.renderOrgEndorsementUpdate(
+                "admin@example.com",
+                org,
+                VerificationStatus.VERIFIED,
+                VerificationStatus.SUSPENDED,
+                null
+        )
+
+        then: "status transition and optional reason are rendered and escaped"
+        verifyAll(withReason) {
+            recipientEmail() == "admin@example.com"
+            subject() == "Organization endorsement updated: Community Builders <b>Co</b>"
+            bodyText().contains("Previous status: Pending Review")
+            bodyText().contains("New status: Verified")
+            bodyText().contains("All 501(c)(3) docs checked <script>bad()</script>.")
+            bodyHtml().contains("Organization status updated")
+            bodyHtml().contains("Community Builders &lt;b&gt;Co&lt;/b&gt;")
+            bodyHtml().contains("&lt;script&gt;bad()&lt;/script&gt;")
+            !bodyHtml().contains("<script>")
+        }
+        verifyAll(withoutReason) {
+            bodyText().contains("Previous status: Verified")
+            bodyText().contains("New status: Suspended")
+            !bodyText().contains("Notes:")
+            !bodyHtml().contains("Notes:")
+            !bodyText().contains("null")
+            !bodyHtml().contains("null")
         }
     }
 }

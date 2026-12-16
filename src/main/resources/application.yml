@@ -97,6 +97,7 @@ kaiju:
     retry-poll-interval: ${KAIJU_NOTIFICATIONS_RETRY_POLL_INTERVAL:30s}
     cleanup-interval: ${KAIJU_NOTIFICATIONS_CLEANUP_INTERVAL:24h}
     reminder-lead-time: ${KAIJU_NOTIFICATIONS_REMINDER_LEAD_TIME:24h}
+    reminder-min-booking-lead-time: ${KAIJU_NOTIFICATIONS_REMINDER_MIN_BOOKING_LEAD_TIME:2h}
     reminder-poll-interval: ${KAIJU_NOTIFICATIONS_REMINDER_POLL_INTERVAL:15m}
     retention-days: ${KAIJU_NOTIFICATIONS_RETENTION_DAYS:30}
     smtp:
