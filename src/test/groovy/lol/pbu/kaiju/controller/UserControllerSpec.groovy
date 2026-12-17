@@ -64,7 +64,8 @@ class UserControllerSpec extends BaseControllerSpec {
     private static final Map<String, String> USER_ROW_COUNT_QUERIES = [
             organization_users: "SELECT COUNT(*) FROM organization_users WHERE user_id = ?",
             region_users      : "SELECT COUNT(*) FROM region_users WHERE user_id = ?",
-            project_users     : "SELECT COUNT(*) FROM project_users WHERE user_id = ?"
+            project_users     : "SELECT COUNT(*) FROM project_users WHERE user_id = ?",
+            saved_projects    : "SELECT COUNT(*) FROM saved_projects WHERE user_id = ?"
     ]
 
     private int countRowsForUser(String tableName, UUID userId) {
@@ -365,19 +366,27 @@ class UserControllerSpec extends BaseControllerSpec {
             ps.setObject(2, project.id())
             ps.executeUpdate()
         }
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("INSERT INTO saved_projects (user_id, project_id) VALUES (?, ?)")) {
+            ps.setObject(1, user.id())
+            ps.setObject(2, project.id())
+            ps.executeUpdate()
+        }
+        assert countRowsForUser("saved_projects", user.id()) == 1
 
         when: "the user is deleted via HTTP DELETE"
         def deleteResp = client.exchange(
                 asGlobalAdmin(HttpRequest.DELETE("/users/${user.id()}"), createDbUser("del-actor-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN).id().toString())
         )
 
-        then: "all memberships are deleted, active shift signup is cancelled, and user is soft-deleted"
+        then: "all memberships and saved projects are deleted, active shift signup is cancelled, and user is soft-deleted"
         verifyAll {
             deleteResp.status == HttpStatus.OK
             userRepository.findById(user.id()).get().isDeleted()
             countRowsForUser("organization_users", user.id()) == 0
             countRowsForUser("region_users", user.id()) == 0
             countRowsForUser("project_users", user.id()) == 0
+            countRowsForUser("saved_projects", user.id()) == 0
             findShiftSignupStatus(shift.id(), user.id()) == "CANCELLED"
         }
 

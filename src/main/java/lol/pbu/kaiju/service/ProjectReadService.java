@@ -259,8 +259,10 @@ public class ProjectReadService {
         return new ProjectLocationsView(project.id(), locations, virtualShifts);
     }
 
-    private Page<ProjectSearchCard> hydrateSearchCards(
-            Page<ProjectSearchCardRow> rows,
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<ProjectSearchCard> hydrateSearchCards(
+            @NonNull Page<ProjectSearchCardRow> rows,
             boolean includeCoordinates
     ) {
         if (rows.isEmpty()) {

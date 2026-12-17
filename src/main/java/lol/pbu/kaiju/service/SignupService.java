@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.service;
 
+import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.dto.CreateShiftSignupRequest;
 import lol.pbu.kaiju.model.BookingResult;
 import lol.pbu.kaiju.model.ClaimSignupsResult;
@@ -24,6 +25,9 @@ public interface SignupService {
 
     @NonNull
     ManagedSignupView cancelManagedSignup(@Nullable String token);
+
+    @NonNull
+    ShiftSignup cancelUserSignup(@NonNull UUID signupId, @NonNull UUID actorUserId);
 
     @NonNull
     ClaimSignupsResult claimGuestSignups(@NonNull UUID actorUserId);

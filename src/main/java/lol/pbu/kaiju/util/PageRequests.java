@@ -68,8 +68,16 @@ public final class PageRequests {
         if (pageable == null || pageable.isUnpaged()) {
             return Pageable.from(0, DEFAULT_PAGE_SIZE);
         }
+        if (pageable.getNumber() < 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page number must be at least 0.");
+        }
+        if (pageable.getSize() < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page size must be at least 1.");
+        }
         int cappedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
-        if (!pageable.getSort().getOrderBy().isEmpty() || cappedSize != pageable.getSize()) {
+        if (pageable.getMode() != Pageable.Mode.OFFSET
+                || !pageable.getSort().getOrderBy().isEmpty()
+                || cappedSize != pageable.getSize()) {
             return Pageable.from(pageable.getNumber(), cappedSize);
         }
         return pageable;

@@ -20,6 +20,7 @@ import lol.pbu.kaiju.model.NotificationStatus
 import lol.pbu.kaiju.model.ProjectStatus
 import lol.pbu.kaiju.model.ShiftSignupView
 import lol.pbu.kaiju.model.SignupStatus
+import lol.pbu.kaiju.plan.PersonalPlanView
 import lol.pbu.kaiju.repository.NotificationOutboxRepository
 import spock.util.concurrent.PollingConditions
 
@@ -181,6 +182,59 @@ class SignupNotificationSpec extends BaseControllerSpec {
             !sentToUser[0].bodyHtml().contains("/signups/manage")
             outboxRows.size() == 1
             outboxRows[0].status() == NotificationStatus.SENT
+        }
+    }
+
+    def "cancelling a user signup via personal plan sends cancellation email once"() {
+        given: "a signed-in volunteer with an active shift signup"
+        Shift shift = createPublicShift()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        MutableHttpRequest<Object> bookReq = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+        asStandardUser(bookReq, volunteer.id().toString())
+        HttpResponse<ShiftSignupView> bookResp = client.exchange(bookReq, ShiftSignupView)
+        ShiftSignupView booking = bookResp.body()
+        dataBuilder.trackShiftSignup(booking.id())
+        assert bookResp.status == HttpStatus.CREATED
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+
+        when: "the volunteer cancels the signup twice through POST /users/me/plans/{signupId}/cancel"
+        MutableHttpRequest<Object> firstCancelReq = HttpRequest.POST("/users/me/plans/${booking.id()}/cancel", null)
+        asStandardUser(firstCancelReq, volunteer.id().toString())
+        HttpResponse<PersonalPlanView> firstCancelResp = client.exchange(firstCancelReq, PersonalPlanView)
+
+        MutableHttpRequest<Object> secondCancelReq = HttpRequest.POST("/users/me/plans/${booking.id()}/cancel", null)
+        asStandardUser(secondCancelReq, volunteer.id().toString())
+        HttpResponse<PersonalPlanView> secondCancelResp = client.exchange(secondCancelReq, PersonalPlanView)
+
+        then: "both calls return 200 OK with CANCELLED status and only one BOOKING_CANCELLED email is sent"
+        verifyAll {
+            firstCancelResp.status == HttpStatus.OK
+            firstCancelResp.body().id() == booking.id()
+            firstCancelResp.body().status() == SignupStatus.CANCELLED
+            secondCancelResp.status == HttpStatus.OK
+            secondCancelResp.body().id() == booking.id()
+            secondCancelResp.body().status() == SignupStatus.CANCELLED
+        }
+        conditions.eventually {
+            def rows = outboxRepository.findBySignupId(booking.id())
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 2 &&
+                    rows.size() == 2 &&
+                    rows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
+        }
+        def sentToUser = recordingSender.sent.findAll { it.recipientEmail() == volunteer.email() }
+        def outboxRows = outboxRepository.findBySignupId(booking.id())
+        verifyAll {
+            sentToUser.size() == 2
+            sentToUser[1].subject().startsWith("Booking cancelled: ")
+            sentToUser[1].bodyText().startsWith("Hello,\n")
+            sentToUser[1].bodyText().contains("has been cancelled")
+            outboxRows*.eventType() == [NotificationEventType.BOOKING_CONFIRMED, NotificationEventType.BOOKING_CANCELLED]
+            outboxRows.count { it.eventType() == NotificationEventType.BOOKING_CANCELLED } == 1
+            outboxRows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
         }
     }
 

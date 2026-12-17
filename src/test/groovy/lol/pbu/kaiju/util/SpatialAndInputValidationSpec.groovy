@@ -180,16 +180,51 @@ class SpatialAndInputValidationSpec extends Specification {
         verifyAll(normalized) {
             number == expectedPage
             size == expectedSize
+            mode == Pageable.Mode.OFFSET
             sort.orderBy.isEmpty()
         }
 
         where:
-        scenario           | input                                                      | expectedPage | expectedSize
-        "null"             | null                                                       | 0            | PageRequests.DEFAULT_PAGE_SIZE
-        "unpaged"          | Pageable.unpaged()                                         | 0            | PageRequests.DEFAULT_PAGE_SIZE
-        "oversized"        | Pageable.from(2, 500)                                      | 2            | PageRequests.MAX_PAGE_SIZE
-        "sorted valid"     | Pageable.from(1, 25, Sort.of(Sort.Order.asc("title")))     | 1            | 25
-        "unsorted valid"   | Pageable.from(3, 15)                                       | 3            | 15
+        scenario           | input                                                                                              | expectedPage | expectedSize
+        "null"             | null                                                                                               | 0            | PageRequests.DEFAULT_PAGE_SIZE
+        "unpaged"          | Pageable.unpaged()                                                                                 | 0            | PageRequests.DEFAULT_PAGE_SIZE
+        "oversized"        | Pageable.from(2, 500)                                                                              | 2            | PageRequests.MAX_PAGE_SIZE
+        "sorted valid"     | Pageable.from(1, 25, Sort.of(Sort.Order.asc("title")))                                             | 1            | 25
+        "unsorted valid"   | Pageable.from(3, 15)                                                                               | 3            | 15
+        "cursor next"      | CursoredPageable.from(1, Pageable.Cursor.of("next"), Pageable.Mode.CURSOR_NEXT, 15, Sort.UNSORTED, true) | 1      | 15
+    }
+
+    @Unroll
+    def "normalizePageable rejects invalid #scenario with 400 Bad Request"(
+            String scenario,
+            int invalidPage,
+            int invalidSize,
+            String expectedMessage
+    ) {
+        given: "a pageable with invalid #scenario"
+        Pageable invalidPageable = [
+                getNumber : { invalidPage },
+                getSize   : { invalidSize },
+                isUnpaged : { false },
+                getMode   : { Pageable.Mode.OFFSET },
+                getSort   : { Sort.UNSORTED }
+        ] as Pageable
+
+        when:
+        PageRequests.normalizePageable(invalidPageable)
+
+        then:
+        HttpStatusException ex = thrown(HttpStatusException)
+        verifyAll(ex) {
+            status == HttpStatus.BAD_REQUEST
+            message == expectedMessage
+        }
+
+        where:
+        scenario      | invalidPage | invalidSize | expectedMessage
+        "page < 0"    | -1          | 20          | "Page number must be at least 0."
+        "size < 1"    | 0           | 0           | "Page size must be at least 1."
+        "negative size" | 0         | -5          | "Page size must be at least 1."
     }
 
     @Unroll
