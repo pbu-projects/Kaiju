@@ -1854,6 +1854,109 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClaimSignupsResult"
+  /users/me/plans:
+    get:
+      summary: Lists the signed-in user's volunteer shift signups.
+      description: Lists the signed-in user's volunteer shift signups. Scope `PAST`
+        includes ended shifts or slots as well as non-`REGISTERED` signups.
+      operationId: getPersonalPlans
+      parameters:
+      - name: scope
+        in: query
+        description: "filter scope (`UPCOMING`, `PAST`, or `ALL`), defaulting to `UPCOMING`"
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/PlanScope"
+      - name: pageable
+        in: query
+        description: pagination settings
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: a page of personal plan items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page_PersonalPlanView_"
+  /users/me/plans/{signupId}/cancel:
+    post:
+      summary: Cancels one of the signed-in user's volunteer shift signups.
+      description: Cancels one of the signed-in user's volunteer shift signups.
+      operationId: cancelPersonalPlan
+      parameters:
+      - name: signupId
+        in: path
+        description: the signup ID to cancel
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: the updated personal plan item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalPlanView"
+  /users/me/saved-projects:
+    get:
+      summary: "Lists public projects saved by the signed-in user, newest saved first."
+      description: "Lists public projects saved by the signed-in user, newest saved\
+        \ first."
+      operationId: getSavedProjects
+      parameters:
+      - name: pageable
+        in: query
+        description: pagination settings
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: a page of saved project cards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page_ProjectSearchCard_"
+  /users/me/saved-projects/{projectId}:
+    put:
+      summary: Saves a public project for the signed-in user.
+      description: Saves a public project for the signed-in user.
+      operationId: saveProject
+      parameters:
+      - name: projectId
+        in: path
+        description: the project ID to save
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: saveProject 204 response
+    delete:
+      summary: Removes a saved project for the signed-in user.
+      description: Removes a saved project for the signed-in user.
+      operationId: removeSavedProject
+      parameters:
+      - name: projectId
+        in: path
+        description: the project ID to remove
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: removeSavedProject 204 response
   /users/{id}:
     get:
       operationId: getUser
@@ -3371,6 +3474,21 @@ components:
           totalPages:
             type: integer
             format: int32
+    Page_PersonalPlanView_:
+      required:
+      - totalPages
+      - totalSize
+      type: object
+      allOf:
+      - $ref: "#/components/schemas/Slice_PersonalPlanView_"
+      - type: object
+        properties:
+          totalSize:
+            type: integer
+            format: int64
+          totalPages:
+            type: integer
+            format: int32
     Page_ProjectAuditLog_:
       required:
       - totalPages
@@ -3505,12 +3623,127 @@ components:
       - CURSOR_NEXT
       - CURSOR_PREVIOUS
       - OFFSET
+    PersonalPlanView:
+      required:
+      - createdAt
+      - groupSize
+      - id
+      - isVirtual
+      - organizationId
+      - organizationName
+      - projectId
+      - projectStatus
+      - projectTitle
+      - shiftEndTime
+      - shiftId
+      - shiftStartTime
+      - status
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/SignupStatus"
+        groupSize:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        projectId:
+          type: string
+          format: uuid
+        projectTitle:
+          type: string
+        projectSlug:
+          type: string
+          nullable: true
+        projectImageUrl:
+          type: string
+          nullable: true
+        projectStatus:
+          $ref: "#/components/schemas/ProjectStatus"
+        organizationId:
+          type: string
+          format: uuid
+        organizationName:
+          type: string
+        shiftId:
+          type: string
+          format: uuid
+        shiftStartTime:
+          type: string
+          format: date-time
+        shiftEndTime:
+          type: string
+          format: date-time
+        isVirtual:
+          type: boolean
+        slotId:
+          type: string
+          format: uuid
+          nullable: true
+        slotTitle:
+          type: string
+          nullable: true
+        slotStartTime:
+          type: string
+          format: date-time
+          nullable: true
+        slotEndTime:
+          type: string
+          format: date-time
+          nullable: true
+        locationId:
+          type: string
+          format: uuid
+          nullable: true
+        venueName:
+          type: string
+          nullable: true
+        venueAddressLine:
+          type: string
+          nullable: true
+        venueCity:
+          type: string
+          nullable: true
+        venueStateProvince:
+          type: string
+          nullable: true
+        venuePostalCode:
+          type: string
+          nullable: true
+        venueCountryCode:
+          type: string
+          nullable: true
+        venueTimezone:
+          type: string
+          nullable: true
+        accessibilityNotes:
+          type: string
+          nullable: true
+        preparationNotes:
+          type: string
+          nullable: true
+      description: Shift signup summary shown in a signed-in user's personal volunteer
+        plan.
     PhysicalDemand:
       type: string
       enum:
       - LOW
       - MODERATE
       - HIGH
+    PlanScope:
+      type: string
+      enum:
+      - UPCOMING
+      - PAST
+      - ALL
     Point:
       required:
       - coordinate
@@ -4411,6 +4644,37 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Organization"
+        pageable:
+          $ref: "#/components/schemas/Pageable"
+        pageNumber:
+          type: integer
+          format: int32
+        offset:
+          type: integer
+          format: int64
+        size:
+          type: integer
+          format: int32
+        empty:
+          type: boolean
+        numberOfElements:
+          type: integer
+          format: int32
+    Slice_PersonalPlanView_:
+      required:
+      - content
+      - empty
+      - numberOfElements
+      - offset
+      - pageNumber
+      - pageable
+      - size
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonalPlanView"
         pageable:
           $ref: "#/components/schemas/Pageable"
         pageNumber:

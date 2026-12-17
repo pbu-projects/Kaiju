@@ -148,6 +148,7 @@ public class DefaultUserService implements UserService {
         userRepository.deleteOrganizationUsersByUserId(id);
         userRepository.deleteRegionUsersByUserId(id);
         userRepository.deleteProjectUsersByUserId(id);
+        userRepository.deleteSavedProjectsByUserId(id);
         userRepository.cancelActiveShiftSignupsByUserId(id);
     }
 

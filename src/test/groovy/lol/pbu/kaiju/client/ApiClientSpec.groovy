@@ -1,5 +1,7 @@
 package lol.pbu.kaiju.client
 
+import io.micronaut.http.HttpResponse
+import io.micronaut.http.HttpStatus
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.client.api.DefaultApi
@@ -8,6 +10,7 @@ import lol.pbu.kaiju.client.model.AvailabilityUnit
 import lol.pbu.kaiju.client.model.ContributionType
 import lol.pbu.kaiju.client.model.Coordinates
 import lol.pbu.kaiju.client.model.CreateProjectRequest
+import lol.pbu.kaiju.client.model.CreateShiftSignupRequest
 import lol.pbu.kaiju.client.model.CreateShiftSlotRequest
 import lol.pbu.kaiju.client.model.CreateTagRequest
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegion
@@ -25,10 +28,13 @@ import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
+import lol.pbu.kaiju.client.model.PagePersonalPlanView
 import lol.pbu.kaiju.client.model.PageProjectSearchCard
 import lol.pbu.kaiju.client.model.Pageable
 import lol.pbu.kaiju.client.model.PageableMode
+import lol.pbu.kaiju.client.model.PersonalPlanView
 import lol.pbu.kaiju.client.model.PhysicalDemand
+import lol.pbu.kaiju.client.model.PlanScope
 import lol.pbu.kaiju.client.model.Project
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
 import lol.pbu.kaiju.client.model.ProjectContributionRequest
@@ -38,7 +44,9 @@ import lol.pbu.kaiju.client.model.ProjectSearchCard
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
+import lol.pbu.kaiju.client.model.ShiftSignupView
 import lol.pbu.kaiju.client.model.ShiftSlotView
+import lol.pbu.kaiju.client.model.SignupStatus
 import lol.pbu.kaiju.client.model.Sort
 import lol.pbu.kaiju.client.model.UpdateProjectRequest
 import lol.pbu.kaiju.client.model.UpdateShiftSlotRequest
@@ -48,6 +56,7 @@ import lol.pbu.kaiju.client.model.UpdateTagRequest
 import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.controller.BaseControllerSpec
+import lol.pbu.kaiju.domain.User as DomainUser
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.model.AvailabilityUnit as DomainAvailabilityUnit
 import lol.pbu.kaiju.model.ContributionType as DomainContributionType
@@ -76,6 +85,18 @@ class ApiClientSpec extends BaseControllerSpec {
                 "iss"               : TEST_ISSUER,
                 "aud"               : TEST_AUDIENCE,
                 "roles"             : [persona.systemRole.name()]
+        ]
+        clientAuthFilter.setToken(tokenGenerator.generateToken(claims).orElseThrow())
+    }
+
+    protected void loginAsUser(DomainUser user) {
+        Map<String, Object> claims = [
+                "sub"           : user.id().toString(),
+                "email"         : user.email(),
+                "email_verified": true,
+                "iss"           : TEST_ISSUER,
+                "aud"           : TEST_AUDIENCE,
+                "roles"         : [user.role().name()]
         ]
         clientAuthFilter.setToken(tokenGenerator.generateToken(claims).orElseThrow())
     }
@@ -886,6 +907,136 @@ class ApiClientSpec extends BaseControllerSpec {
                 virtualShifts[0].remainingSpots == 5
                 createdAt != null
             }
+        }
+    }
+
+    def "can save, list, and remove saved projects via DefaultApi"() {
+        given: "a logged-in volunteer and a publicly visible project"
+        String suffix = UUID.randomUUID().toString().take(8)
+        DomainUser volunteer = dataBuilder.user().asVolunteer().persist()
+        def org = dataBuilder.organization()
+                .withName("Client Saved Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Client Saved Site ${suffix}")
+                .withAddress("300 Elm St", "Denver", "CO", "80202", "US")
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Client Saved Project ${suffix}")
+                .withSlug("client-saved-${suffix}")
+                .withDescription("Project for DefaultApi saved project tests.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .atLocation(loc)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).withNano(0)
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(loc)
+                .withTimes(start, start.plusHours(2))
+                .withCapacity(6)
+                .persist()
+        loginAsUser(volunteer)
+        Pageable pageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
+
+        when: "saving the project and listing saved projects"
+        HttpResponse<Void> saveResp = defaultApi.saveProject(project.id())
+        PageProjectSearchCard savedPage = defaultApi.getSavedProjects(pageable)
+
+        then: "save returns 204 and the project card appears in the page"
+        verifyAll {
+            saveResp.status == HttpStatus.NO_CONTENT
+            savedPage != null
+            savedPage.totalSize == 1L
+            savedPage.content.size() == 1
+            savedPage.content[0].projectId == project.id()
+            savedPage.content[0].projectTitle == project.title()
+            savedPage.content[0].nextShiftCapacity == 6
+        }
+
+        when: "removing the saved project and listing again"
+        HttpResponse<Void> removeResp = defaultApi.removeSavedProject(project.id())
+        PageProjectSearchCard afterRemove = defaultApi.getSavedProjects(pageable)
+
+        then: "remove returns 204 and the saved list is empty"
+        verifyAll {
+            removeResp.status == HttpStatus.NO_CONTENT
+            afterRemove != null
+            afterRemove.totalSize == 0L
+            afterRemove.content.isEmpty()
+        }
+    }
+
+    def "can list and cancel personal plans via DefaultApi"() {
+        given: "a logged-in volunteer who signs up for an upcoming shift"
+        String suffix = UUID.randomUUID().toString().take(8)
+        DomainUser volunteer = dataBuilder.user().asVolunteer().persist()
+        def org = dataBuilder.organization()
+                .withName("Client Plan Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        def loc = dataBuilder.location()
+                .withName("Client Plan Site ${suffix}")
+                .withAddress("400 Pine St", "Denver", "CO", "80202", "US")
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Client Plan Project ${suffix}")
+                .withSlug("client-plan-${suffix}")
+                .withDescription("Project for DefaultApi personal plan tests.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .atLocation(loc)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0)
+        def shift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(loc)
+                .withTimes(start, start.plusHours(2))
+                .withCapacity(5)
+                .persist()
+
+        loginAsUser(volunteer)
+        ShiftSignupView created = defaultApi.createSignup(
+                shift.id(),
+                new CreateShiftSignupRequest().groupSize(1),
+                null
+        )
+        dataBuilder.trackShiftSignup(created.id)
+        Pageable pageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
+
+        when: "listing UPCOMING personal plans"
+        PagePersonalPlanView upcoming = defaultApi.getPersonalPlans(PlanScope.UPCOMING, pageable)
+
+        then: "the signup is returned in UPCOMING plans"
+        verifyAll {
+            upcoming != null
+            upcoming.totalSize == 1L
+            upcoming.content.size() == 1
+            upcoming.content[0].id == created.id
+            upcoming.content[0].status == SignupStatus.REGISTERED
+            upcoming.content[0].projectId == project.id()
+            upcoming.content[0].shiftId == shift.id()
+            upcoming.content[0].venueName == loc.name()
+        }
+
+        when: "cancelling the personal plan and listing UPCOMING and PAST plans"
+        PersonalPlanView cancelled = defaultApi.cancelPersonalPlan(created.id)
+        PagePersonalPlanView upcomingAfter = defaultApi.getPersonalPlans(PlanScope.UPCOMING, pageable)
+        PagePersonalPlanView pastAfter = defaultApi.getPersonalPlans(PlanScope.PAST, pageable)
+
+        then: "cancel returns CANCELLED status and the plan moves from UPCOMING to PAST"
+        verifyAll {
+            cancelled != null
+            cancelled.id == created.id
+            cancelled.status == SignupStatus.CANCELLED
+            cancelled.cancelledAt != null
+            upcomingAfter.totalSize == 0L
+            pastAfter.totalSize == 1L
+            pastAfter.content[0].id == created.id
+            pastAfter.content[0].status == SignupStatus.CANCELLED
         }
     }
 }

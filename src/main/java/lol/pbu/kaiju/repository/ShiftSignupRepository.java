@@ -137,6 +137,21 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
             """)
     long sumActiveGroupSizeBySlotId(@NonNull UUID slotId);
 
+    @Query("SELECT id FROM shift_signups WHERE id = :id AND user_id = :userId FOR UPDATE")
+    Optional<UUID> lockByIdAndUserIdForUpdate(@NonNull UUID id, @NonNull UUID userId);
+
+    @Join("shift")
+    @Join("shift.project")
+    @Join("shift.project.organization")
+    @Join(value = "shift.location", type = LEFT_FETCH)
+    @Join(value = "slot", type = LEFT_FETCH)
+    @Join(value = "slot.shift", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project.organization", type = LEFT_FETCH)
+    @Join(value = "slot.shift.location", type = LEFT_FETCH)
+    @Join(value = "user", type = LEFT_FETCH)
+    Optional<ShiftSignup> findByIdAndUserId(@NonNull UUID id, @NonNull UUID userId);
+
     @Query("SELECT id FROM shift_signups WHERE management_token_hash = :managementTokenHash FOR UPDATE")
     Optional<UUID> lockByManagementTokenHashForUpdate(@NonNull String managementTokenHash);
 

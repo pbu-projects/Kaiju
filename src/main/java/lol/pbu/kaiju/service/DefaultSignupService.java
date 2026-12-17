@@ -145,8 +145,28 @@ public class DefaultSignupService implements SignupService {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
         }
         ShiftSignup signup = loadManagedSignup(tokenHash);
+        return ManagedSignupView.from(cancelLockedSignup(signup));
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ShiftSignup cancelUserSignup(@NonNull UUID signupId, @NonNull UUID actorUserId) {
+        authorizationService.requireActor(actorUserId);
+        if (shiftSignupRepository.lockByIdAndUserIdForUpdate(signupId, actorUserId).isEmpty()) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
+        ShiftSignup signup = shiftSignupRepository.findByIdAndUserId(signupId, actorUserId)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
+        if (signup.shift() == null || signup.shift().project() == null || signup.shift().project().deletedAt() != null) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
+        return cancelLockedSignup(signup);
+    }
+
+    private ShiftSignup cancelLockedSignup(ShiftSignup signup) {
         if (signup.status() == SignupStatus.CANCELLED) {
-            return ManagedSignupView.from(signup);
+            return signup;
         }
         if (signup.status() != SignupStatus.REGISTERED) {
             throw new HttpStatusException(
@@ -172,7 +192,7 @@ public class DefaultSignupService implements SignupService {
         shiftSignupRepository.markCancelled(signup.id(), now);
         ShiftSignup cancelled = signup.withStatus(SignupStatus.CANCELLED, now);
         notificationService.queueBookingCancellation(cancelled);
-        return ManagedSignupView.from(cancelled);
+        return cancelled;
     }
 
     @Override
