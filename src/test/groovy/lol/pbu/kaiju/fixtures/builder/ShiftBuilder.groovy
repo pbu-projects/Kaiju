@@ -1,16 +1,16 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.domain.Shift
-import lol.pbu.kaiju.domain.Tag
-import lol.pbu.kaiju.dto.CreateShiftRequest
-import lol.pbu.kaiju.dto.UpdateShiftRequest
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.repository.ShiftRepository
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.shift.CreateShiftRequest
+import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.shift.ShiftRepository
+import lol.pbu.kaiju.shift.UpdateShiftRequest
+import lol.pbu.kaiju.tag.Tag
 import net.datafaker.Faker
 
 import java.time.OffsetDateTime

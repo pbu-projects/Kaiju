@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.security;
 
-import lol.pbu.kaiju.domain.User;
+import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;

@@ -8,8 +8,8 @@ Guidelines for contributing to the Kaiju backend service.
 
 Follow these guides instead of inventing new patterns:
 
-* **Agent & Contributor Index:** See [AGENTS.md](AGENTS.md) for a quick map of repo docs, code reuse steps, and package rules for new features.
-* **Code Style, Naming & DTOs:** See [Style Guide](STYLEGUIDE.md) for naming rules, DTO boundaries, import hygiene, and SonarClean quality standards.
+* **Agent & Contributor Index:** See [AGENTS.md](AGENTS.md) for a quick map of repo docs, code reuse steps, and package-by-feature rules.
+* **Code Style & Naming:** See [Style Guide](STYLEGUIDE.md) for naming rules, feature packages, import hygiene, and SonarClean quality standards.
 * **Testing, Security & Personas:** See [Testing Guidelines](TESTING.md) for Spock and Testcontainers conventions, PostGIS boundary checks, access control rules, and canonical personas.
 * **Domain Terms & Decisions:** See the [Glossary](docs/glossary.md) for plain-language domain terms and [Architecture Decision Records](docs/adr/README.md) for key design decisions.
 

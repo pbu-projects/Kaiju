@@ -12,7 +12,7 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.bind.binders.TypedRequestArgumentBinder;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.util.PageRequests;
+import lol.pbu.kaiju.shared.PageRequests;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -7,11 +7,11 @@ import io.micronaut.security.oauth2.endpoint.token.response.OpenIdClaims
 import io.micronaut.security.oauth2.endpoint.token.response.OpenIdTokenResponse
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.repository.UserRepository
-import lol.pbu.kaiju.service.UserService
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
+import lol.pbu.kaiju.user.UserService
 import spock.lang.Specification
 import spock.lang.Unroll
 

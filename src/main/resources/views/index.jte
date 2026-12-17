@@ -1,4 +1,4 @@
-@param lol.pbu.kaiju.model.FeaturedProjectView featuredProject
+@param lol.pbu.kaiju.discovery.FeaturedProjectView featuredProject
 
 <!DOCTYPE html>
 <html lang="en">

@@ -1,0 +1,131 @@
+package lol.pbu.kaiju.shared;
+
+import io.micronaut.core.annotation.NonNull;
+import io.micronaut.core.annotation.Nullable;
+import io.micronaut.data.model.CursoredPage;
+import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Pageable;
+import io.micronaut.data.model.Sort;
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.exceptions.HttpStatusException;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+public final class PageRequests {
+
+    public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE_SIZE = 100;
+
+    private PageRequests() {
+    }
+
+    public static CursoredPageable resolvePageable(@Nullable CursoredPageable pageable, String sortField) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return CursoredPageable.from(DEFAULT_PAGE_SIZE, Sort.of(Sort.Order.asc(sortField)));
+        }
+        Sort resolvedSort = pageable.isSorted() ? pageable.getSort() : Sort.of(Sort.Order.asc(sortField));
+        int resolvedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
+        if (resolvedSize != pageable.getSize() || !pageable.isSorted()) {
+            return CursoredPageable.from(
+                    pageable.getNumber(),
+                    pageable.cursor().orElse(null),
+                    pageable.getMode(),
+                    resolvedSize,
+                    resolvedSort,
+                    pageable.requestTotal()
+            );
+        }
+        return pageable;
+    }
+
+    public static CursoredPageable resolvePageable(
+            @Nullable CursoredPageable pageable,
+            String defaultSortField,
+            Set<String> allowedSortFields
+    ) {
+        CursoredPageable resolved = resolvePageable(pageable, defaultSortField);
+        resolved.getSort().getOrderBy().stream()
+                .map(Sort.Order::getProperty)
+                .filter(property -> !allowedSortFields.contains(property))
+                .findFirst()
+                .ifPresent(property -> {
+                    throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field: " + property);
+                });
+        return resolved;
+    }
+
+    @NonNull
+    public static Pageable normalizePageable(@Nullable Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return Pageable.from(0, DEFAULT_PAGE_SIZE);
+        }
+        if (pageable.getNumber() < 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page number must be at least 0.");
+        }
+        if (pageable.getSize() < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page size must be at least 1.");
+        }
+        int cappedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
+        if (pageable.getMode() != Pageable.Mode.OFFSET
+                || !pageable.getSort().getOrderBy().isEmpty()
+                || cappedSize != pageable.getSize()) {
+            return Pageable.from(pageable.getNumber(), cappedSize);
+        }
+        return pageable;
+    }
+
+    /**
+     * Batch-hydrates a cursor page using a separate ID lookup and aligns cursors by index.
+     */
+    public static <S, T> CursoredPage<T> hydrateCursoredPage(
+            CursoredPage<S> page,
+            Function<S, UUID> rowIdExtractor,
+            Function<Collection<UUID>, List<T>> batchLoader,
+            Function<T, UUID> entityIdExtractor
+    ) {
+        Long totalSize = page.hasTotalSize() ? page.getTotalSize() : null;
+        if (page.isEmpty()) {
+            return CursoredPage.of(List.of(), page.getPageable(), List.of(), totalSize);
+        }
+        List<S> rows = page.getContent();
+        List<UUID> ids = rows.stream()
+                .map(rowIdExtractor)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return CursoredPage.of(List.of(), page.getPageable(), List.of(), totalSize);
+        }
+        Map<UUID, T> byId = batchLoader.apply(ids).stream()
+                .collect(Collectors.toMap(
+                        entityIdExtractor,
+                        Function.identity(),
+                        (existing, ignored) -> existing
+                ));
+        record HydratedEntry<E>(E item, Pageable.Cursor cursor) {
+        }
+        List<HydratedEntry<T>> entries = IntStream.range(0, rows.size())
+                .mapToObj(i -> {
+                    UUID id = rowIdExtractor.apply(rows.get(i));
+                    T item = id != null ? byId.get(id) : null;
+                    Optional<Pageable.Cursor> cursor = page.getCursor(i);
+                    return item != null && cursor.isPresent()
+                            ? new HydratedEntry<>(item, cursor.get())
+                            : null;
+                })
+                .filter(Objects::nonNull)
+                .toList();
+        List<T> hydrated = entries.stream().map(HydratedEntry::item).toList();
+        List<Pageable.Cursor> alignedCursors = entries.stream().map(HydratedEntry::cursor).toList();
+        return CursoredPage.of(hydrated, page.getPageable(), alignedCursors, totalSize);
+    }
+}

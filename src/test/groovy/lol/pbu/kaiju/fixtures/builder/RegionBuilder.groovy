@@ -1,9 +1,9 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.dto.Coordinates
-import lol.pbu.kaiju.dto.CreateAdministrativeRegionRequest
-import lol.pbu.kaiju.repository.AdministrativeRegionRepository
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.region.AdministrativeRegionRepository
+import lol.pbu.kaiju.region.CreateAdministrativeRegionRequest
+import lol.pbu.kaiju.shared.Coordinates
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry

@@ -48,20 +48,20 @@ import lol.pbu.kaiju.client.model.ShiftSignupView
 import lol.pbu.kaiju.client.model.ShiftSlotView
 import lol.pbu.kaiju.client.model.SignupStatus
 import lol.pbu.kaiju.client.model.Sort
+import lol.pbu.kaiju.client.model.Tag
 import lol.pbu.kaiju.client.model.UpdateProjectRequest
 import lol.pbu.kaiju.client.model.UpdateShiftSlotRequest
-import lol.pbu.kaiju.client.model.UpdateUserRoleRequest
-import lol.pbu.kaiju.client.model.Tag
 import lol.pbu.kaiju.client.model.UpdateTagRequest
+import lol.pbu.kaiju.client.model.UpdateUserRoleRequest
 import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
-import lol.pbu.kaiju.controller.BaseControllerSpec
-import lol.pbu.kaiju.domain.User as DomainUser
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.AvailabilityUnit as DomainAvailabilityUnit
-import lol.pbu.kaiju.model.ContributionType as DomainContributionType
-import lol.pbu.kaiju.model.PhysicalDemand as DomainPhysicalDemand
-import lol.pbu.kaiju.model.ProjectStatus as DomainProjectStatus
+import lol.pbu.kaiju.project.AvailabilityUnit as DomainAvailabilityUnit
+import lol.pbu.kaiju.project.ContributionType as DomainContributionType
+import lol.pbu.kaiju.project.PhysicalDemand as DomainPhysicalDemand
+import lol.pbu.kaiju.project.ProjectStatus as DomainProjectStatus
+import lol.pbu.kaiju.user.User as DomainUser
 
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -418,7 +418,7 @@ class ApiClientSpec extends BaseControllerSpec {
                 .forOrg(org)
                 .withTitle("Client Physical Project")
                 .withDescription("Description with at least twenty characters here.")
-                .withStatus(lol.pbu.kaiju.model.ProjectStatus.ACTIVE)
+                .withStatus(DomainProjectStatus.ACTIVE)
                 .atLocation(loc)
                 .persist()
 

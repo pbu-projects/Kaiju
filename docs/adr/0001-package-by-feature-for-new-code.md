@@ -1,6 +1,6 @@
 # 0001 - Package by Feature for New Code
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0002](0002-restructure-existing-packages-by-feature.md)
 
 ## Context
 

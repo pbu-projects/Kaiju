@@ -6,9 +6,9 @@ import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.repository.GenericRepository;
-import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.model.ProjectSearchCardRow;
-import lol.pbu.kaiju.repository.ProjectRepository;
+import lol.pbu.kaiju.project.Project;
+import lol.pbu.kaiju.project.ProjectRepository;
+import lol.pbu.kaiju.project.ProjectSearchCardRow;
 import org.jspecify.annotations.NonNull;
 
 import java.util.UUID;

@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.security;
 
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.model.UserRole;
+import lol.pbu.kaiju.user.UserRole;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 

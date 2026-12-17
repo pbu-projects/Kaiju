@@ -5,7 +5,7 @@ import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.MediaType
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
-import lol.pbu.kaiju.controller.BaseControllerSpec
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import spock.lang.Unroll
 
 @MicronautTest(transactional = false)

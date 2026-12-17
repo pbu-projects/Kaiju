@@ -1,12 +1,12 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.OrganizationUser
-import lol.pbu.kaiju.domain.OrganizationUserId
-import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.OrganizationUserRole
-import lol.pbu.kaiju.repository.OrganizationUserRepository
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.OrganizationUser
+import lol.pbu.kaiju.organization.OrganizationUserId
+import lol.pbu.kaiju.organization.OrganizationUserRepository
+import lol.pbu.kaiju.organization.OrganizationUserRole
+import lol.pbu.kaiju.user.User
 
 import java.util.UUID
 

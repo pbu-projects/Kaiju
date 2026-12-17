@@ -1,0 +1,205 @@
+package lol.pbu.kaiju.region;
+
+import io.micronaut.core.annotation.Nullable;
+import io.micronaut.data.model.CursoredPage;
+import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.http.annotation.Body;
+import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Delete;
+import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.PathVariable;
+import io.micronaut.http.annotation.Post;
+import io.micronaut.http.annotation.Put;
+import io.micronaut.http.annotation.QueryValue;
+import io.micronaut.scheduling.TaskExecutors;
+import io.micronaut.scheduling.annotation.ExecuteOn;
+import io.micronaut.security.annotation.Secured;
+import jakarta.validation.Valid;
+import lol.pbu.kaiju.shared.PageRequests;
+
+import java.security.Principal;
+import java.util.Optional;
+import java.util.UUID;
+
+import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
+import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
+
+/**
+ * REST controller for managing geographical administrative regions.
+ *
+ * Enforces a two-tier security model: read operations require general authentication,
+ * while mutating operations are restricted to platform administrators.
+ */
+@ExecuteOn(TaskExecutors.VIRTUAL)
+@Secured(IS_AUTHENTICATED)
+@Controller("/administrative-regions")
+public class AdministrativeRegionController {
+
+    public static final String DEFAULT_SORT_FIELD = "name";
+
+    private final AdministrativeRegionService administrativeRegionService;
+    private final BoundaryIngestionService boundaryIngestionService;
+    private final UsBoundarySyncService usBoundarySyncService;
+
+    public AdministrativeRegionController(
+            AdministrativeRegionService administrativeRegionService,
+            BoundaryIngestionService boundaryIngestionService,
+            UsBoundarySyncService usBoundarySyncService
+    ) {
+        this.administrativeRegionService = administrativeRegionService;
+        this.boundaryIngestionService = boundaryIngestionService;
+        this.usBoundarySyncService = usBoundarySyncService;
+    }
+
+    /**
+     * Retrieves a paginated list of administrative regions using cursor-based pagination.
+     * Accessible to all authenticated platform roles.
+     *
+     * @param pageable cursor pagination parameters (cursor, limit, sort)
+     * @return a page containing administrative region entities and next cursor details
+     */
+    @Get
+    public CursoredPage<AdministrativeRegion> getAdministrativeRegions(@Nullable @Valid CursoredPageable pageable) {
+        return administrativeRegionService.getAdministrativeRegions(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    }
+
+    /**
+     * Retrieves an administrative region by its unique identifier.
+     * Accessible to all authenticated platform roles.
+     *
+     * @param id the unique UUID of the administrative region
+     * @return an Optional containing the matching administrative region, or empty if not found
+     */
+    @Get("/{id}")
+    public Optional<AdministrativeRegion> getAdministrativeRegion(@PathVariable UUID id) {
+        return administrativeRegionService.getAdministrativeRegionById(id);
+    }
+
+    /**
+     * Creates and persists a new administrative region polygon.
+     * Restricted to platform administrators.
+     *
+     * @param request   the administrative region creation request
+     * @param principal the authenticated user making the request
+     * @return the persisted administrative region
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Post
+    public AdministrativeRegion addAdministrativeRegion(
+            @Valid @Body CreateAdministrativeRegionRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return administrativeRegionService.createAdministrativeRegion(request, actorUserId);
+    }
+
+    /**
+     * Updates an existing administrative region by ID.
+     * Restricted to platform administrators.
+     *
+     * @param id        the unique UUID of the administrative region to update
+     * @param request   the updated region request data
+     * @param principal the authenticated user making the request
+     * @return the updated administrative region
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Put("/{id}")
+    public AdministrativeRegion updateAdministrativeRegion(
+            @PathVariable UUID id,
+            @Valid @Body UpdateAdministrativeRegionRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return administrativeRegionService.updateAdministrativeRegion(id, request, actorUserId);
+    }
+
+    /**
+     * Deletes an administrative region by its unique identifier.
+     * Restricted to platform administrators.
+     *
+     * @param id        the unique UUID of the administrative region to delete
+     * @param principal the authenticated user making the request
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Delete("/{id}")
+    public void deleteAdministrativeRegion(
+            @PathVariable UUID id,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        administrativeRegionService.deleteAdministrativeRegion(id, actorUserId);
+    }
+
+    /**
+     * Ingests, simplifies, and validates a geographic boundary for an administrative region
+     * from an authoritative external source such as US Census Bureau TIGERweb.
+     * Restricted strictly to platform administrators.
+     *
+     * @param id        the unique UUID of the administrative region to update
+     * @param request   the boundary ingestion request
+     * @param principal the authenticated user making the request
+     * @return the ingestion summary response
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Post("/{id}/boundary/ingest")
+    public IngestBoundaryResponse ingestBoundary(
+            @PathVariable UUID id,
+            @Valid @Body IngestBoundaryRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return boundaryIngestionService.ingestBoundary(id, request, actorUserId);
+    }
+
+    /**
+     * Syncs all US state and territory boundaries from US Census Bureau TIGERweb.
+     * Restricted strictly to platform administrators.
+     *
+     * @param principal the authenticated user making the request
+     * @return the sync summary response
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Post("/sync/us/states")
+    public UsSyncResult syncUsStates(Principal principal) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return usBoundarySyncService.syncStates(actorUserId);
+    }
+
+    /**
+     * Syncs county boundaries for a US state or territory from US Census Bureau TIGERweb.
+     * Restricted strictly to platform administrators.
+     *
+     * @param stateCode the two-letter USPS state or territory code
+     * @param principal the authenticated user making the request
+     * @return the sync summary response
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Post("/sync/us/states/{stateCode}/counties")
+    public UsSyncResult syncUsCounties(
+            @PathVariable String stateCode,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return usBoundarySyncService.syncStateCounties(stateCode, actorUserId);
+    }
+
+    /**
+     * Syncs place boundaries for a US state or territory from US Census Bureau TIGERweb.
+     * Restricted strictly to platform administrators.
+     *
+     * @param stateCode   the two-letter USPS state or territory code
+     * @param includeCdps whether to include Census Designated Places in addition to incorporated places
+     * @param principal   the authenticated user making the request
+     * @return the sync summary response
+     */
+    @Secured(SYSTEM_ADMIN_CLAIM)
+    @Post("/sync/us/states/{stateCode}/places")
+    public UsSyncResult syncUsPlaces(
+            @PathVariable String stateCode,
+            @Nullable @QueryValue Boolean includeCdps,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return usBoundarySyncService.syncStatePlaces(stateCode, Boolean.TRUE.equals(includeCdps), actorUserId);
+    }
+}

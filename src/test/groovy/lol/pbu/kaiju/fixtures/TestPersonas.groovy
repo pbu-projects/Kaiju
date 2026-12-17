@@ -1,9 +1,9 @@
 package lol.pbu.kaiju.fixtures
 
 import groovy.transform.CompileStatic
-import lol.pbu.kaiju.model.OrganizationUserRole
-import lol.pbu.kaiju.model.RegionUserRole
-import lol.pbu.kaiju.model.UserRole
+import lol.pbu.kaiju.organization.OrganizationUserRole
+import lol.pbu.kaiju.region.RegionUserRole
+import lol.pbu.kaiju.user.UserRole
 
 @CompileStatic
 class TestPersonas {

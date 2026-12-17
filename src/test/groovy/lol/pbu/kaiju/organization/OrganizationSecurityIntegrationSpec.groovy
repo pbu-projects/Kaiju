@@ -1,0 +1,126 @@
+package lol.pbu.kaiju.organization
+
+import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.MediaType
+import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
+
+import java.util.UUID
+
+@MicronautTest(transactional = false)
+class OrganizationSecurityIntegrationSpec extends BaseControllerSpec {
+
+    def "Security | should reject unauthenticated access to /organizations"() {
+        when: "an unauthenticated request is made to list organizations"
+        client.exchange(HttpRequest.GET("/organizations").accept(MediaType.APPLICATION_JSON_TYPE))
+
+        then: "an UNAUTHORIZED response is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+    }
+
+    def "Security | should reject non-admin authenticated users from /organizations with 403 FORBIDDEN"() {
+        when: "a standard authenticated volunteer (lacking system:admin claim) requests bulk organizations"
+        client.exchange(
+                asVolunteer(
+                        HttpRequest.GET("/organizations").accept(MediaType.APPLICATION_JSON_TYPE)
+                )
+        )
+
+        then: "a 403 FORBIDDEN response is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+    }
+
+    def "Security | should allow global admin with system:admin claim to access /organizations"() {
+        when: "a global admin requests bulk organizations"
+        def response = client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.GET("/organizations").accept(MediaType.APPLICATION_JSON_TYPE)
+                )
+        )
+
+        then: "a 200 OK response is returned"
+        response.status == HttpStatus.OK
+    }
+
+    def "Security | should return METHOD_NOT_ALLOWED for removed no-look endpoints"() {
+        given: "a random UUID"
+        def id = UUID.randomUUID()
+
+        and: "a dummy organization payload"
+        def dummy = new Organization(null, "Test", "https://example.com", null, true, VerificationStatus.UNVERIFIED, null, [])
+
+        when: "an unauthenticated request is made to a no-look endpoint (PUT)"
+        client.exchange(HttpRequest.PUT("/organizations/${id}/no-look", dummy).accept(MediaType.APPLICATION_JSON_TYPE))
+
+        then: "since the endpoint is removed, it should return 405, 404, or 401"
+        def e = thrown(HttpClientResponseException)
+        e.status in [HttpStatus.UNAUTHORIZED, HttpStatus.METHOD_NOT_ALLOWED, HttpStatus.NOT_FOUND]
+    }
+
+    def "Security | should reject unauthenticated access to /organizations/search-by-name"() {
+        when: "an unauthenticated request is made to search organizations by name"
+        client.exchange(HttpRequest.GET("/organizations/search-by-name?name=test").accept(MediaType.APPLICATION_JSON_TYPE))
+
+        then: "an UNAUTHORIZED response is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+    }
+
+    def "Security | should allow authenticated standard users to search by name"() {
+        when: "a standard authenticated volunteer searches organizations by name"
+        def response = client.exchange(
+                asVolunteer(
+                        HttpRequest.GET("/organizations/search-by-name?name=Salvation").accept(MediaType.APPLICATION_JSON_TYPE)
+                )
+        )
+
+        then: "a 200 OK response is returned"
+        response.status == HttpStatus.OK
+    }
+
+    def "Security | should reject unauthenticated access to /organizations/search-by-location"() {
+        when: "an unauthenticated request is made to search organizations by location"
+        client.exchange(HttpRequest.GET("/organizations/search-by-location?longitude=-104.99&latitude=39.73&radiusMeters=5000").accept(MediaType.APPLICATION_JSON_TYPE))
+
+        then: "an UNAUTHORIZED response is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+    }
+
+    def "Security | should allow authenticated standard users to search by location"() {
+        when: "a standard authenticated volunteer searches organizations by location"
+        def response = client.exchange(
+                asVolunteer(
+                        HttpRequest.GET("/organizations/search-by-location?longitude=-104.99&latitude=39.73&radiusMeters=5000").accept(MediaType.APPLICATION_JSON_TYPE)
+                )
+        )
+
+        then: "a 200 OK response is returned"
+        response.status == HttpStatus.OK
+    }
+
+    def "Security | should reject unauthenticated access to /organizations/search-by-region"() {
+        when: "an unauthenticated request is made to search organizations by region"
+        client.exchange(HttpRequest.GET("/organizations/search-by-region?regionId=${UUID.randomUUID()}").accept(MediaType.APPLICATION_JSON_TYPE))
+
+        then: "an UNAUTHORIZED response is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+    }
+
+    def "Security | should allow authenticated standard users to search by region"() {
+        when: "a standard authenticated volunteer searches organizations by region"
+        def response = client.exchange(
+                asVolunteer(
+                        HttpRequest.GET("/organizations/search-by-region?regionId=${UUID.randomUUID()}").accept(MediaType.APPLICATION_JSON_TYPE)
+                )
+        )
+
+        then: "a 200 OK response is returned"
+        response.status == HttpStatus.OK
+    }
+}

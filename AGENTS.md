@@ -19,7 +19,7 @@ Before writing new code, search the codebase first so you do not duplicate exist
 3. Existing helpers or services in the codebase (extend carefully if it almost fits).
 4. A new helper, only when nothing above works.
 
-## Package Rules for New Code
+## Package Rules
 
-- Keep existing layered packages where they are unless a move plan is approved, and group new features by what they do (such as `lol.pbu.kaiju.checkin` or `lol.pbu.kaiju.notification`).
-- Follow the full package layout, [package-private](https://docs.oracle.com/javase/tutorial/java/javaOO/accesscontrol.html) visibility (visible only inside its own package), and `package-info.java` rules in [STYLEGUIDE.md](STYLEGUIDE.md#1-naming-conventions) and [ADR 0001](docs/adr/0001-package-by-feature-for-new-code.md).
+- Group features by what they do (`project`, `discovery`, `location`, `shift`, `tag`, `signup`, `organization`, `region`, `boundary`, `user`, `audit`, `notification`, `plan`, `savedproject`, `security`), place small cross-feature helpers in `shared`, and keep framework wiring in `config`, `converter`, and `serde`.
+- Follow the full package layout, [package-private](https://docs.oracle.com/javase/tutorial/java/javaOO/accesscontrol.html) visibility (visible only inside its own package), and `package-info.java` rules in [STYLEGUIDE.md](STYLEGUIDE.md#1-naming-conventions) and [ADR 0002](docs/adr/0002-restructure-existing-packages-by-feature.md).

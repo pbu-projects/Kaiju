@@ -1,12 +1,12 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.domain.RegionUser
-import lol.pbu.kaiju.domain.RegionUserId
-import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.RegionUserRole
-import lol.pbu.kaiju.repository.RegionUserRepository
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.region.RegionUser
+import lol.pbu.kaiju.region.RegionUserId
+import lol.pbu.kaiju.region.RegionUserRepository
+import lol.pbu.kaiju.region.RegionUserRole
+import lol.pbu.kaiju.user.User
 
 import java.util.UUID
 

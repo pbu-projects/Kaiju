@@ -3,7 +3,7 @@ package lol.pbu.kaiju.notification;
 import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.bind.annotation.Bindable;
-import lol.pbu.kaiju.domain.Location;
+import lol.pbu.kaiju.shared.Text;
 
 @ConfigurationProperties("kaiju.notifications.smtp")
 public record SmtpProperties(
@@ -18,8 +18,8 @@ public record SmtpProperties(
         @Bindable(defaultValue = "10000") int writeTimeoutMs
 ) {
     public SmtpProperties {
-        host = Location.normalizeText(host);
-        username = Location.normalizeText(username);
+        host = Text.normalize(host);
+        username = Text.normalize(username);
         password = password != null && password.isBlank() ? null : password;
     }
 

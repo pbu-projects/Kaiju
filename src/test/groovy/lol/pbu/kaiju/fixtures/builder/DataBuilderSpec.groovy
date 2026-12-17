@@ -1,34 +1,34 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.OrganizationUser
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.domain.RegionUser
-import lol.pbu.kaiju.domain.Shift
-import lol.pbu.kaiju.domain.Tag
-import lol.pbu.kaiju.domain.User
-import lol.pbu.kaiju.dto.CreateProjectRequest
-import lol.pbu.kaiju.dto.CreateShiftRequest
-import lol.pbu.kaiju.dto.UpdateProjectRequest
-import lol.pbu.kaiju.dto.UpdateShiftRequest
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.OrganizationUserRole
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.RegionUserRole
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.validation.ValidShiftLocationValidator
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.OrganizationUser
+import lol.pbu.kaiju.organization.OrganizationUserRole
+import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.CreateProjectRequest
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.project.UpdateProjectRequest
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.region.RegionUser
+import lol.pbu.kaiju.region.RegionUserRole
+import lol.pbu.kaiju.shift.CreateShiftRequest
+import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.shift.UpdateShiftRequest
+import lol.pbu.kaiju.shift.ValidShiftLocationValidator
+import lol.pbu.kaiju.tag.Tag
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 import spock.lang.Specification
 
-import javax.sql.DataSource
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.time.OffsetDateTime
 import java.util.UUID
+import javax.sql.DataSource
 
 class DataBuilderSpec extends Specification {
 

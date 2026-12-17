@@ -15,7 +15,7 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import io.micronaut.security.rules.SecurityRule;
 import jakarta.validation.Valid;
-import lol.pbu.kaiju.model.ProjectSearchCard;
+import lol.pbu.kaiju.project.ProjectSearchCard;
 
 import java.security.Principal;
 import java.util.UUID;

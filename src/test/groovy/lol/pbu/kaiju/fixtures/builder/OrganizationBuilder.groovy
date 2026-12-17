@@ -1,9 +1,9 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.repository.OrganizationRepository
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.OrganizationRepository
+import lol.pbu.kaiju.organization.VerificationStatus
 import net.datafaker.Faker
 
 import java.time.OffsetDateTime

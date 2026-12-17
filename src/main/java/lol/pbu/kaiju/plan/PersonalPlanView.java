@@ -2,14 +2,14 @@ package lol.pbu.kaiju.plan;
 
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
-import lol.pbu.kaiju.domain.Location;
-import lol.pbu.kaiju.domain.Organization;
-import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.domain.Shift;
-import lol.pbu.kaiju.domain.ShiftSignup;
-import lol.pbu.kaiju.domain.ShiftSlot;
-import lol.pbu.kaiju.model.ProjectStatus;
-import lol.pbu.kaiju.model.SignupStatus;
+import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.organization.Organization;
+import lol.pbu.kaiju.project.Project;
+import lol.pbu.kaiju.project.ProjectStatus;
+import lol.pbu.kaiju.shift.Shift;
+import lol.pbu.kaiju.shift.ShiftSlot;
+import lol.pbu.kaiju.signup.ShiftSignup;
+import lol.pbu.kaiju.signup.SignupStatus;
 
 import java.time.OffsetDateTime;
 import java.util.Objects;

@@ -5,10 +5,10 @@ import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.domain.ShiftSignup;
 import lol.pbu.kaiju.security.AuthorizationService;
-import lol.pbu.kaiju.service.SignupService;
-import lol.pbu.kaiju.util.PageRequests;
+import lol.pbu.kaiju.shared.PageRequests;
+import lol.pbu.kaiju.signup.ShiftSignup;
+import lol.pbu.kaiju.signup.SignupService;
 import org.jspecify.annotations.NonNull;
 
 import java.util.UUID;

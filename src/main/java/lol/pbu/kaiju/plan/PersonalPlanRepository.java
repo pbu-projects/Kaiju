@@ -6,7 +6,7 @@ import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.repository.GenericRepository;
-import lol.pbu.kaiju.domain.ShiftSignup;
+import lol.pbu.kaiju.signup.ShiftSignup;
 import org.jspecify.annotations.NonNull;
 
 import java.util.UUID;

@@ -1,48 +1,49 @@
 package lol.pbu.kaiju.fixtures.builder
 
+import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
-import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.domain.Boundary
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.NotificationOutbox
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.OrganizationUser
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.domain.ProjectContribution
-import lol.pbu.kaiju.domain.RegionUser
-import lol.pbu.kaiju.domain.Shift
-import lol.pbu.kaiju.domain.ShiftSignup
-import lol.pbu.kaiju.domain.ShiftSlot
-import lol.pbu.kaiju.domain.Tag
-import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.boundary.Boundary
+import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.AvailabilityUnit
-import lol.pbu.kaiju.model.ContributionType
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ShiftSlotView
-import lol.pbu.kaiju.repository.AdministrativeRegionRepository
-import lol.pbu.kaiju.repository.BoundaryRepository
-import lol.pbu.kaiju.repository.LocationRepository
-import lol.pbu.kaiju.repository.OrganizationRepository
-import lol.pbu.kaiju.repository.OrganizationUserRepository
-import lol.pbu.kaiju.repository.ProjectRepository
-import lol.pbu.kaiju.repository.RegionUserRepository
-import lol.pbu.kaiju.repository.ShiftRepository
-import lol.pbu.kaiju.repository.TagRepository
-import lol.pbu.kaiju.repository.UserRepository
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.notification.NotificationOutbox
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.OrganizationRepository
+import lol.pbu.kaiju.organization.OrganizationUser
+import lol.pbu.kaiju.organization.OrganizationUserRepository
+import lol.pbu.kaiju.project.AvailabilityUnit
+import lol.pbu.kaiju.project.ContributionType
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectContribution
+import lol.pbu.kaiju.project.ProjectRepository
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.region.AdministrativeRegionRepository
+import lol.pbu.kaiju.region.RegionUser
+import lol.pbu.kaiju.region.RegionUserRepository
+import lol.pbu.kaiju.shared.Text
+import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.shift.ShiftRepository
+import lol.pbu.kaiju.shift.ShiftSlot
+import lol.pbu.kaiju.shift.ShiftSlotView
+import lol.pbu.kaiju.signup.ShiftSignup
+import lol.pbu.kaiju.tag.Tag
+import lol.pbu.kaiju.tag.TagRepository
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
 import net.datafaker.Faker
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.PrecisionModel
 
-import javax.sql.DataSource
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.sql.DataSource
 
 @Singleton
 class KaijuDataBuilder {
@@ -385,8 +386,8 @@ class KaijuDataBuilder {
         assert dataSource != null : "Cannot add project contribution without a DataSource"
         UUID id = UUID.randomUUID()
         AvailabilityUnit resolvedUnit = availabilityUnit ?: AvailabilityUnit.SPOT
-        String normalizedTitle = Location.normalizeText(title)
-        String normalizedDescription = Location.normalizeText(description)
+        String normalizedTitle = Text.normalize(title)
+        String normalizedDescription = Text.normalize(description)
         String sql = """
             INSERT INTO project_contributions (id, project_id, contribution_type, availability_unit, title, description)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -428,7 +429,7 @@ class KaijuDataBuilder {
     ) {
         assert dataSource != null : "Cannot add shift slot without a DataSource"
         UUID id = UUID.randomUUID()
-        String normalizedTitle = Location.normalizeText(title)
+        String normalizedTitle = Text.normalize(title)
         String sql = """
             INSERT INTO shift_slots (id, shift_id, title, start_time, end_time, capacity, contribution_type)
             VALUES (?, ?, ?, ?, ?, ?, ?)

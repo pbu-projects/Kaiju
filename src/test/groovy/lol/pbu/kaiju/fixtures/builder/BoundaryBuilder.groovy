@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Boundary
-import lol.pbu.kaiju.repository.BoundaryRepository
+import lol.pbu.kaiju.boundary.Boundary
+import lol.pbu.kaiju.boundary.BoundaryRepository
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory

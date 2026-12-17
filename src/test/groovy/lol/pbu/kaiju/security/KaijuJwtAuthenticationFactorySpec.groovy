@@ -7,10 +7,10 @@ import io.micronaut.security.token.RolesFinder
 import io.micronaut.security.token.config.TokenConfiguration
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.domain.User
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.repository.UserRepository
-import lol.pbu.kaiju.service.UserService
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
+import lol.pbu.kaiju.user.UserService
 import spock.lang.Specification
 import spock.lang.Unroll
 

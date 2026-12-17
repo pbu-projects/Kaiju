@@ -1,9 +1,6 @@
 package lol.pbu.kaiju.notification;
 
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.repository.NotificationOutboxRepository;
-import lol.pbu.kaiju.repository.NotificationRecipientRepository;
-import lol.pbu.kaiju.repository.ShiftReminderRepository;
 
 @Singleton
 public class NotificationRepositories {

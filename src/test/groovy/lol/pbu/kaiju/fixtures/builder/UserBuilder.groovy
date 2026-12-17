@@ -1,8 +1,8 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.User
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.repository.UserRepository
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 
 import java.time.OffsetDateTime

@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.repository.LocationRepository
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.location.LocationRepository
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory

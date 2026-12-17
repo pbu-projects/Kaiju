@@ -5,27 +5,27 @@ import io.micronaut.security.oauth2.endpoint.token.response.OpenIdClaims
 import io.micronaut.security.oauth2.endpoint.token.response.OpenIdTokenResponse
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.domain.User
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.repository.AdministrativeRegionRepository
-import lol.pbu.kaiju.repository.OrganizationRepository
-import lol.pbu.kaiju.repository.OrganizationUserRepository
-import lol.pbu.kaiju.repository.RegionUserRepository
-import lol.pbu.kaiju.repository.UserRepository
-import lol.pbu.kaiju.service.UserService
+import lol.pbu.kaiju.organization.OrganizationRepository
+import lol.pbu.kaiju.organization.OrganizationUserRepository
+import lol.pbu.kaiju.region.AdministrativeRegionRepository
+import lol.pbu.kaiju.region.RegionUserRepository
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
+import lol.pbu.kaiju.user.UserService
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
 import spock.lang.Specification
 import spock.lang.Unroll
 
-import javax.sql.DataSource
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
 @MicronautTest(transactional = true)
 class PersonaAuthSpec extends Specification {

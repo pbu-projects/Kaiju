@@ -4,21 +4,21 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.controller.BaseControllerSpec
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.model.VerificationStatus
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.Point
 import org.locationtech.jts.io.WKTReader
 import spock.lang.Unroll
 
-import static lol.pbu.kaiju.model.ProjectStatus.ACTIVE
-import static lol.pbu.kaiju.model.ProjectStatus.PENDING
+import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
+import static lol.pbu.kaiju.project.ProjectStatus.PENDING
 
 @MicronautTest(transactional = false)
 class ProjectSecurityMatrixSpec extends BaseControllerSpec {

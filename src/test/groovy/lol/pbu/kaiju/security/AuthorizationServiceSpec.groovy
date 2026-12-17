@@ -5,33 +5,32 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.controller.BaseControllerSpec
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.domain.Shift
-import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.boundary.BoundaryRepository
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.UserRole
-import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.repository.BoundaryRepository
-import lol.pbu.kaiju.repository.LocationRepository
-import lol.pbu.kaiju.repository.PermissionQueryRepository
-import lol.pbu.kaiju.repository.UserRepository
-import lol.pbu.kaiju.service.ShiftService
-import lol.pbu.kaiju.service.UserService
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.shift.ShiftService
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
+import lol.pbu.kaiju.user.UserService
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.Polygon
 import spock.lang.Unroll
 
-import javax.sql.DataSource
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import javax.sql.DataSource
 
 @MicronautTest(transactional = false)
 class AuthorizationServiceSpec extends BaseControllerSpec {

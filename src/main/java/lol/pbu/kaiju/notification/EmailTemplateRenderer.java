@@ -1,27 +1,27 @@
 package lol.pbu.kaiju.notification;
 
-import gg.jte.html.HtmlTemplateOutput;
 import gg.jte.generated.precompiled.emails.JtebookingcancelledGenerated;
 import gg.jte.generated.precompiled.emails.JtebookingconfirmedGenerated;
-import gg.jte.generated.precompiled.emails.JteorgendorsementupdatedGenerated;
 import gg.jte.generated.precompiled.emails.JteorganizersignupalertGenerated;
+import gg.jte.generated.precompiled.emails.JteorgendorsementupdatedGenerated;
 import gg.jte.generated.precompiled.emails.JteprojectcancelledGenerated;
 import gg.jte.generated.precompiled.emails.JtereviewassignedGenerated;
 import gg.jte.generated.precompiled.emails.JteshiftreminderGenerated;
+import gg.jte.html.HtmlTemplateOutput;
 import gg.jte.html.OwaspHtmlTemplateOutput;
 import gg.jte.output.StringOutput;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.domain.Location;
-import lol.pbu.kaiju.domain.Organization;
-import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.domain.Shift;
-import lol.pbu.kaiju.domain.ShiftSignup;
-import lol.pbu.kaiju.domain.ShiftSlot;
-import lol.pbu.kaiju.domain.User;
-import lol.pbu.kaiju.model.ProjectStatus;
-import lol.pbu.kaiju.model.VerificationStatus;
-import lol.pbu.kaiju.repository.UpcomingShiftReminder;
+import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.organization.Organization;
+import lol.pbu.kaiju.organization.VerificationStatus;
+import lol.pbu.kaiju.project.Project;
+import lol.pbu.kaiju.project.ProjectStatus;
+import lol.pbu.kaiju.shared.Text;
+import lol.pbu.kaiju.shift.Shift;
+import lol.pbu.kaiju.shift.ShiftSlot;
+import lol.pbu.kaiju.signup.ShiftSignup;
+import lol.pbu.kaiju.user.User;
 
 import java.net.URI;
 import java.time.DateTimeException;
@@ -259,7 +259,7 @@ public class EmailTemplateRenderer {
     }
 
     public static ZoneId resolveZoneId(@Nullable String rawTimezone) {
-        String normalized = Location.normalizeText(rawTimezone);
+        String normalized = Text.normalize(rawTimezone);
         if (normalized == null) {
             return ZoneOffset.UTC;
         }
@@ -351,7 +351,7 @@ public class EmailTemplateRenderer {
         boolean virtualShift = shift.isVirtual() || location == null;
         String locationName = virtualShift
                 ? null
-                : Objects.requireNonNullElse(Location.normalizeText(location.name()), DEFAULT_LOCATION_NAME);
+                : Objects.requireNonNullElse(Text.normalize(location.name()), DEFAULT_LOCATION_NAME);
         String locationAddress = virtualShift
                 ? null
                 : formatLocationAddress(
@@ -393,7 +393,7 @@ public class EmailTemplateRenderer {
         boolean virtualShift = input.virtualShift();
         String locationName = virtualShift
                 ? null
-                : Objects.requireNonNullElse(Location.normalizeText(input.locationName()), DEFAULT_LOCATION_NAME);
+                : Objects.requireNonNullElse(Text.normalize(input.locationName()), DEFAULT_LOCATION_NAME);
         String locationAddress = virtualShift
                 ? null
                 : formatLocationAddress(
@@ -403,8 +403,8 @@ public class EmailTemplateRenderer {
                         input.postalCode(),
                         input.countryCode()
                 );
-        String accessibilityNotes = virtualShift ? null : Location.normalizeText(input.accessibilityNotes());
-        String preparationNotes = Location.normalizeText(input.preparationNotes());
+        String accessibilityNotes = virtualShift ? null : Text.normalize(input.accessibilityNotes());
+        String preparationNotes = Text.normalize(input.preparationNotes());
         String safeManageUrl = sanitizeHttpUrl(input.manageUrl());
 
         String cancelledAtLabel = null;
@@ -539,17 +539,17 @@ public class EmailTemplateRenderer {
             @Nullable String countryCode
     ) {
         String stateAndZip = Stream.of(
-                        Location.normalizeText(stateProvince),
-                        Location.normalizeText(postalCode)
+                        Text.normalize(stateProvince),
+                        Text.normalize(postalCode)
                 )
                 .filter(Objects::nonNull)
                 .collect(Collectors.joining(" "));
 
         List<String> parts = Stream.of(
-                        Location.normalizeText(addressLine),
-                        Location.normalizeText(city),
+                        Text.normalize(addressLine),
+                        Text.normalize(city),
                         stateAndZip.isEmpty() ? null : stateAndZip,
-                        Location.normalizeText(countryCode)
+                        Text.normalize(countryCode)
                 )
                 .filter(Objects::nonNull)
                 .toList();

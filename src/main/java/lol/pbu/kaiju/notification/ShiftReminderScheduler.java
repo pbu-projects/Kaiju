@@ -7,8 +7,6 @@ import io.micronaut.transaction.TransactionDefinition;
 import io.micronaut.transaction.TransactionDefinition.Propagation;
 import io.micronaut.transaction.TransactionOperations;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.repository.ShiftReminderRepository;
-import lol.pbu.kaiju.repository.UpcomingShiftReminder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

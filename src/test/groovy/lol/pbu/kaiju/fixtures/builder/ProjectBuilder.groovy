@@ -1,25 +1,26 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.AdministrativeRegion
-import lol.pbu.kaiju.domain.Boundary
-import lol.pbu.kaiju.domain.Location
-import lol.pbu.kaiju.domain.Organization
-import lol.pbu.kaiju.domain.Project
-import lol.pbu.kaiju.domain.ProjectContribution
-import lol.pbu.kaiju.domain.User
-import lol.pbu.kaiju.dto.Coordinates
-import lol.pbu.kaiju.dto.CreateProjectRequest
-import lol.pbu.kaiju.dto.ProjectBoundaryRequest
-import lol.pbu.kaiju.dto.ProjectContributionRequest
-import lol.pbu.kaiju.dto.ProjectLocationRequest
-import lol.pbu.kaiju.dto.UpdateProjectRequest
-import lol.pbu.kaiju.model.AvailabilityUnit
-import lol.pbu.kaiju.model.ContributionType
-import lol.pbu.kaiju.model.PhysicalDemand
-import lol.pbu.kaiju.model.ProjectStatus
-import lol.pbu.kaiju.model.ProjectType
-import lol.pbu.kaiju.model.VerificationStatus
-import lol.pbu.kaiju.repository.ProjectRepository
+import lol.pbu.kaiju.boundary.Boundary
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.AvailabilityUnit
+import lol.pbu.kaiju.project.ContributionType
+import lol.pbu.kaiju.project.CreateProjectRequest
+import lol.pbu.kaiju.project.PhysicalDemand
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectBoundaryRequest
+import lol.pbu.kaiju.project.ProjectContribution
+import lol.pbu.kaiju.project.ProjectContributionRequest
+import lol.pbu.kaiju.project.ProjectLocationRequest
+import lol.pbu.kaiju.project.ProjectRepository
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.project.UpdateProjectRequest
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.shared.Coordinates
+import lol.pbu.kaiju.shared.Text
+import lol.pbu.kaiju.user.User
 import net.datafaker.Faker
 
 import java.time.OffsetDateTime
@@ -293,12 +294,12 @@ class ProjectBuilder {
                 deletedBy,
                 [],
                 [],
-                Location.normalizeText(imageUrl),
-                Location.normalizeText(slug),
+                Text.normalize(imageUrl),
+                Text.normalize(slug),
                 minAge,
                 maxGroupSize,
                 physicalDemand,
-                Location.normalizeText(preparationNotes),
+                Text.normalize(preparationNotes),
                 []
         )
         Project saved = projectRepository.save(toSave)

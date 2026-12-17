@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.security
 
-import lol.pbu.kaiju.model.UserRole
+import lol.pbu.kaiju.user.UserRole
 import spock.lang.Specification
 import spock.lang.Unroll
 

@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.fixtures.builder
 
-import lol.pbu.kaiju.domain.Tag
-import lol.pbu.kaiju.repository.TagRepository
+import lol.pbu.kaiju.tag.Tag
+import lol.pbu.kaiju.tag.TagRepository
 
 import java.util.UUID
 

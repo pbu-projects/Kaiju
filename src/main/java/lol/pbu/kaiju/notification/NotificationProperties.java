@@ -5,7 +5,7 @@ import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.core.bind.annotation.Bindable;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
-import lol.pbu.kaiju.domain.Location;
+import lol.pbu.kaiju.shared.Text;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -32,13 +32,13 @@ public record NotificationProperties(
 ) {
     @ConfigurationInject
     public NotificationProperties {
-        fromAddress = Location.normalizeText(fromAddress);
-        fromName = Location.normalizeText(fromName);
+        fromAddress = Text.normalize(fromAddress);
+        fromName = Text.normalize(fromName);
         if (fromName == null) {
             fromName = "Volunteer Monster";
         }
-        publicBaseUrl = stripTrailingSlashes(Location.normalizeText(publicBaseUrl));
-        managePath = normalizeManagePath(Location.normalizeText(managePath));
+        publicBaseUrl = stripTrailingSlashes(Text.normalize(publicBaseUrl));
+        managePath = normalizeManagePath(Text.normalize(managePath));
         leaseDuration = leaseDuration != null ? leaseDuration : Duration.ofMinutes(2);
         retryPollInterval = retryPollInterval != null ? retryPollInterval : Duration.ofSeconds(30);
         cleanupInterval = cleanupInterval != null ? cleanupInterval : Duration.ofHours(24);

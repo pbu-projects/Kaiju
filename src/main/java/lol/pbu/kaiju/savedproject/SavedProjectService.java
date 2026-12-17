@@ -8,12 +8,12 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.model.ProjectSearchCard;
-import lol.pbu.kaiju.model.ProjectSearchCardRow;
-import lol.pbu.kaiju.repository.UserRepository;
+import lol.pbu.kaiju.project.ProjectReadService;
+import lol.pbu.kaiju.project.ProjectSearchCard;
+import lol.pbu.kaiju.project.ProjectSearchCardRow;
 import lol.pbu.kaiju.security.AuthorizationService;
-import lol.pbu.kaiju.service.ProjectReadService;
-import lol.pbu.kaiju.util.PageRequests;
+import lol.pbu.kaiju.shared.PageRequests;
+import lol.pbu.kaiju.user.UserRepository;
 import org.jspecify.annotations.NonNull;
 import org.postgresql.util.PSQLState;
 

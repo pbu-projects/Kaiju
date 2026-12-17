@@ -3,17 +3,16 @@ package lol.pbu.kaiju.security;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.domain.Location;
-import lol.pbu.kaiju.domain.Organization;
-import lol.pbu.kaiju.domain.Project;
-import lol.pbu.kaiju.domain.Shift;
-import lol.pbu.kaiju.domain.User;
-import lol.pbu.kaiju.model.ProjectStatus;
-import lol.pbu.kaiju.model.VerificationStatus;
-import lol.pbu.kaiju.repository.BoundaryRepository;
-import lol.pbu.kaiju.repository.LocationRepository;
-import lol.pbu.kaiju.repository.PermissionQueryRepository;
-import lol.pbu.kaiju.repository.UserRepository;
+import lol.pbu.kaiju.boundary.BoundaryRepository;
+import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.location.LocationRepository;
+import lol.pbu.kaiju.organization.Organization;
+import lol.pbu.kaiju.organization.VerificationStatus;
+import lol.pbu.kaiju.project.Project;
+import lol.pbu.kaiju.project.ProjectStatus;
+import lol.pbu.kaiju.shift.Shift;
+import lol.pbu.kaiju.user.User;
+import lol.pbu.kaiju.user.UserRepository;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
@@ -32,8 +31,8 @@ import java.util.UUID;
 import static io.micronaut.http.HttpStatus.FORBIDDEN;
 import static io.micronaut.http.HttpStatus.NOT_FOUND;
 import static io.micronaut.http.HttpStatus.UNAUTHORIZED;
-import static lol.pbu.kaiju.model.ProjectStatus.ACTIVE;
-import static lol.pbu.kaiju.model.ProjectStatus.PENDING;
+import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE;
+import static lol.pbu.kaiju.project.ProjectStatus.PENDING;
 
 @Singleton
 @Transactional(readOnly = true)

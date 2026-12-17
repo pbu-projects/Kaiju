@@ -5,12 +5,7 @@ import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import io.micronaut.transaction.TransactionOperations
 import jakarta.inject.Inject
-import lol.pbu.kaiju.controller.BaseControllerSpec
-import lol.pbu.kaiju.domain.NotificationOutbox
-import lol.pbu.kaiju.model.NotificationEventType
-import lol.pbu.kaiju.model.NotificationStatus
-import lol.pbu.kaiju.repository.NewNotificationOutbox
-import lol.pbu.kaiju.repository.NotificationOutboxRepository
+import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import spock.util.concurrent.PollingConditions
 
 import java.sql.Connection
