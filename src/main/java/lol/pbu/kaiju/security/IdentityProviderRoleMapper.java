@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.security;
 
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.user.UserRole;
 import org.jspecify.annotations.NonNull;
@@ -26,6 +27,17 @@ public class IdentityProviderRoleMapper {
     public static final String GROUP_REGION_AGENTS = "Kaiju Region Agents";
     public static final String CLAIMS_GROUPS_KEY = "groups";
 
+    private final boolean allowIdpElevatedRoles;
+
+    @Inject
+    public IdentityProviderRoleMapper(@NonNull SecurityProperties securityProperties) {
+        this(securityProperties.allowIdpElevatedRoles());
+    }
+
+    IdentityProviderRoleMapper(boolean allowIdpElevatedRoles) {
+        this.allowIdpElevatedRoles = allowIdpElevatedRoles;
+    }
+
     /**
      * Resolves the user role from a collection of login provider group names.
      *
@@ -34,7 +46,7 @@ public class IdentityProviderRoleMapper {
      */
     @NonNull
     public UserRole resolveRoleFromGroups(@Nullable Collection<String> groups) {
-        if (groups == null || groups.isEmpty()) {
+        if (!allowIdpElevatedRoles || groups == null || groups.isEmpty()) {
             return UserRole.STANDARD_USER;
         }
 

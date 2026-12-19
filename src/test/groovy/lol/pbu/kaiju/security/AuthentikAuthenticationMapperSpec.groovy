@@ -1,5 +1,9 @@
 package lol.pbu.kaiju.security
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.security.authentication.AuthenticationResponse
@@ -12,9 +16,12 @@ import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
 import lol.pbu.kaiju.user.UserRole
 import lol.pbu.kaiju.user.UserService
+import org.postgresql.util.PSQLException
+import org.postgresql.util.ServerErrorMessage
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
+import org.slf4j.LoggerFactory
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -167,28 +174,46 @@ class AuthentikAuthenticationMapperSpec extends Specification {
     }
 
     @Unroll
-    def "should return failure when provisionOrGetUser throws #scenario"() {
-        given: "a mock UserService that throws an exception"
+    def "should return failure without leaking PII when provisionOrGetUser throws #scenario"() {
+        given: "a mock UserService that throws an exception and a log appender"
+        String secretEmail = "secret.user@example.com"
         UserService mockUserService = Mock()
         mockUserService.provisionOrGetUser(_ as String, _ as String, _ as String, _ as UserRole) >> { throw thrownException }
         AuthentikAuthenticationMapper testMapper = new AuthentikAuthenticationMapper(mockUserService, identityProviderRoleMapper)
-        OpenIdClaims claims = claimsFor(email: "err@example.com")
+        OpenIdClaims claims = claimsFor(email: secretEmail)
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthentikAuthenticationMapper)
+        ListAppender<ILoggingEvent> appender = new ListAppender<>()
+        appender.start()
+        logger.addAppender(appender)
 
         when: "the mapper processes the login"
         AuthenticationResponse response = await(testMapper.createAuthenticationResponse("authentik", new OpenIdTokenResponse(), claims, null))
 
-        then: "authentication fails cleanly with the expected message"
+        then: "authentication fails cleanly without leaking email PII in response or logs"
         verifyAll(response) {
             !isAuthenticated()
             getMessage().isPresent()
             getMessage().get() == expectedMessage
         }
+        verifyAll {
+            !appender.list.isEmpty()
+            appender.list.every { event ->
+                !event.formattedMessage.contains(secretEmail) &&
+                        (event.throwableProxy == null || !ThrowableProxyUtil.asString(event.throwableProxy).contains(secretEmail))
+            }
+        }
+
+        cleanup:
+        logger.detachAppender(appender)
+        appender.stop()
 
         where:
-        scenario                   | thrownException                                                         || expectedMessage
-        "exception with message"   | new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account is deleted") || "User account is deleted"
-        "exception with blank msg" | new RuntimeException("   ")                                             || "Authentication failed"
-        "exception with null msg"  | new RuntimeException()                                                  || "Authentication failed"
+        scenario                     | thrownException                                                                                                                                                                          || expectedMessage
+        "exception with message"     | new HttpStatusException(HttpStatus.UNAUTHORIZED, "User account is deleted")                                                                                                              || "User account is deleted"
+        "exception with blank msg"   | new RuntimeException("   ")                                                                                                                                                              || "Authentication failed"
+        "exception with null msg"    | new RuntimeException()                                                                                                                                                                   || "Authentication failed"
+        "non-http exception w/ PII"  | new RuntimeException("Detail: Key (email)=(secret.user@example.com) already exists.")                                                                                                    || "Authentication failed"
+        "PostgreSQL PSQLException"   | new RuntimeException("Wrapped", new PSQLException(new ServerErrorMessage("SERROR\u0000C23505\u0000Mduplicate key value violates unique constraint\u0000DKey (email)=(secret.user@example.com) already exists.\u0000"))) || "Authentication failed"
     }
 
     def "should lookup existing user and return authentication response with db role and permissions"() {

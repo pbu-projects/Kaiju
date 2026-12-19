@@ -50,3 +50,33 @@ Because Jenny is logging in for the first time, Kaiju reads her verified email a
 Kaiju sets a secure `JWT` session cookie in Jenny's browser and redirects her to the home page (`303 See Other`). Her browser can now use this session cookie to look at volunteer projects, sign up for shifts, and view her profile.
 
 image::oauth-login-flow.svg[align="center",width=100%]
+
+== API Bearer Tokens for Frontend Servers
+
+When a frontend server (such as Next.js) signs in users on its own and calls Kaiju server-to-server, it sends a short-lived signed `access_token` in the `Authorization: Bearer <token>` header.
+
+Kaiju checks five claims on every API Bearer token:
+
+* `iss`: Must match the trusted identity provider URL (`OAUTH_ISSUER`).
+* `aud`: Must contain the API audience configured in `OAUTH_API_AUDIENCE` (falls back to `OAUTH_CLIENT_ID` for local development if left blank). Browser session cookies and login callbacks continue to check `OAUTH_CLIENT_ID`.
+* `sub`: The user's unique subject ID from the identity provider.
+* `email`: The user's email address.
+* `email_verified`: Must be `true` (or `"true"`).
+
+When an HTTP request includes an `Authorization: Bearer ...` header, Kaiju validates only that Bearer token and ignores any browser `JWT` cookie on the request.
+
+If your production deployment only accepts API Bearer tokens and does not serve browser OAuth login directly from Kaiju, you can also set `MICRONAUT_SECURITY_AUTHENTICATION=bearer`.
+
+== Production Safeguard for Starting Roles
+
+By default, `kaiju.security.allow-idp-elevated-roles` (`KAIJU_ALLOW_IDP_ELEVATED_ROLES`) is `false`. That means every brand-new user who signs in for the first time starts as `STANDARD_USER`, even if their identity provider token lists admin groups.
+
+* **Production**: Keep `KAIJU_ALLOW_IDP_ELEVATED_ROLES=false` so elevated roles are granted only inside Kaiju's database.
+* **Local Development**: Set `KAIJU_ALLOW_IDP_ELEVATED_ROLES=true` only if you want test logins to auto-assign admin roles from identity provider groups.
+
+To promote your first `GLOBAL_ADMIN` in a fresh production database after that person signs in once, run:
+
+[source,sql]
+----
+UPDATE users SET role = 'GLOBAL_ADMIN' WHERE email = 'admin@example.org';
+----

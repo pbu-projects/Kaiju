@@ -46,7 +46,7 @@ micronaut:
           reactive-validator-execute-on-blocking: true
         claims-validators:
           issuer: ${OAUTH_ISSUER:`http://localhost:9000/application/o/kaiju/`}
-          audience: ${OAUTH_CLIENT_ID:kaiju-client}
+          openid-idtoken: false
     oauth2:
       clients:
         authentik:
@@ -85,6 +85,9 @@ micrometer:
       client:
         enabled: true
 kaiju:
+  security:
+    api-audience: ${OAUTH_API_AUDIENCE:}
+    allow-idp-elevated-roles: ${KAIJU_ALLOW_IDP_ELEVATED_ROLES:false}
   notifications:
     enabled: ${KAIJU_NOTIFICATIONS_ENABLED:false}
     from-address: ${KAIJU_NOTIFICATIONS_FROM_ADDRESS:`noreply@volunteer.monster`}

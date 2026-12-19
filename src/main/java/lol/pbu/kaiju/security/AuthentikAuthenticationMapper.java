@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.security;
 
 import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.authentication.AuthenticationResponse;
@@ -10,6 +11,7 @@ import io.micronaut.security.oauth2.endpoint.token.response.OpenIdClaims;
 import io.micronaut.security.oauth2.endpoint.token.response.OpenIdTokenResponse;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.shared.SqlErrors;
 import lol.pbu.kaiju.user.User;
 import lol.pbu.kaiju.user.UserRole;
 import lol.pbu.kaiju.user.UserService;
@@ -76,8 +78,12 @@ public class AuthentikAuthenticationMapper implements OpenIdAuthenticationMapper
         try {
             user = userService.provisionOrGetUser(issuer, subject, canonicalEmail, initialRole);
         } catch (Exception e) {
-            LOG.warn("Failed to provision or authenticate user for issuer {}", issuer, e);
-            String message = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : "Authentication failed";
+            LOG.warn("Failed to provision or authenticate user for issuer {}: {}", issuer, SqlErrors.summarize(e));
+            String message = e instanceof HttpStatusException
+                    && e.getMessage() != null
+                    && !e.getMessage().isBlank()
+                    ? e.getMessage()
+                    : "Authentication failed";
             return Publishers.just(AuthenticationResponse.failure(message));
         }
 

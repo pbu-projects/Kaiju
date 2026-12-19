@@ -62,10 +62,13 @@ We do not just check your title. We check if your title gives you the exact perm
 | Every permission, including `system:user:manage` and `system:admin`
 |===
 
-When a new user signs in for the first time, a helper class called `IdentityProviderRoleMapper` reads the groups on their token and sets their starting role:
+When a new user signs in for the first time, Kaiju starts everyone at `STANDARD_USER` by default (`kaiju.security.allow-idp-elevated-roles` defaults to `false`). When that setting is turned on for local testing, `IdentityProviderRoleMapper` reads the groups on their token and picks their starting role:
 
 [source,java]
 ----
+if (!allowIdpElevatedRoles || groups == null || groups.isEmpty()) {
+    return UserRole.STANDARD_USER;
+}
 if (groups.contains("Kaiju Global Admins")) {
     return UserRole.GLOBAL_ADMIN;
 }
@@ -77,6 +80,8 @@ if (groups.contains("Kaiju Region Agents")) {
 }
 return UserRole.STANDARD_USER;
 ----
+
+See xref:security-oauth.adoc[Signing In and Volunteer Accounts] for production role setup and API Bearer token rules.
 
 == Protecting Actions in the Code
 

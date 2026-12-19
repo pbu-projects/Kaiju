@@ -8,6 +8,7 @@ import io.micronaut.security.token.RolesFinder;
 import io.micronaut.security.token.config.TokenConfiguration;
 import io.micronaut.security.token.jwt.validator.DefaultJwtAuthenticationFactory;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.shared.SqlErrors;
 import lol.pbu.kaiju.user.User;
 import lol.pbu.kaiju.user.UserRole;
 import lol.pbu.kaiju.user.UserService;
@@ -55,7 +56,7 @@ public class KaijuJwtAuthenticationFactory extends DefaultJwtAuthenticationFacto
             }
 
             if (!ClaimExtractor.isEmailVerified(claims.get("email_verified"))) {
-                LOG.warn("Rejecting JWT: email is not verified or verification claim is missing for {}", email);
+                LOG.warn("Rejecting JWT: email is not verified or verification claim is missing");
                 return Optional.empty();
             }
 
@@ -96,7 +97,7 @@ public class KaijuJwtAuthenticationFactory extends DefaultJwtAuthenticationFacto
                     claims
             ));
         } catch (Exception e) {
-            LOG.error("Failed to authenticate user due to database or service error", e);
+            LOG.error("Failed to authenticate user due to database or service error: {}", SqlErrors.summarize(e));
             return Optional.empty();
         }
     }

@@ -1,5 +1,10 @@
 package lol.pbu.kaiju.user
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
@@ -12,6 +17,9 @@ import lol.pbu.kaiju.location.LocationRepository
 import lol.pbu.kaiju.security.AuthorizationService
 import lol.pbu.kaiju.security.PermissionQueryRepository
 import org.locationtech.jts.geom.GeometryFactory
+import org.postgresql.util.PSQLException
+import org.postgresql.util.ServerErrorMessage
+import org.slf4j.LoggerFactory
 import spock.lang.Unroll
 
 import java.sql.SQLException
@@ -279,8 +287,8 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "provisionOrGetUser rethrows #expectedType.simpleName when #scenario"() {
-        given: "a mocked UserRepository that fails on save"
+    def "provisionOrGetUser rethrows #expectedType.simpleName without logging email PII when #scenario"() {
+        given: "a mocked UserRepository that fails on save and a log appender"
         UserRepository repo = Mock(UserRepository)
         DefaultUserService svc = new DefaultUserService(
                 repo,
@@ -288,26 +296,85 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
         )
         String issuer = TEST_ISSUER
         String subject = "sub-${UUID.randomUUID()}"
-        String email = "prov-${UUID.randomUUID()}@example.com"
+        String secretEmail = "secret.user@example.com"
         repo.findByIssuerAndSubject(issuer, subject) >>> identityResponses
-        repo.findByEmail(email) >>> lookupResponses
+        repo.findByEmail(secretEmail) >>> lookupResponses
         repo.save(_ as User) >> { throw thrownError }
+        Logger logger = (Logger) LoggerFactory.getLogger(DefaultUserService)
+        ListAppender<ILoggingEvent> appender = new ListAppender<>()
+        appender.start()
+        logger.addAppender(appender)
 
         when: "provisioning the user"
-        svc.provisionOrGetUser(issuer, subject, email, UserRole.STANDARD_USER)
+        svc.provisionOrGetUser(issuer, subject, secretEmail, UserRole.STANDARD_USER)
 
-        then: "the expected exception and message are thrown"
+        then: "the expected exception is thrown without email PII in message, cause, or logs"
         Throwable ex = thrown(Throwable)
         verifyAll {
             expectedType.isInstance(ex)
-            exactMessage ? ex.message == expectedMessage : ex.message.contains(expectedMessage)
+            exactMessage ? ex.message == expectedMessage : ex.message.startsWith(expectedMessage)
+            !ex.message?.contains(secretEmail)
+            !expectNoCause || ex.cause == null
+            !appender.list.isEmpty()
+            appender.list.every { event ->
+                !event.formattedMessage.contains(secretEmail) &&
+                        (event.throwableProxy == null || !ThrowableProxyUtil.asString(event.throwableProxy).contains(secretEmail))
+            }
         }
 
+        cleanup:
+        logger.detachAppender(appender)
+        appender.stop()
+
         where:
-        scenario                                                 | thrownError                                                                           | identityResponses                    | lookupResponses                      || expectedType             | expectedMessage                                         | exactMessage
-        "save hits a non-unique SQLException"                    | new IllegalStateException("Connection error", new SQLException("Lost link", "08001")) | [Optional.empty()]                   | [Optional.empty()]                   || IllegalStateException    | "Connection error"                                      | true
-        "save hits a RuntimeException without SQLException"      | new IllegalArgumentException("Unexpected failure")                                    | [Optional.empty()]                   | [Optional.empty()]                   || IllegalArgumentException | "Unexpected failure"                                    | true
-        "unique violation occurs and user still cannot be found" | new RuntimeException("Duplicate key", new SQLException("Unique violation", "23505"))  | [Optional.empty(), Optional.empty()] | [Optional.empty(), Optional.empty()] || IllegalStateException    | "User record could not be found after unique violation" | false
+        scenario                                                    | thrownError                                                                                                                                                                          | identityResponses                    | lookupResponses                      || expectedType             | expectedMessage                                         | exactMessage | expectNoCause
+        "save hits a non-unique SQLException"                       | new IllegalStateException("Connection error", new SQLException("Lost link", "08001"))                                                                                                | [Optional.empty()]                   | [Optional.empty()]                   || IllegalStateException    | "Connection error"                                      | true         | false
+        "save hits a non-unique PSQLException"                      | new RuntimeException("Wrapped", new PSQLException(new ServerErrorMessage("SERROR\u0000C08001\u0000Mconnection lost\u0000DKey (email)=(secret.user@example.com) detail.\u0000")))  | [Optional.empty()]                   | [Optional.empty()]                   || RuntimeException         | "Wrapped"                                               | true         | false
+        "save hits a RuntimeException without SQLException"         | new IllegalArgumentException("Unexpected failure")                                                                                                                                   | [Optional.empty()]                   | [Optional.empty()]                   || IllegalArgumentException | "Unexpected failure"                                    | true         | false
+        "unique violation occurs and user still cannot be found"    | new RuntimeException("Duplicate key", new SQLException("Unique violation", "23505"))                                                                                                 | [Optional.empty(), Optional.empty()] | [Optional.empty(), Optional.empty()] || IllegalStateException    | "User record could not be found after unique violation" | false        | true
+        "PSQLException unique violation and user cannot be found"   | new RuntimeException("Wrapped", new PSQLException(new ServerErrorMessage("SERROR\u0000C23505\u0000Mduplicate key\u0000DKey (email)=(secret.user@example.com) already exists.\u0000"))) | [Optional.empty(), Optional.empty()] | [Optional.empty(), Optional.empty()] || IllegalStateException    | "User record could not be found after unique violation" | false        | true
+    }
+
+    def "provisionOrGetUser resolves concurrent PSQLException unique violation and logs at INFO without email PII"() {
+        given: "a mocked UserRepository hitting a concurrent 23505 race and then resolving the existing user"
+        UserRepository repo = Mock(UserRepository)
+        DefaultUserService svc = new DefaultUserService(
+                repo,
+                new AuthorizationService(Mock(PermissionQueryRepository), repo, Mock(LocationRepository), Mock(BoundaryRepository), new GeometryFactory())
+        )
+        String issuer = TEST_ISSUER
+        String subject = "sub-${UUID.randomUUID()}"
+        String secretEmail = "secret.user@example.com"
+        User existing = new User(UUID.randomUUID(), secretEmail, UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC), issuer, subject, null)
+        repo.findByIssuerAndSubject(issuer, subject) >>> [Optional.empty(), Optional.of(existing)]
+        repo.findByEmail(secretEmail) >> Optional.empty()
+        repo.save(_ as User) >> {
+            throw new RuntimeException(
+                    "Wrapped",
+                    new PSQLException(new ServerErrorMessage("SERROR\u0000C23505\u0000Mduplicate key\u0000DKey (email)=(secret.user@example.com) already exists.\u0000"))
+            )
+        }
+        Logger logger = (Logger) LoggerFactory.getLogger(DefaultUserService)
+        ListAppender<ILoggingEvent> appender = new ListAppender<>()
+        appender.start()
+        logger.addAppender(appender)
+
+        when: "provisioning the user"
+        User resolved = svc.provisionOrGetUser(issuer, subject, secretEmail, UserRole.STANDARD_USER)
+
+        then: "existing user is returned and INFO log omits email PII"
+        verifyAll {
+            resolved.id() == existing.id()
+            appender.list.any { it.level == Level.INFO }
+            appender.list.every { event ->
+                !event.formattedMessage.contains(secretEmail) &&
+                        (event.throwableProxy == null || !ThrowableProxyUtil.asString(event.throwableProxy).contains(secretEmail))
+            }
+        }
+
+        cleanup:
+        logger.detachAppender(appender)
+        appender.stop()
     }
 
     @Unroll

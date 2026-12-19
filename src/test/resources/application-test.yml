@@ -42,6 +42,8 @@ test-resources:
       enabled: false
 
 kaiju:
+  security:
+    allow-idp-elevated-roles: true
   notifications:
     enabled: false
   signup:

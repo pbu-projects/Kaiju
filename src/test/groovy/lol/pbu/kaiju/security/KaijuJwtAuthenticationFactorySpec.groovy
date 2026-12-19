@@ -1,5 +1,9 @@
 package lol.pbu.kaiju.security
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import com.nimbusds.jwt.JWT
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.PlainJWT
@@ -11,6 +15,9 @@ import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
 import lol.pbu.kaiju.user.UserRole
 import lol.pbu.kaiju.user.UserService
+import org.postgresql.util.PSQLException
+import org.postgresql.util.ServerErrorMessage
+import org.slf4j.LoggerFactory
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -181,19 +188,35 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
     }
 
     @Unroll
-    def "createAuthentication | returns empty when email_verified claim is '#verifiedClaim'"() {
-        given: "a JWT with unverified or missing email_verified claim"
-        Map tokenArgs = [subject: "unverified-user", email: "unverified@kaiju.local"]
+    def "createAuthentication | returns empty without logging email when email_verified claim is '#verifiedClaim'"() {
+        given: "a JWT with unverified or missing email_verified claim and a log appender"
+        String secretEmail = "unverified@kaiju.local"
+        Map tokenArgs = [subject: "unverified-user", email: secretEmail]
         if (verifiedClaim != "MISSING") {
             tokenArgs.emailVerified = verifiedClaim
         }
         JWT token = buildToken(tokenArgs)
+        Logger logger = (Logger) LoggerFactory.getLogger(KaijuJwtAuthenticationFactory)
+        ListAppender<ILoggingEvent> appender = new ListAppender<>()
+        appender.start()
+        logger.addAppender(appender)
 
         when: "the factory creates authentication"
         def authOpt = factory.createAuthentication(token)
 
-        then: "authentication is rejected with empty optional"
-        authOpt.isEmpty()
+        then: "authentication is rejected without leaking email in logs"
+        verifyAll {
+            authOpt.isEmpty()
+            !appender.list.isEmpty()
+            appender.list.every { event ->
+                !event.formattedMessage.contains(secretEmail) &&
+                        (event.throwableProxy == null || !ThrowableProxyUtil.asString(event.throwableProxy).contains(secretEmail))
+            }
+        }
+
+        cleanup:
+        logger.detachAppender(appender)
+        appender.stop()
 
         where:
         verifiedClaim << ["MISSING", null, false, "false", "FALSE", "unverified", "no", 0]
@@ -254,22 +277,44 @@ class KaijuJwtAuthenticationFactorySpec extends Specification {
         claimValue << ["true", " TRUE "]
     }
 
-    def "createAuthentication | should return empty when database lookup fails gracefully"() {
+    @Unroll
+    def "createAuthentication | returns empty without logging email PII when #scenario occurs"() {
         given: "a factory with a user service that throws an exception"
+        String secretEmail = "secret.user@example.com"
         UserService failingUserService = Mock(UserService)
         failingUserService.provisionOrGetUser(_ as String, _ as String, _ as String, _ as UserRole) >> {
-            throw new RuntimeException("DB connection error")
+            throw thrownException
         }
         KaijuJwtAuthenticationFactory failingFactory = new KaijuJwtAuthenticationFactory(tokenConfiguration, rolesFinder, failingUserService, identityProviderRoleMapper)
+        Logger logger = (Logger) LoggerFactory.getLogger(KaijuJwtAuthenticationFactory)
+        ListAppender<ILoggingEvent> appender = new ListAppender<>()
+        appender.start()
+        logger.addAppender(appender)
 
         and: "a JWT with a valid email claim"
-        JWT token = buildToken(email: "transient.failure@kaiju.local", emailVerified: true)
+        JWT token = buildToken(email: secretEmail, emailVerified: true)
 
         when: "the factory creates authentication"
         def authOpt = failingFactory.createAuthentication(token)
 
-        then: "empty optional is returned without throwing exception"
-        authOpt.isEmpty()
+        then: "empty optional is returned and no email PII appears in logs"
+        verifyAll {
+            authOpt.isEmpty()
+            !appender.list.isEmpty()
+            appender.list.every { event ->
+                !event.formattedMessage.contains(secretEmail) &&
+                        (event.throwableProxy == null || !ThrowableProxyUtil.asString(event.throwableProxy).contains(secretEmail))
+            }
+        }
+
+        cleanup:
+        logger.detachAppender(appender)
+        appender.stop()
+
+        where:
+        scenario                     | thrownException
+        "generic runtime exception"  | new RuntimeException("DB connection error for secret.user@example.com")
+        "PostgreSQL PSQLException"   | new RuntimeException("Wrapped", new PSQLException(new ServerErrorMessage("SERROR\u0000C23505\u0000Mduplicate key value violates unique constraint\u0000DKey (email)=(secret.user@example.com) already exists.\u0000")))
     }
 
     def "createAuthentication | should return empty when claims set is null"() {

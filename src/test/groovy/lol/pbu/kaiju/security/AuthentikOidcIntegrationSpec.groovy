@@ -16,6 +16,7 @@ import io.micronaut.http.client.BlockingHttpClient
 import io.micronaut.http.client.HttpClient
 import io.micronaut.http.client.annotation.Client
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.cookie.Cookie
 import io.micronaut.runtime.server.EmbeddedServer
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
@@ -198,20 +199,27 @@ class AuthentikOidcIntegrationSpec extends Specification {
     private static final String SYNTHETIC_ADMIN_EMAIL = "synthetic.hmac.admin@kaiju.local"
     private static final String SYNTHETIC_ADMIN_SUBJECT = "synthetic-hmac-admin-sub"
 
-    private String signHmacJwt(Date issueTime, Date expirationTime, String issuer = authentikDriver.issuer, String audience = authentikDriver.clientId) {
+    private String signHmacJwt(
+            Date issueTime,
+            Date expirationTime,
+            String issuer = authentikDriver.issuer,
+            String audience = authentikDriver.clientId,
+            Object emailVerified = true
+    ) {
         byte[] secretBytes = "pleaseChangeThisSecretForANewOne32Bits".getBytes(StandardCharsets.UTF_8)
         MACSigner signer = new MACSigner(secretBytes)
-        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                 .issuer(issuer)
                 .audience(audience)
                 .subject(SYNTHETIC_ADMIN_SUBJECT)
                 .claim("email", SYNTHETIC_ADMIN_EMAIL)
-                .claim("email_verified", true)
                 .claim("groups", ["Kaiju Global Admins"])
                 .issueTime(issueTime)
                 .expirationTime(expirationTime)
-                .build()
-        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims)
+        if (emailVerified != "OMIT") {
+            builder.claim("email_verified", emailVerified)
+        }
+        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), builder.build())
         jwt.sign(signer)
         return jwt.serialize()
     }
@@ -299,6 +307,79 @@ class AuthentikOidcIntegrationSpec extends Specification {
         then: "access is rejected with 401 Unauthorized"
         HttpClientResponseException ex = thrown()
         ex.status == HttpStatus.UNAUTHORIZED
+    }
+
+    @Unroll
+    def "HTTP requests with negative email_verified (#scenario) return 401 Unauthorized"() {
+        given: "a cryptographically valid HMAC-signed token with unverified or missing email_verified"
+        long nowMillis = System.currentTimeMillis()
+        String unverifiedToken = signHmacJwt(
+                new Date(nowMillis),
+                new Date(nowMillis + 60000),
+                authentikDriver.issuer,
+                authentikDriver.clientId,
+                emailVerifiedValue
+        )
+
+        when: "calling GET /users/me with the unverified token"
+        client.exchange(
+                HttpRequest.GET("/users/me")
+                        .header("Authorization", "Bearer ${unverifiedToken}")
+        )
+
+        then: "access is rejected with 401 Unauthorized"
+        HttpClientResponseException ex = thrown()
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        scenario  | emailVerifiedValue
+        "false"   | false
+        "missing" | "OMIT"
+    }
+
+    def "live Authentik RS256 access_token authenticates Bearer requests to GET /users/me"() {
+        given: "a live OIDC token pair for Victor Volunteer"
+        Map<String, String> tokens = authentikDriver.obtainLiveTokens("victor.volunteer1@kaiju.local")
+        assert tokens.accessToken != null
+
+        when: "calling GET /users/me with the live RS256 access_token as Bearer"
+        def response = client.exchange(
+                HttpRequest.GET("/users/me")
+                        .header("Authorization", "Bearer ${tokens.accessToken}"),
+                User
+        )
+
+        then: "access is granted with 200 OK for Victor Volunteer"
+        verifyAll(response) {
+            status == HttpStatus.OK
+            body().email() == "victor.volunteer1@kaiju.local"
+        }
+    }
+
+    @Unroll
+    def "valid JWT session cookie cannot mask #scenario Bearer token in fallback audience mode"() {
+        given: "a valid live Authentik ID token in the JWT cookie and a bad Bearer token"
+        Map<String, String> tokens = authentikDriver.obtainLiveTokens("victor.volunteer1@kaiju.local")
+        long nowMillis = System.currentTimeMillis()
+        String badBearer = switch (scenario) {
+            case "expired" -> signHmacJwt(new Date(nowMillis - 120000), new Date(nowMillis - 60000))
+            case "wrong-aud" -> signHmacJwt(new Date(nowMillis), new Date(nowMillis + 60000), authentikDriver.issuer, "other-aud")
+            default -> "not-a-valid-jwt"
+        }
+
+        when: "calling GET /users/me with both the bad Bearer header and valid JWT cookie"
+        client.exchange(
+                HttpRequest.GET("/users/me")
+                        .header("Authorization", "Bearer ${badBearer}")
+                        .cookie(Cookie.of("JWT", tokens.idToken))
+        )
+
+        then: "access is rejected with 401 Unauthorized"
+        HttpClientResponseException ex = thrown()
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        scenario << ["malformed", "expired", "wrong-aud"]
     }
 
     def "HTTP requests with tampered token signature return 401 Unauthorized"() {

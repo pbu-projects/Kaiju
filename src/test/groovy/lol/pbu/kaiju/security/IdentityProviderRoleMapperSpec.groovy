@@ -6,74 +6,100 @@ import spock.lang.Unroll
 
 class IdentityProviderRoleMapperSpec extends Specification {
 
-    IdentityProviderRoleMapper mapper = new IdentityProviderRoleMapper()
-
-    def "should return STANDARD_USER when groups collection is null or empty"() {
-        expect:
-        verifyAll {
-            mapper.resolveRoleFromGroups(null) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromGroups([]) == UserRole.STANDARD_USER
+    private static UserRole expectedRoleWhenEnabled(List<String> groups) {
+        if (groups == null || groups.isEmpty()) {
+            return UserRole.STANDARD_USER
         }
-    }
-
-    def "should return STANDARD_USER when collection contains only null or unmapped elements"() {
-        expect:
-        mapper.resolveRoleFromGroups([null, "", "Unknown Group"]) == UserRole.STANDARD_USER
-    }
-
-    @Unroll
-    def "should map single group '#groupName' to role '#expectedRole'"() {
-        expect:
-        mapper.resolveRoleFromGroups([groupName]) == expectedRole
-
-        where:
-        groupName                                         | expectedRole
-        IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS    | UserRole.GLOBAL_ADMIN
-        IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS | UserRole.REGION_DIRECTOR
-        IdentityProviderRoleMapper.GROUP_REGION_AGENTS    | UserRole.REGION_AGENT
-        "Kaiju Org Admins"                                | UserRole.STANDARD_USER
-        "Kaiju Org Managers"                              | UserRole.STANDARD_USER
-        "Kaiju Standard Users"                            | UserRole.STANDARD_USER
-        "Arbitrary Group"                                 | UserRole.STANDARD_USER
+        if (groups.contains(IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS)) {
+            return UserRole.GLOBAL_ADMIN
+        }
+        if (groups.contains(IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS)) {
+            return UserRole.REGION_DIRECTOR
+        }
+        if (groups.contains(IdentityProviderRoleMapper.GROUP_REGION_AGENTS)) {
+            return UserRole.REGION_AGENT
+        }
+        return UserRole.STANDARD_USER
     }
 
     @Unroll
-    def "should resolve highest privilege role from multi-group combination #groups to #expectedRole"() {
+    def "resolveRoleFromGroups returns #expectedRole when allowIdpElevatedRoles=#allowElevated and groups=#groups"() {
+        given:
+        IdentityProviderRoleMapper mapper = new IdentityProviderRoleMapper(allowElevated)
+
         expect:
         mapper.resolveRoleFromGroups(groups) == expectedRole
 
         where:
-        groups                                                                                                                                              | expectedRole
-        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_REGION_AGENTS]                                                                            | UserRole.REGION_AGENT
-        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS]                                                                         | UserRole.REGION_DIRECTOR
-        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS]                                                 | UserRole.REGION_DIRECTOR
-        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]                                                                            | UserRole.GLOBAL_ADMIN
-        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]                                                    | UserRole.GLOBAL_ADMIN
-        [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]                                                 | UserRole.GLOBAL_ADMIN
-        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS] | UserRole.GLOBAL_ADMIN
+        [allowElevated, groups] << [
+                [true, false],
+                [
+                        null,
+                        [],
+                        [null, "", "Unknown Group"],
+                        [IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS],
+                        ["Kaiju Org Admins"],
+                        ["Kaiju Org Managers"],
+                        ["Kaiju Standard Users"],
+                        ["Arbitrary Group"],
+                        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_REGION_AGENTS],
+                        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS],
+                        ["Kaiju Standard Users", IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS],
+                        [IdentityProviderRoleMapper.GROUP_REGION_AGENTS, IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS, IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]
+                ]
+        ].combinations()
+        expectedRole = allowElevated ? expectedRoleWhenEnabled(groups) : UserRole.STANDARD_USER
     }
 
-    def "should resolve role from claims map"() {
+    @Unroll
+    def "resolveRoleFromClaims handles allowIdpElevatedRoles=#allowElevated and claims=#claims"() {
+        given:
+        IdentityProviderRoleMapper mapper = new IdentityProviderRoleMapper(allowElevated)
+
         expect:
-        verifyAll {
-            mapper.resolveRoleFromClaims(null) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromClaims([:]) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromClaims([(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): [IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]]) == UserRole.GLOBAL_ADMIN
-            mapper.resolveRoleFromClaims([(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS]]) == UserRole.REGION_DIRECTOR
-            mapper.resolveRoleFromClaims([(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): "Kaiju Standard Users"]) == UserRole.STANDARD_USER
-        }
+        mapper.resolveRoleFromClaims(claims) == expectedRole
+
+        where:
+        [allowElevated, claimCase] << [
+                [true, false],
+                [
+                        [claims: null, role: UserRole.STANDARD_USER],
+                        [claims: [:], role: UserRole.STANDARD_USER],
+                        [claims: [(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): [IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS]], role: UserRole.GLOBAL_ADMIN],
+                        [claims: [(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS]], role: UserRole.REGION_DIRECTOR],
+                        [claims: [(IdentityProviderRoleMapper.CLAIMS_GROUPS_KEY): "Kaiju Standard Users"], role: UserRole.STANDARD_USER]
+                ]
+        ].combinations()
+        claims = claimCase.claims
+        expectedRole = allowElevated ? claimCase.role : UserRole.STANDARD_USER
     }
 
-    def "should handle various groups object types gracefully"() {
+    @Unroll
+    def "resolveRoleFromGroupObject handles allowIdpElevatedRoles=#allowElevated and input=#inputCase.label"() {
+        given:
+        IdentityProviderRoleMapper mapper = new IdentityProviderRoleMapper(allowElevated)
+
         expect:
-        verifyAll {
-            mapper.resolveRoleFromGroupObject(null) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromGroupObject(IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS) == UserRole.GLOBAL_ADMIN
-            mapper.resolveRoleFromGroupObject([IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS] as String[]) == UserRole.REGION_DIRECTOR
-            mapper.resolveRoleFromGroupObject([IdentityProviderRoleMapper.GROUP_REGION_AGENTS] as Object[]) == UserRole.REGION_AGENT
-            mapper.resolveRoleFromGroupObject(12345) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromGroupObject(true) == UserRole.STANDARD_USER
-            mapper.resolveRoleFromGroupObject([null, 999]) == UserRole.STANDARD_USER
-        }
+        mapper.resolveRoleFromGroupObject(inputCase.value) == expectedRole
+
+        where:
+        [allowElevated, inputCase] << [
+                [true, false],
+                [
+                        [label: "null", value: null, role: UserRole.STANDARD_USER],
+                        [label: "global admin string", value: IdentityProviderRoleMapper.GROUP_GLOBAL_ADMINS, role: UserRole.GLOBAL_ADMIN],
+                        [label: "director String[]", value: [IdentityProviderRoleMapper.GROUP_REGION_DIRECTORS] as String[], role: UserRole.REGION_DIRECTOR],
+                        [label: "agent Object[]", value: [IdentityProviderRoleMapper.GROUP_REGION_AGENTS] as Object[], role: UserRole.REGION_AGENT],
+                        [label: "number", value: 12345, role: UserRole.STANDARD_USER],
+                        [label: "boolean", value: true, role: UserRole.STANDARD_USER],
+                        [label: "list with null and number", value: [null, 999], role: UserRole.STANDARD_USER]
+                ]
+        ].combinations()
+        expectedRole = allowElevated ? inputCase.role : UserRole.STANDARD_USER
     }
 }

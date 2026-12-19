@@ -104,9 +104,10 @@ services:
       DB_PASSWORD: changeme
       OAUTH_ISSUER: http://authentik-server:9000/application/o/kaiju/
       MICRONAUT_SECURITY_TOKEN_JWT_CLAIMS_VALIDATORS_ISSUER: http://localhost:9000/application/o/kaiju/
-      MICRONAUT_SECURITY_TOKEN_JWT_CLAIMS_VALIDATORS_OPENID_IDTOKEN: "false"
       OAUTH_CLIENT_ID: kaiju-client
       OAUTH_CLIENT_SECRET: kaiju-secret
+      OAUTH_API_AUDIENCE: kaiju-client
+      KAIJU_ALLOW_IDP_ELEVATED_ROLES: "false"
     ports:
       - "8080:8080"
     depends_on:
@@ -121,7 +122,7 @@ services:
 ### Connecting a Frontend
 
 1. **API Base URL**: Point your frontend at `http://localhost:8080` (use a dev proxy or enable [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) with `MICRONAUT_SERVER_CORS_ENABLED=true` if calling directly from a browser on another port). Kaiju runs Flyway migrations automatically on startup.
-2. **Sign-In ([OpenID Connect (OIDC)](https://openid.net/developers/how-connect-works/))**: Point your server-side OIDC client (such as Next.js) at `http://localhost:9000/application/o/kaiju/` with client ID `kaiju-client` and client secret `kaiju-secret` (loaded from [`database/authentik-blueprints.yaml`](database/authentik-blueprints.yaml)).
+2. **Sign-In ([OpenID Connect (OIDC)](https://openid.net/developers/how-connect-works/))**: Point your server-side OIDC client (such as Next.js) at `http://localhost:9000/application/o/kaiju/` with client ID `kaiju-client` and client secret `kaiju-secret` (loaded from [`database/authentik-blueprints.yaml`](database/authentik-blueprints.yaml)). Set `OAUTH_API_AUDIENCE` when API Bearer tokens use a separate audience from `OAUTH_CLIENT_ID`, and keep `KAIJU_ALLOW_IDP_ELEVATED_ROLES` set to `false` in production so new accounts start as `STANDARD_USER`.
 3. **Callback URLs & Admin**: The blueprint allows `http://localhost:<port>/oauth/callback/authentik`. To add callback URLs or manage users, sign in to Authentik at `http://localhost:9000/if/admin/` with `sarah.admin1@kaiju.local` / `KaijuCommunity2026!`.
 
 </dd>

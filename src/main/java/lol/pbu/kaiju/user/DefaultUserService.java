@@ -7,13 +7,13 @@ import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.security.AuthorizationService;
+import lol.pbu.kaiju.shared.SqlErrors;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.postgresql.util.PSQLState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
@@ -183,10 +183,10 @@ public class DefaultUserService implements UserService {
             return userRepository.save(newUser);
         } catch (Exception ex) {
             if (!isUniqueConstraintViolation(ex)) {
-                LOG.error("Database error occurred during user provisioning for email: {}", canonicalEmail, ex);
+                LOG.error("Database error occurred during user provisioning for issuer {}: {}", canonicalIssuer, SqlErrors.summarize(ex));
                 throw wrapDatabaseError("Database error during user provisioning", ex);
             }
-            LOG.info("Concurrent user insertion detected for email: {}. Resolving existing record.", canonicalEmail);
+            LOG.info("Concurrent user insertion detected for issuer {}. Resolving existing record.", canonicalIssuer);
             return resolveUniqueViolation(canonicalIssuer, canonicalSubject, canonicalEmail, ex);
         }
     }
@@ -261,7 +261,10 @@ public class DefaultUserService implements UserService {
         if (byEmail.isPresent()) {
             return bindOrRejectExistingEmailUser(byEmail.get(), canonicalIssuer, canonicalSubject);
         }
-        throw new IllegalStateException("User record could not be found after unique violation on email: " + canonicalEmail, cause);
+        String suffix = SqlErrors.findSqlState(cause)
+                .map(state -> " (SQLState " + state + ")")
+                .orElse("");
+        throw new IllegalStateException("User record could not be found after unique violation" + suffix);
     }
 
     private String requireValidEmail(@Nullable String email) {
@@ -301,14 +304,6 @@ public class DefaultUserService implements UserService {
     }
 
     private boolean isUniqueConstraintViolation(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof SQLException sqlException
-                    && SQL_STATE_UNIQUE_VIOLATION.equals(sqlException.getSQLState())) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
+        return SqlErrors.hasSqlState(throwable, SQL_STATE_UNIQUE_VIOLATION);
     }
 }
