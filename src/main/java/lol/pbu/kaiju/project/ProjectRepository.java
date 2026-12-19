@@ -16,6 +16,7 @@ import lol.pbu.kaiju.converter.JtsPointConverter;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -46,11 +47,101 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                     + "AND pc.contribution_type = CAST(:contributionType AS VARCHAR))) "
                     + "AND (CAST(:minAge AS INTEGER) IS NULL OR p.min_age IS NULL OR p.min_age <= CAST(:minAge AS INTEGER)) "
                     + "AND (CAST(:maxGroupSize AS INTEGER) IS NULL OR p.max_group_size IS NULL OR p.max_group_size >= CAST(:maxGroupSize AS INTEGER)) "
-                    + "AND (CAST(:physicalDemand AS VARCHAR) IS NULL OR p.physical_demand = CAST(:physicalDemand AS VARCHAR)) ";
+                    + "AND (CAST(:physicalDemand AS VARCHAR) IS NULL OR p.physical_demand = CAST(:physicalDemand AS VARCHAR)) "
+                    + "AND (CAST(:keywordPattern AS VARCHAR) IS NULL "
+                    + "OR p.title ILIKE CAST(:keywordPattern AS VARCHAR) ESCAPE '\\' "
+                    + "OR p.description ILIKE CAST(:keywordPattern AS VARCHAR) ESCAPE '\\' "
+                    + "OR o.name ILIKE CAST(:keywordPattern AS VARCHAR) ESCAPE '\\') ";
+
+    String SHIFT_CAPACITY_WHERE =
+            " (CAST(:maxGroupSize AS INTEGER) IS NULL "
+                    + "OR s.capacity IS NULL "
+                    + "OR (s.capacity - COALESCE(("
+                    + "SELECT SUM(ss.group_size) "
+                    + "FROM shift_signups ss "
+                    + "LEFT JOIN users u ON u.id = ss.user_id "
+                    + "WHERE ss.shift_id = s.id "
+                    + "AND ss.status IN ('REGISTERED', 'ATTENDED') "
+                    + "AND (ss.user_id IS NULL OR u.deleted_at IS NULL)"
+                    + "), 0)) >= CAST(:maxGroupSize AS INTEGER)) ";
+
+    String SLOT_CAPACITY_WHERE =
+            " (CAST(:maxGroupSize AS INTEGER) IS NULL "
+                    + "OR sl.capacity IS NULL "
+                    + "OR (sl.capacity - COALESCE(("
+                    + "SELECT SUM(ss.group_size) "
+                    + "FROM shift_signups ss "
+                    + "LEFT JOIN users u ON u.id = ss.user_id "
+                    + "WHERE ss.slot_id = sl.id "
+                    + "AND ss.status IN ('REGISTERED', 'ATTENDED') "
+                    + "AND (ss.user_id IS NULL OR u.deleted_at IS NULL)"
+                    + "), 0)) >= CAST(:maxGroupSize AS INTEGER)) ";
+
+    String START_DATE_IS_NULL = "AND (CAST(:startDate AS DATE) IS NULL ";
+
+    String END_DATE_IS_NULL = "AND (CAST(:endDate AS DATE) IS NULL ";
+
+    String VALID_TIMEZONES_CTE =
+            " WITH valid_timezones AS ("
+                    + "SELECT name FROM pg_timezone_names "
+                    + "WHERE CAST(:startDate AS DATE) IS NOT NULL OR CAST(:endDate AS DATE) IS NOT NULL"
+                    + ") ";
+
+    String LOCATION_SHIFT_MATCH_WHERE =
+            " s.end_time >= NOW() "
+                    + START_DATE_IS_NULL
+                    + "OR s.end_time > (CAST(CAST(:startDate AS DATE) AS TIMESTAMP) AT TIME ZONE COALESCE(vtz.name, 'UTC'))) "
+                    + END_DATE_IS_NULL
+                    + "OR s.start_time < (CAST((CAST(:endDate AS DATE) + 1) AS TIMESTAMP) AT TIME ZONE COALESCE(vtz.name, 'UTC'))) "
+                    + "AND " + SHIFT_CAPACITY_WHERE
+                    + "AND (NOT EXISTS (SELECT 1 FROM shift_slots sl0 WHERE sl0.shift_id = s.id) "
+                    + "OR EXISTS (SELECT 1 FROM shift_slots sl "
+                    + "WHERE sl.shift_id = s.id "
+                    + "AND sl.end_time >= NOW() "
+                    + START_DATE_IS_NULL
+                    + "OR sl.end_time > (CAST(CAST(:startDate AS DATE) AS TIMESTAMP) AT TIME ZONE COALESCE(vtz.name, 'UTC'))) "
+                    + END_DATE_IS_NULL
+                    + "OR sl.start_time < (CAST((CAST(:endDate AS DATE) + 1) AS TIMESTAMP) AT TIME ZONE COALESCE(vtz.name, 'UTC'))) "
+                    + "AND " + SLOT_CAPACITY_WHERE + ")) ";
+
+    String LOCATION_MATCH_FROM_WHERE =
+            " FROM locations l "
+                    + "INNER JOIN project_locations pl ON l.id = pl.location_id "
+                    + "INNER JOIN projects p ON pl.project_id = p.id "
+                    + "INNER JOIN organizations o ON p.organization_id = o.id "
+                    + "INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id) "
+                    + "LEFT JOIN valid_timezones vtz ON vtz.name = NULLIF(BTRIM(l.timezone), '') "
+                    + "WHERE " + PUBLIC_SEARCH_VISIBILITY_WHERE
+                    + "AND " + LOCATION_SHIFT_MATCH_WHERE
+                    + "AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters) "
+                    + SEARCH_FILTERS_WHERE;
+
+    String VIRTUAL_SHIFT_MATCH_WHERE =
+            " s.project_id = p.id "
+                    + "AND s.is_virtual = TRUE "
+                    + "AND s.end_time >= NOW() "
+                    + START_DATE_IS_NULL
+                    + "OR s.end_time > (CAST(CAST(:startDate AS DATE) AS TIMESTAMP) AT TIME ZONE 'UTC')) "
+                    + END_DATE_IS_NULL
+                    + "OR s.start_time < (CAST((CAST(:endDate AS DATE) + 1) AS TIMESTAMP) AT TIME ZONE 'UTC')) "
+                    + "AND " + SHIFT_CAPACITY_WHERE
+                    + "AND (NOT EXISTS (SELECT 1 FROM shift_slots sl0 WHERE sl0.shift_id = s.id) "
+                    + "OR EXISTS (SELECT 1 FROM shift_slots sl "
+                    + "WHERE sl.shift_id = s.id "
+                    + "AND sl.end_time >= NOW() "
+                    + START_DATE_IS_NULL
+                    + "OR sl.end_time > (CAST(CAST(:startDate AS DATE) AS TIMESTAMP) AT TIME ZONE 'UTC')) "
+                    + END_DATE_IS_NULL
+                    + "OR sl.start_time < (CAST((CAST(:endDate AS DATE) + 1) AS TIMESTAMP) AT TIME ZONE 'UTC')) "
+                    + "AND " + SLOT_CAPACITY_WHERE + ")) ";
 
     String REMOTE_MATCH_WHERE =
-            " AND (EXISTS (SELECT 1 FROM project_contributions pc WHERE pc.project_id = p.id AND pc.contribution_type = 'REMOTE') "
-                    + "OR EXISTS (SELECT 1 FROM shifts sv WHERE sv.project_id = p.id AND sv.is_virtual = TRUE AND sv.end_time >= NOW())) ";
+            " AND ((CAST(:startDate AS DATE) IS NULL "
+                    + "AND CAST(:endDate AS DATE) IS NULL "
+                    + "AND EXISTS (SELECT 1 FROM project_contributions pc WHERE pc.project_id = p.id AND pc.contribution_type = 'REMOTE') "
+                    + "AND (CAST(:maxGroupSize AS INTEGER) IS NULL "
+                    + "OR NOT EXISTS (SELECT 1 FROM shifts s WHERE s.project_id = p.id AND s.is_virtual = TRUE AND s.end_time >= NOW()))) "
+                    + "OR EXISTS (SELECT 1 FROM shifts s WHERE " + VIRTUAL_SHIFT_MATCH_WHERE + ")) ";
 
     @Override
     @Join("organization")
@@ -115,7 +206,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Query("SELECT EXISTS (SELECT 1 FROM projects WHERE LOWER(slug) = LOWER(:slug) AND deleted_at IS NULL AND id <> :excludeId)")
     boolean existsActiveSlugExcludingId(@NonNull String slug, @NonNull UUID excludeId);
 
-    @Query(value = """
+    @Query(value = VALID_TIMEZONES_CTE + """
                 SELECT project_.id AS project_id,
                        project_.project_title,
                        project_.slug,
@@ -134,15 +225,16 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                        project_.min_age,
                        project_.max_group_size,
                        project_.physical_demand,
-                       ST_Distance(project_.geom, CAST(:point AS geography)) AS distance_meters,
-                       ST_Y(CAST(project_.geom AS geometry)) AS latitude,
-                       ST_X(CAST(project_.geom AS geometry)) AS longitude
+                       project_.distance_meters,
+                       project_.latitude,
+                       project_.longitude
                 FROM (
                     SELECT DISTINCT ON (p.id)
                         p.id AS id,
                         p.title AS project_title,
                         p.slug AS slug,
                         p.image_url AS image_url,
+                        p.created_at AS created_at,
                         o.id AS organization_id,
                         o.name AS organization_name,
                         o.website_url AS organization_website_url,
@@ -157,30 +249,23 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                         p.min_age AS min_age,
                         p.max_group_size AS max_group_size,
                         p.physical_demand AS physical_demand,
-                        l.geom AS geom
-                    FROM locations l
-                    INNER JOIN project_locations pl ON l.id = pl.location_id
-                    INNER JOIN projects p ON pl.project_id = p.id
-                    INNER JOIN organizations o ON p.organization_id = o.id
-                    INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id)
-                    WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                      AND s.end_time >= NOW()
-                      AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
-                      """ + SEARCH_FILTERS_WHERE + """
-                    ORDER BY p.id, ST_Distance(l.geom, CAST(:point AS geography)) ASC, s.start_time ASC, s.id ASC
+                        ST_Distance(l.geom, CAST(:point AS geography)) AS distance_meters,
+                        ST_Y(CAST(l.geom AS geometry)) AS latitude,
+                        ST_X(CAST(l.geom AS geometry)) AS longitude
+                    """ + LOCATION_MATCH_FROM_WHERE + """
+                    ORDER BY p.id,
+                             CASE WHEN CAST(:sort AS VARCHAR) = 'SOONEST' THEN s.start_time END ASC,
+                             ST_Distance(l.geom, CAST(:point AS geography)) ASC,
+                             s.start_time ASC,
+                             s.id ASC
                 ) project_
-                ORDER BY ST_Distance(project_.geom, CAST(:point AS geography)) ASC, project_.id ASC
-            """, countQuery = """
+                ORDER BY CASE WHEN CAST(:sort AS VARCHAR) = 'SOONEST' THEN project_.next_shift_start END ASC NULLS LAST,
+                         CASE WHEN CAST(:sort AS VARCHAR) = 'NEWEST' THEN project_.created_at END DESC NULLS LAST,
+                         CASE WHEN CAST(:sort AS VARCHAR) IN ('NEAREST', 'SOONEST') THEN project_.distance_meters END ASC,
+                         project_.id ASC
+            """, countQuery = VALID_TIMEZONES_CTE + """
                 SELECT COUNT(DISTINCT p.id)
-                FROM locations l
-                INNER JOIN project_locations pl ON l.id = pl.location_id
-                INNER JOIN projects p ON pl.project_id = p.id
-                INNER JOIN organizations o ON p.organization_id = o.id
-                INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id)
-                WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                  AND s.end_time >= NOW()
-                  AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
-                  """ + SEARCH_FILTERS_WHERE)
+                """ + LOCATION_MATCH_FROM_WHERE)
     Page<ProjectSearchCardRow> searchByLocation(
             @TypeDef(type = DataType.OBJECT, converter = JtsPointConverter.class) Point point,
             double radiusMeters,
@@ -188,6 +273,10 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
             @Nullable Integer minAge,
             @Nullable Integer maxGroupSize,
             @Nullable PhysicalDemand physicalDemand,
+            @Nullable String keywordPattern,
+            @Nullable LocalDate startDate,
+            @Nullable LocalDate endDate,
+            @NonNull ProjectSearchSort sort,
             Pageable pageable
     );
 
@@ -218,16 +307,16 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                 LEFT JOIN LATERAL (
                     SELECT s.id, s.start_time, s.end_time, s.capacity
                     FROM shifts s
-                    WHERE s.project_id = p.id
-                      AND s.is_virtual = TRUE
-                      AND s.end_time >= NOW()
+                    WHERE """ + VIRTUAL_SHIFT_MATCH_WHERE + """
                     ORDER BY s.start_time ASC, s.id ASC
                     LIMIT 1
                 ) ns ON TRUE
                 WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE
                 + REMOTE_MATCH_WHERE
                 + SEARCH_FILTERS_WHERE + """
-                ORDER BY ns.start_time ASC NULLS LAST, p.created_at DESC, p.id ASC
+                ORDER BY CASE WHEN CAST(:sort AS VARCHAR) = 'SOONEST' THEN ns.start_time END ASC NULLS LAST,
+                         p.created_at DESC NULLS LAST,
+                         p.id ASC
             """, countQuery = """
                 SELECT COUNT(DISTINCT p.id)
                 FROM projects p
@@ -240,6 +329,10 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
             @Nullable Integer minAge,
             @Nullable Integer maxGroupSize,
             @Nullable PhysicalDemand physicalDemand,
+            @Nullable String keywordPattern,
+            @Nullable LocalDate startDate,
+            @Nullable LocalDate endDate,
+            @NonNull ProjectSearchSort sort,
             Pageable pageable
     );
 

@@ -41,6 +41,7 @@ import lol.pbu.kaiju.client.model.ProjectContributionRequest
 import lol.pbu.kaiju.client.model.ProjectDetailView
 import lol.pbu.kaiju.client.model.ProjectLocationsView
 import lol.pbu.kaiju.client.model.ProjectSearchCard
+import lol.pbu.kaiju.client.model.ProjectSearchSort
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
@@ -684,19 +685,22 @@ class ApiClientSpec extends BaseControllerSpec {
                 .atLocation(loc)
                 .persist()
 
-        Pageable pageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
-
         when: "searching by location with filters and coordinates enabled"
         PageProjectSearchCard page = defaultApi.searchByLocation1(
                 lon,
                 lat,
                 5000.0d,
-                pageable,
                 ContributionType.IN_PERSON,
                 16,
                 4,
                 PhysicalDemand.MODERATE,
-                true
+                "Park Cleanup ${suffix}",
+                upcomingStart.toLocalDate().minusDays(1),
+                upcomingStart.toLocalDate().plusDays(1),
+                ProjectSearchSort.SOONEST,
+                true,
+                0,
+                20
         )
 
         then: "only the matching project is returned with all enriched card fields"
@@ -790,15 +794,18 @@ class ApiClientSpec extends BaseControllerSpec {
                 .atLocation(loc)
                 .persist()
 
-        Pageable pageable = new Pageable([], 0, 50, PageableMode.OFFSET, new Sort([]))
-
         when: "searching remote projects with filters"
         PageProjectSearchCard page = defaultApi.searchRemote(
-                pageable,
                 ContributionType.REMOTE,
                 18,
                 5,
-                PhysicalDemand.LOW
+                PhysicalDemand.LOW,
+                "Remote Support ${suffix}",
+                virtualStart.toLocalDate().minusDays(1),
+                virtualStart.toLocalDate().plusDays(1),
+                ProjectSearchSort.SOONEST,
+                0,
+                50
         )
 
         then: "remote project is returned with enriched card fields and local-only is excluded"

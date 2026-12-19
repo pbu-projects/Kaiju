@@ -21,6 +21,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
@@ -39,6 +40,9 @@ import java.util.stream.Stream;
 
 @Singleton
 public class ProjectReadService {
+
+    private static final LocalDate MIN_SEARCH_DATE = LocalDate.of(1900, 1, 1);
+    private static final LocalDate MAX_SEARCH_DATE = LocalDate.of(2100, 12, 31);
 
     private final ProjectRepository projectRepository;
     private final ProjectContributionRepository projectContributionRepository;
@@ -141,9 +145,12 @@ public class ProjectReadService {
             boolean includeCoordinates,
             @NonNull Pageable pageable
     ) {
-        ProjectSearchFilters effectiveFilters = filters != null
-                ? filters
-                : new ProjectSearchFilters(null, null, null, null);
+        ProjectSearchFilters effectiveFilters = filters != null ? filters : ProjectSearchFilters.empty();
+        String keywordPattern = normalizeKeywordPattern(effectiveFilters.keyword());
+        validateDateRange(effectiveFilters.startDate(), effectiveFilters.endDate());
+        ProjectSearchSort effectiveSort = effectiveFilters.sort() != null
+                ? effectiveFilters.sort()
+                : ProjectSearchSort.NEAREST;
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Page<ProjectSearchCardRow> rows = projectRepository.searchByLocation(
                 point,
@@ -152,6 +159,10 @@ public class ProjectReadService {
                 effectiveFilters.minAge(),
                 effectiveFilters.maxGroupSize(),
                 effectiveFilters.physicalDemand(),
+                keywordPattern,
+                effectiveFilters.startDate(),
+                effectiveFilters.endDate(),
+                effectiveSort,
                 effectivePageable
         );
         return hydrateSearchCards(rows, includeCoordinates);
@@ -163,18 +174,57 @@ public class ProjectReadService {
             @Nullable ProjectSearchFilters filters,
             @NonNull Pageable pageable
     ) {
-        ProjectSearchFilters effectiveFilters = filters != null
-                ? filters
-                : new ProjectSearchFilters(null, null, null, null);
+        ProjectSearchFilters effectiveFilters = filters != null ? filters : ProjectSearchFilters.empty();
+        String keywordPattern = normalizeKeywordPattern(effectiveFilters.keyword());
+        validateDateRange(effectiveFilters.startDate(), effectiveFilters.endDate());
+        ProjectSearchSort effectiveSort = effectiveFilters.sort() != null
+                ? effectiveFilters.sort()
+                : ProjectSearchSort.SOONEST;
+        if (effectiveSort == ProjectSearchSort.NEAREST) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "NEAREST sort is not supported for remote search");
+        }
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Page<ProjectSearchCardRow> rows = projectRepository.searchRemote(
                 effectiveFilters.contributionType(),
                 effectiveFilters.minAge(),
                 effectiveFilters.maxGroupSize(),
                 effectiveFilters.physicalDemand(),
+                keywordPattern,
+                effectiveFilters.startDate(),
+                effectiveFilters.endDate(),
+                effectiveSort,
                 effectivePageable
         );
         return hydrateSearchCards(rows, false);
+    }
+
+    private @Nullable String normalizeKeywordPattern(@Nullable String rawKeyword) {
+        if (rawKeyword != null && rawKeyword.indexOf('\0') >= 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Keyword must not contain null bytes");
+        }
+        String normalized = Text.normalize(rawKeyword);
+        if (normalized == null) {
+            return null;
+        }
+        if (normalized.length() > ProjectSearchFilters.MAX_KEYWORD_LENGTH) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Keyword must be at most " + ProjectSearchFilters.MAX_KEYWORD_LENGTH + " characters"
+            );
+        }
+        return "%" + Text.escapeSqlLike(normalized) + "%";
+    }
+
+    private void validateDateRange(@Nullable LocalDate startDate, @Nullable LocalDate endDate) {
+        if (startDate != null && (startDate.isBefore(MIN_SEARCH_DATE) || startDate.isAfter(MAX_SEARCH_DATE))) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "startDate must be between 1900-01-01 and 2100-12-31");
+        }
+        if (endDate != null && (endDate.isBefore(MIN_SEARCH_DATE) || endDate.isAfter(MAX_SEARCH_DATE))) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "endDate must be between 1900-01-01 and 2100-12-31");
+        }
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "startDate must not be after endDate");
+        }
     }
 
     private Optional<Project> findVisibleProject(
@@ -249,6 +299,10 @@ public class ProjectReadService {
         return new ProjectLocationsView(project.id(), locations, virtualShifts);
     }
 
+    /**
+     * Hydrates search card rows with contributions, location counts, and shift details.
+     * {@code remainingSpots} and {@code upcomingShiftCount} stay shift-level and unfiltered here.
+     */
     @Transactional(readOnly = true)
     @NonNull
     public Page<ProjectSearchCard> hydrateSearchCards(

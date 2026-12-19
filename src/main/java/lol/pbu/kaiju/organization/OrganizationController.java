@@ -24,6 +24,7 @@ import jakarta.validation.constraints.Positive;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
+import lol.pbu.kaiju.shared.Text;
 import org.locationtech.jts.geom.Point;
 
 import java.security.Principal;
@@ -103,9 +104,9 @@ public class OrganizationController {
         if (exact || isQuoted) {
             return organizationRepository.searchByNameExact(unquoted, effectivePageable);
         } else {
-            String escapedTerm = escapeSqlLike(unquoted);
+            String escapedTerm = Text.escapeSqlLike(unquoted);
             String canonicalTerm = extractCanonicalTerm(unquoted);
-            String escapedCanonical = escapeSqlLike(canonicalTerm);
+            String escapedCanonical = Text.escapeSqlLike(canonicalTerm);
             Page<Organization> results = organizationRepository.searchByNameRanked(
                     unquoted,
                     escapedTerm,
@@ -162,12 +163,6 @@ public class OrganizationController {
     ) {
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         return organizationRepository.searchByRegion(regionId, effectivePageable);
-    }
-
-    private static String escapeSqlLike(String term) {
-        return term.replace("\\", "\\\\")
-                   .replace("%", "\\%")
-                   .replace("_", "\\_");
     }
 
     private static String extractCanonicalTerm(String term) {

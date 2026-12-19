@@ -18,10 +18,14 @@ import net.datafaker.Faker
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
-import java.util.UUID
+import java.time.temporal.TemporalAdjusters
 
 import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
 import static lol.pbu.kaiju.project.ProjectStatus.DRAFT
@@ -59,7 +63,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         def builder = dataBuilder.project()
                 .forOrg((spec.org ?: defaultOrg) as Organization)
                 .withTitle((spec.title ?: "Project ${faker.number().digits(5)}") as String)
-                .withDescription("Description with at least twenty characters here.")
+                .withDescription((spec.description ?: "Description with at least twenty characters here.") as String)
                 .withType(STANDARD)
                 .withStatus((spec.status ?: ACTIVE) as ProjectStatus)
                 .withImageUrl(spec.imageUrl as String)
@@ -67,6 +71,9 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                 .withMinAge(spec.minAge as Integer)
                 .withMaxGroupSize(spec.maxGroupSize as Integer)
                 .withPhysicalDemand(spec.physicalDemand as PhysicalDemand)
+        if (spec.createdAt instanceof OffsetDateTime) {
+            builder.withCreatedAt(spec.createdAt as OffsetDateTime)
+        }
         if (spec.deleted) {
             builder.deleted()
         }
@@ -79,6 +86,9 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             )
         }
         Project project = builder.persist()
+        if (spec.containsKey("createdAt") && spec.createdAt == null) {
+            setProjectCreatedAtNull(project.id())
+        }
         List sites = spec.sites ?: []
         List locations = []
         List physicalShifts = []
@@ -110,11 +120,22 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         [location: loc, shifts: shifts]
     }
 
+    private void setProjectCreatedAtNull(UUID projectId) {
+        try (Connection conn = dataBuilder.rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement("UPDATE projects SET created_at = NULL WHERE id = ?")) {
+            stmt.setObject(1, projectId)
+            stmt.executeUpdate()
+        }
+    }
+
     private def createSearchShift(Project project, Location loc, Map shiftSpec, OffsetDateTime now) {
         boolean activeShift = shiftSpec.active != null ? shiftSpec.active : true
         OffsetDateTime start
         OffsetDateTime end
-        if (shiftSpec.ongoing) {
+        if (shiftSpec.startTime != null && shiftSpec.endTime != null) {
+            start = (shiftSpec.startTime as OffsetDateTime).truncatedTo(ChronoUnit.SECONDS)
+            end = (shiftSpec.endTime as OffsetDateTime).truncatedTo(ChronoUnit.SECONDS)
+        } else if (shiftSpec.ongoing) {
             start = now.minusHours(1).truncatedTo(ChronoUnit.SECONDS)
             end = now.plusHours(2).truncatedTo(ChronoUnit.SECONDS)
         } else {
@@ -134,18 +155,53 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             shiftBuilder.withCapacity(shiftSpec.capacity as Integer)
         }
         def shift = shiftBuilder.persist()
-        createSearchSignups(shift.id(), (shiftSpec.signups as List<Map>) ?: [], now)
+        createSearchSignups(shift.id(), (shiftSpec.signups as List<Map>) ?: [], now, null)
+        (shiftSpec.slots as List<Map> ?: []).each { Map slotSpec ->
+            OffsetDateTime slotStart = slotSpec.startTime != null
+                    ? (slotSpec.startTime as OffsetDateTime).truncatedTo(ChronoUnit.SECONDS)
+                    : (slotSpec.active == false
+                        ? now.minusHours(3).truncatedTo(ChronoUnit.SECONDS)
+                        : start.plusMinutes((slotSpec.offsetMinutes ?: 0) as long))
+            OffsetDateTime slotEnd = slotSpec.endTime != null
+                    ? (slotSpec.endTime as OffsetDateTime).truncatedTo(ChronoUnit.SECONDS)
+                    : (slotSpec.active == false
+                        ? now.minusHours(1).truncatedTo(ChronoUnit.SECONDS)
+                        : slotStart.plusHours(1))
+            UUID slotId = dataBuilder.addShiftSlot(
+                    shift.id(),
+                    slotStart,
+                    slotEnd,
+                    slotSpec.title as String,
+                    slotSpec.capacity as Integer,
+                    slotSpec.contributionType as ContributionType
+            )
+            createSearchSignups(shift.id(), (slotSpec.signups as List<Map>) ?: [], now, slotId)
+        }
         shift
     }
 
-    private void createSearchSignups(UUID shiftId, List<Map> signups, OffsetDateTime now) {
+    private void createSearchSignups(UUID shiftId, List<Map> signups, OffsetDateTime now, UUID defaultSlotId = null) {
         signups.each { Map signup ->
-            def user = dataBuilder.user().asStandardUser().persist()
-            if (signup.deletedUser) {
-                dataBuilder.trackUser(user.id())
-                userRepository.softDeleteById(user.id(), now.minusHours(1))
+            UUID slotId = (signup.slotId ?: defaultSlotId) as UUID
+            String status = (signup.status ?: "REGISTERED") as String
+            int groupSize = (signup.groupSize ?: 1) as int
+            if (signup.guest) {
+                dataBuilder.addGuestShiftSignup(
+                        shiftId,
+                        (signup.guestName ?: "Guest Volunteer") as String,
+                        signup.guestEmail as String,
+                        status,
+                        slotId,
+                        groupSize
+                )
+            } else {
+                def user = dataBuilder.user().asStandardUser().persist()
+                if (signup.deletedUser) {
+                    dataBuilder.trackUser(user.id())
+                    userRepository.softDeleteById(user.id(), now.minusHours(1))
+                }
+                dataBuilder.addShiftSignup(shiftId, user.id(), status, slotId, groupSize)
             }
-            dataBuilder.addShiftSignup(shiftId, user.id(), (signup.status ?: "REGISTERED") as String)
         }
     }
 
@@ -164,6 +220,15 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         }
         if (params.physicalDemand != null) {
             builder.queryParam("physicalDemand", params.physicalDemand)
+        }
+        if (params.keyword != null) {
+            builder.queryParam("keyword", params.keyword)
+        }
+        if (params.startDate != null) {
+            builder.queryParam("startDate", params.startDate)
+        }
+        if (params.endDate != null) {
+            builder.queryParam("endDate", params.endDate)
         }
         if (params.sort != null) {
             builder.queryParam("sort", params.sort)
@@ -366,7 +431,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         contributions : [
                                 [type: ContributionType.GROUP_PROJECT, title: "Trail Crew"]
                         ],
-                        sites         : [[name: "Site 3", lon: lon, lat: lat + 0.002d]]
+                        sites         : [[name: "Site 3", lon: lon, lat: lat + 0.002d, capacity: null]]
                 ],
                 [
                         title         : "Unrestricted",
@@ -376,7 +441,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         contributions : [
                                 [type: ContributionType.EVENT_SUPPORT, title: "Check-in"]
                         ],
-                        sites         : [[name: "Site 4", lon: lon, lat: lat + 0.003d]]
+                        sites         : [[name: "Site 4", lon: lon, lat: lat + 0.003d, capacity: null]]
                 ]
         ])
         Map byKey = [
@@ -452,7 +517,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         Page servicePage0 = projectService.searchByLocation(
                 spatialMappingService.toPoint(lon, lat),
                 2000.0d,
-                new ProjectSearchFilters(ContributionType.IN_PERSON, null, null, null),
+                new ProjectSearchFilters(ContributionType.IN_PERSON, null, null, null, null, null, null, null),
                 false,
                 Pageable.from(0, 2)
         )
@@ -830,7 +895,8 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
 
         when: "querying /projects/remote and /projects/search-by-location"
         def remoteAll = searchRemoteProjects(size: 100)
-        def remoteLowFiltered = searchRemoteProjects(contributionType: "REMOTE", minAge: 18, maxGroupSize: 5, physicalDemand: "LOW")
+        def remoteLowFiltered = searchRemoteProjects(contributionType: "REMOTE", minAge: 18, maxGroupSize: 4, physicalDemand: "LOW")
+        def remoteTooBigForVirtual = searchRemoteProjects(contributionType: "REMOTE", minAge: 18, maxGroupSize: 5, physicalDemand: "LOW")
         def remoteVirtualFiltered = searchRemoteProjects(contributionType: "SKILL_BASED", minAge: 16, maxGroupSize: 4, physicalDemand: "MODERATE")
         def localResponse = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d)
 
@@ -908,6 +974,8 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                     remoteContribOnly.project.id().toString(),
                     hybridProj.project.id().toString()
             ] as Set
+            (remoteTooBigForVirtual.body().content as List).findAll { (it.projectId as String) in seededIds }
+                    .collect { it.projectId as String } == [remoteContribOnly.project.id().toString()]
             (remoteVirtualFiltered.body().content as List).findAll { (it.projectId as String) in seededIds }
                     .collect { it.projectId as String } == [virtualShiftOnly.project.id().toString()]
 
@@ -922,7 +990,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "SEARCH | #endpoint accepts client sort without crashing and normalizes #caseName pageable"(
+    def "SEARCH | #endpoint caps oversized size=500, rejects legacy sort=title,asc, and normalizes #caseName pageable"(
             String endpoint,
             String caseName,
             Pageable requestedPageable,
@@ -940,21 +1008,21 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                 ]
         ])
 
-        when: "querying #endpoint via HTTP with sort=title,asc and oversized size=500"
+        when: "querying #endpoint via HTTP with oversized size=500"
         def httpResp = endpoint == "/projects/search-by-location"
-                ? searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 5000.0d, sort: "title,asc", size: 500)
-                : searchRemoteProjects(sort: "title,asc", size: 500)
+                ? searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 5000.0d, size: 500)
+                : searchRemoteProjects(size: 500)
 
         and: "calling the service method directly with #caseName pageable"
         Page servicePage = endpoint == "/projects/search-by-location"
                 ? projectService.searchByLocation(
                         spatialMappingService.toPoint(lon, lat),
                         5000.0d,
-                        new ProjectSearchFilters(null, null, null, null),
+                        ProjectSearchFilters.empty(),
                         false,
                         requestedPageable
                 )
-                : projectService.searchRemote(new ProjectSearchFilters(null, null, null, null), requestedPageable)
+                : projectService.searchRemote(ProjectSearchFilters.empty(), requestedPageable)
 
         then: "HTTP returns 200 OK with capped size and service normalizes pageable without sort"
         verifyAll {
@@ -963,6 +1031,17 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             servicePage.pageable.size == expectedSize
             servicePage.pageable.sort.orderBy.isEmpty()
         }
+
+        when: "querying #endpoint via HTTP with legacy sort=title,asc"
+        if (endpoint == "/projects/search-by-location") {
+            searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 5000.0d, sort: "title,asc")
+        } else {
+            searchRemoteProjects(sort: "title,asc")
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
 
         where:
         endpoint                      | caseName            | requestedPageable                                             | expectedSize
@@ -1055,6 +1134,623 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             ongoingCard.totalLocationCount == (isLocationSearch ? 1 : 0)
             ongoingCard.upcomingShiftCount == 1
             endedCard == null
+        }
+
+        where:
+        endpoint << ["/projects/search-by-location", "/projects/remote"]
+    }
+
+    @Unroll
+    def "KEYWORD | #endpoint matches title, description, and org name, escapes LIKE wildcards, ignores blank, and excludes hidden"(
+            String endpoint
+    ) {
+        given: "projects matching by title, description, org name, literal LIKE chars, and hidden projects"
+        double lon = -108.5501d
+        double lat = 39.0639d
+        String token = UUID.randomUUID().toString().take(8)
+        boolean isLocationSearch = endpoint == "/projects/search-by-location"
+        Map siteSpec = isLocationSearch ? [sites: [[name: "KW Site", lon: lon, lat: lat]]] : [virtualShifts: [[plusDays: 1]]]
+
+        def matchingOrg = dataBuilder.organization()
+                .withName("RiverWatch ${token} Guild")
+                .asPublic()
+                .verified()
+                .persist()
+        def plainOrg = dataBuilder.organization()
+                .withName("Plain Org ${token}")
+                .asPublic()
+                .verified()
+                .persist()
+        def privateOrg = dataBuilder.organization()
+                .withName("Private Org ${token}")
+                .withRestrictedMode("private")
+                .persist()
+
+        def (titleMatch, descMatch, orgMatch, percentMatch, underscoreMatch, backslashMatch, plainProj, draftHidden, privateHidden) = createSearchProjects([
+                siteSpec + [org: plainOrg, title: "Cedar ${token} Cleanup"],
+                siteSpec + [org: plainOrg, title: "Generic Title A ${token}", description: "Bring sturdy boots for ${token} Trail Repair work."],
+                siteSpec + [org: matchingOrg, title: "Generic Title B ${token}"],
+                siteSpec + [org: plainOrg, title: "100% Pure ${token}"],
+                siteSpec + [org: plainOrg, title: "Team_Alpha ${token}"],
+                siteSpec + [org: plainOrg, title: "Path\\North ${token}"],
+                siteSpec + [org: plainOrg, title: "Unrelated ${token}"],
+                siteSpec + [org: plainOrg, status: DRAFT, title: "Draft ${token} Trail"],
+                siteSpec + [org: privateOrg, title: "Private ${token} Trail"]
+        ])
+        Set seededIds = [
+                titleMatch, descMatch, orgMatch, percentMatch, underscoreMatch, backslashMatch, plainProj, draftHidden, privateHidden
+        ].collect { it.project.id().toString() } as Set
+
+        def callEndpoint = { String kw ->
+            isLocationSearch
+                    ? searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: kw, size: 100)
+                    : searchRemoteProjects(keyword: kw, size: 100)
+        }
+
+        when: "searching by case-insensitive title, description, org name, literal LIKE chars, and blank"
+        def titleResp = callEndpoint("cEdAr ${token}")
+        def descResp = callEndpoint("trail repair")
+        def orgResp = callEndpoint("riverwatch ${token}")
+        def percentResp = callEndpoint("100%")
+        def underscoreResp = callEndpoint("Team_Alpha")
+        def backslashResp = callEndpoint("Path\\North")
+        def blankResp = callEndpoint("   ")
+        def maxLenResp = callEndpoint("x" * 200)
+
+        List titleIds = (titleResp.body().content as List).collect { it.projectId as String }
+        List descIds = (descResp.body().content as List).collect { it.projectId as String }.findAll { it in seededIds }
+        List orgIds = (orgResp.body().content as List).collect { it.projectId as String }
+        List percentIds = (percentResp.body().content as List).collect { it.projectId as String }.findAll { it in seededIds }
+        List underscoreIds = (underscoreResp.body().content as List).collect { it.projectId as String }.findAll { it in seededIds }
+        List backslashIds = (backslashResp.body().content as List).collect { it.projectId as String }.findAll { it in seededIds }
+        List blankIds = (blankResp.body().content as List).collect { it.projectId as String }.findAll { it in seededIds }
+
+        then: "keyword filters accurately and excludes hidden/deleted/restricted projects"
+        verifyAll {
+            titleResp.status == HttpStatus.OK
+            titleIds == [titleMatch.project.id().toString()]
+            !isLocationSearch || titleResp.body().totalSize == 1
+
+            descIds == [descMatch.project.id().toString()]
+            orgIds == [orgMatch.project.id().toString()]
+            percentIds == [percentMatch.project.id().toString()]
+            underscoreIds == [underscoreMatch.project.id().toString()]
+            backslashIds == [backslashMatch.project.id().toString()]
+
+            blankIds.size() == 7
+            !blankIds.contains(draftHidden.project.id().toString())
+            !blankIds.contains(privateHidden.project.id().toString())
+            maxLenResp.status == HttpStatus.OK
+        }
+
+        where:
+        endpoint << ["/projects/search-by-location", "/projects/remote"]
+    }
+
+    @Unroll
+    def "KEYWORD | rejects #scenario on #endpoint with 400 Bad Request"(String endpoint, String scenario, String badKeyword) {
+        when: "searching #endpoint with #scenario"
+        if (endpoint == "/projects/search-by-location") {
+            searchProjectsByLocation(lon: -104.9903d, lat: 39.7392d, radiusMeters: 1000.0d, keyword: badKeyword)
+        } else {
+            searchRemoteProjects(keyword: badKeyword)
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        endpoint                      | scenario     | badKeyword
+        "/projects/search-by-location" | "length 201" | "k" * 201
+        "/projects/search-by-location" | "null byte"  | "abc\u0000def"
+        "/projects/remote"             | "length 201" | "k" * 201
+        "/projects/remote"             | "null byte"  | "abc\u0000def"
+    }
+
+    def "DATE RANGE & TIMEZONE | handles local venue timezone vs UTC, midnight bounds, DST, open-ended, ongoing, and invalid timezones"() {
+        given: "location projects in America/Denver and invalid/blank timezones plus remote projects in UTC"
+        double lon = -109.1234d
+        double lat = 38.5733d
+        String token = UUID.randomUUID().toString().take(8)
+        int futureYear = LocalDate.now(ZoneOffset.UTC).getYear() + 1
+        LocalDate june15 = LocalDate.of(futureYear, 6, 15)
+        LocalDate june16 = LocalDate.of(futureYear, 6, 16)
+        LocalDate dstDay = LocalDate.of(futureYear, 11, 1).with(TemporalAdjusters.firstInMonth(DayOfWeek.SUNDAY))
+        // Future summer MDT (UTC-6): June 15 21:00 MDT = June 16 03:00 UTC
+        OffsetDateTime denverEveningStart = june16.atTime(3, 0).atOffset(ZoneOffset.UTC)
+        OffsetDateTime denverEveningEnd = june16.atTime(5, 0).atOffset(ZoneOffset.UTC)
+        // Future DST fall-back day in America/Denver (first Sunday of November): 23:30 MST (UTC-7) = next day 06:30 UTC
+        OffsetDateTime dstEveningStart = dstDay.plusDays(1).atTime(6, 30).atOffset(ZoneOffset.UTC)
+        OffsetDateTime dstEveningEnd = dstDay.plusDays(1).atTime(7, 30).atOffset(ZoneOffset.UTC)
+        // Multi-day shift spanning June 10..20 UTC
+        OffsetDateTime multiStart = LocalDate.of(futureYear, 6, 10).atTime(12, 0).atOffset(ZoneOffset.UTC)
+        OffsetDateTime multiEnd = LocalDate.of(futureYear, 6, 20).atTime(12, 0).atOffset(ZoneOffset.UTC)
+        // Exact midnight boundary ending at June 15 00:00 MDT (06:00Z)
+        OffsetDateTime endsAtMidnightStart = june15.atTime(4, 0).atOffset(ZoneOffset.UTC)
+        OffsetDateTime endsAtMidnightEnd = june15.atTime(6, 0).atOffset(ZoneOffset.UTC)
+        LocalDate todayUtc = OffsetDateTime.now(ZoneOffset.UTC).toLocalDate()
+
+        def (denverEvening, dstProj, multiDayProj, endsAtMidnightProj, invalidTzProj, whitespaceTzProj, paddedTzProj, ongoingProj) = createSearchProjects([
+                [title: "DenverEvening ${token}", sites: [[name: "Denver", timezone: "America/Denver", lon: lon, lat: lat, startTime: denverEveningStart, endTime: denverEveningEnd]]],
+                [title: "DstEvening ${token}", sites: [[name: "DenverDST", timezone: "America/Denver", lon: lon, lat: lat, startTime: dstEveningStart, endTime: dstEveningEnd]]],
+                [title: "MultiDay ${token}", sites: [[name: "Multi", timezone: "UTC", lon: lon, lat: lat, startTime: multiStart, endTime: multiEnd]]],
+                [title: "MidnightEnd ${token}", sites: [[name: "Midnight", timezone: "America/Denver", lon: lon, lat: lat, startTime: endsAtMidnightStart, endTime: endsAtMidnightEnd]]],
+                [title: "InvalidTz ${token}", sites: [[name: "BadTZ", timezone: "Mars/Olympus", lon: lon, lat: lat, startTime: denverEveningStart, endTime: denverEveningEnd]]],
+                [title: "BlankTz ${token}", sites: [[name: "BlankTZ", timezone: "   ", lon: lon, lat: lat, startTime: denverEveningStart, endTime: denverEveningEnd]]],
+                [title: "PaddedTz ${token}", sites: [[name: "PaddedTZ", timezone: "  America/Denver  ", lon: lon, lat: lat, startTime: denverEveningStart, endTime: denverEveningEnd]]],
+                [title: "OngoingLoc ${token}", sites: [[name: "Now", timezone: "UTC", lon: lon, lat: lat, ongoing: true]]]
+        ])
+
+        def (remoteJune15Utc, remoteJune16Utc, remoteOngoing, remoteShiftless) = createSearchProjects([
+                [title: "Remote15 ${token}", virtualShifts: [[startTime: june15.atTime(22, 0).atOffset(ZoneOffset.UTC), endTime: june15.atTime(23, 30).atOffset(ZoneOffset.UTC)]]],
+                [title: "Remote16 ${token}", virtualShifts: [[startTime: denverEveningStart, endTime: denverEveningEnd]]],
+                [title: "RemoteNow ${token}", virtualShifts: [[ongoing: true]]],
+                [title: "RemoteShiftless ${token}", contributions: [[type: ContributionType.REMOTE, title: "Async"]]]
+        ])
+
+        when: "querying single-day future dates on location and remote"
+        def locJune15 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token, startDate: june15.toString(), endDate: june15.toString())
+        def locJune16 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token, startDate: june16.toString(), endDate: june16.toString())
+        def locDstNov7 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token, startDate: dstDay.toString(), endDate: dstDay.toString())
+        def locStartOnly = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token, startDate: dstDay.toString())
+        def locEndOnly = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token, endDate: todayUtc.plusDays(2).toString())
+        def remoteJune15 = searchRemoteProjects(keyword: token, startDate: june15.toString(), endDate: june15.toString())
+        def remoteJune16 = searchRemoteProjects(keyword: token, startDate: june16.toString(), endDate: june16.toString())
+        def remoteToday = searchRemoteProjects(keyword: token, startDate: todayUtc.toString(), endDate: todayUtc.toString())
+
+        then: "timezone conversion, half-open midnight bounds, fallback to UTC, open-ended, and ongoing shifts work"
+        verifyAll {
+            locJune15.status == HttpStatus.OK
+            (locJune15.body().content as List)*.projectId as Set == [
+                    denverEvening.project.id().toString(),
+                    paddedTzProj.project.id().toString(),
+                    multiDayProj.project.id().toString()
+            ] as Set
+            (locJune16.body().content as List)*.projectId as Set == [
+                    invalidTzProj.project.id().toString(),
+                    whitespaceTzProj.project.id().toString(),
+                    multiDayProj.project.id().toString()
+            ] as Set
+            (locDstNov7.body().content as List)*.projectId == [dstProj.project.id().toString()]
+            (locStartOnly.body().content as List)*.projectId == [dstProj.project.id().toString()]
+            (locEndOnly.body().content as List)*.projectId == [ongoingProj.project.id().toString()]
+
+            remoteJune15.status == HttpStatus.OK
+            (remoteJune15.body().content as List)*.projectId == [remoteJune15Utc.project.id().toString()]
+            (remoteJune16.body().content as List)*.projectId == [remoteJune16Utc.project.id().toString()]
+            (remoteToday.body().content as List)*.projectId == [remoteOngoing.project.id().toString()]
+            !((remoteJune15.body().content as List)*.projectId).contains(remoteShiftless.project.id().toString())
+            !((locJune15.body().content as List)*.projectId).contains(endsAtMidnightProj.project.id().toString())
+        }
+    }
+
+    @Unroll
+    def "DATE RANGE | rejects #scenario on #endpoint with 400 Bad Request"(
+            String endpoint,
+            String scenario,
+            Map dateParams
+    ) {
+        when: "calling #endpoint with #scenario"
+        if (endpoint == "/projects/search-by-location") {
+            searchProjectsByLocation([lon: -104.9903d, lat: 39.7392d, radiusMeters: 1000.0d] + dateParams)
+        } else {
+            searchRemoteProjects(dateParams)
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        endpoint                       | scenario              | dateParams
+        "/projects/search-by-location" | "startDate > endDate" | [startDate: "2027-06-20", endDate: "2027-06-10"]
+        "/projects/search-by-location" | "malformed date"      | [startDate: "2027-13-45"]
+        "/projects/search-by-location" | "extreme future year" | [startDate: "999999-01-01"]
+        "/projects/search-by-location" | "year before 1900"    | [startDate: "1899-12-31"]
+        "/projects/search-by-location" | "year after 2100"     | [endDate: "2101-01-01"]
+        "/projects/remote"             | "startDate > endDate" | [startDate: "2027-06-20", endDate: "2027-06-10"]
+        "/projects/remote"             | "malformed date"      | [endDate: "not-a-date"]
+        "/projects/remote"             | "extreme future year" | [endDate: "999999-01-01"]
+        "/projects/remote"             | "year before 1900"    | [startDate: "1899-12-31"]
+        "/projects/remote"             | "year after 2100"     | [endDate: "2101-01-01"]
+    }
+
+    @Unroll
+    def "GROUP CAPACITY | #endpoint enforces remaining shift/slot capacity, group_size, guests, deleted users, and project limits"(
+            String endpoint
+    ) {
+        given: "projects with group_size signups, guest signups, inactive statuses, deleted users, slotted shifts, and project maxGroupSize"
+        double lon = -110.2512d
+        double lat = 37.4567d
+        String token = UUID.randomUUID().toString().take(8)
+        boolean isLocationSearch = endpoint == "/projects/search-by-location"
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        OffsetDateTime day1Start = now.plusDays(1).withHour(14).withMinute(0).withSecond(0).truncatedTo(ChronoUnit.SECONDS)
+        OffsetDateTime day3Start = now.plusDays(3).withHour(14).withMinute(0).withSecond(0).truncatedTo(ChronoUnit.SECONDS)
+
+        def buildSpec = { String title, Map extra ->
+            if (isLocationSearch) {
+                def site = [name: "${title} Site", lon: lon, lat: lat] + (extra.shiftSpec as Map)
+                return [title: "${title} ${token}", maxGroupSize: extra.projectMaxGroup] + [sites: [site]]
+            }
+            return [title: "${title} ${token}", maxGroupSize: extra.projectMaxGroup] + [virtualShifts: [extra.shiftSpec as Map]]
+        }
+
+        // Exact boundary: cap 10 - (groupSize 4 + guest groupSize 3) = 3 remaining. CANCELLED(5), NO_SHOW(5), deletedUser(5) ignored.
+        def (exactBoundary, oneShort, slottedSplit, slottedShiftCapTight, allSlotsEnded, multiDayOtherSlots, projLimitTight) = createSearchProjects([
+                buildSpec("Exact3", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                plusDays: 1,
+                                capacity: 10,
+                                signups : [
+                                        [status: "REGISTERED", groupSize: 4],
+                                        [status: "ATTENDED", groupSize: 3, guest: true],
+                                        [status: "CANCELLED", groupSize: 5],
+                                        [status: "NO_SHOW", groupSize: 5, guest: true],
+                                        [status: "REGISTERED", groupSize: 5, deletedUser: true]
+                                ]
+                        ]
+                ]),
+                buildSpec("Short2", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                plusDays: 1,
+                                capacity: 10,
+                                signups : [
+                                        [status: "REGISTERED", groupSize: 5],
+                                        [status: "ATTENDED", groupSize: 3, guest: true]
+                                ]
+                        ]
+                ]),
+                buildSpec("SlottedSplit", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                plusDays: 1,
+                                capacity: 10,
+                                slots   : [
+                                        [title: "Slot1", offsetMinutes: 0, capacity: 4, signups: [[groupSize: 3]]],
+                                        [
+                                                title        : "Slot2",
+                                                offsetMinutes: 60,
+                                                capacity     : 5,
+                                                signups      : [
+                                                        [groupSize: 2, guest: true],
+                                                        [status: "REGISTERED", groupSize: 4, deletedUser: true]
+                                                ]
+                                        ]
+                                ]
+                        ]
+                ]),
+                buildSpec("SlottedTightShift", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                plusDays: 1,
+                                capacity: 4,
+                                slots   : [
+                                        [title: "BigSlot", offsetMinutes: 0, capacity: 10, signups: [[groupSize: 2]]]
+                                ]
+                        ]
+                ]),
+                buildSpec("AllSlotsEnded", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                plusDays: 2,
+                                capacity: 10,
+                                slots   : [[title: "PastSlot", active: false, capacity: 10]]
+                        ]
+                ]),
+                buildSpec("MultiDaySlotGap", [
+                        projectMaxGroup: 10,
+                        shiftSpec      : [
+                                startTime: day1Start,
+                                endTime  : day3Start.plusHours(2),
+                                capacity : 2,
+                                slots    : [
+                                        [title: "Day1Slot", startTime: day1Start, endTime: day1Start.plusHours(1), capacity: 2],
+                                        [title: "Day3Slot", startTime: day3Start, endTime: day3Start.plusHours(1), capacity: 2]
+                                ]
+                        ]
+                ]),
+                buildSpec("ProjCap2", [
+                        projectMaxGroup: 2,
+                        shiftSpec      : [plusDays: 1, capacity: null]
+                ])
+        ])
+        Map remoteFullVirtual = isLocationSearch
+                ? null
+                : createSearchProjects([[
+                        title        : "RemoteFullVirtual ${token}",
+                        maxGroupSize : 10,
+                        contributions: [[type: ContributionType.REMOTE, title: "Remote"]],
+                        virtualShifts: [[plusDays: 1, capacity: 5, signups: [[groupSize: 3]]]]
+                ]])[0]
+
+        def callEndpoint = { Map extraParams ->
+            isLocationSearch
+                    ? searchProjectsByLocation([lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token] + extraParams)
+                    : searchRemoteProjects([keyword: token] + extraParams)
+        }
+
+        when: "querying with maxGroupSize=3, maxGroupSize=4, no maxGroupSize, and day2 date without maxGroupSize"
+        def group3Resp = callEndpoint([maxGroupSize: 3])
+        def group4Resp = callEndpoint([maxGroupSize: 4])
+        def unfilteredResp = callEndpoint([:])
+        String day2 = now.plusDays(2).toLocalDate().toString()
+        def day2NoGroupResp = callEndpoint([startDate: day2, endDate: day2])
+
+        then: "exact boundary, slotted capacity, ended-slot exclusion, slot-date gaps, and project cap are enforced"
+        verifyAll {
+            (group3Resp.body().content as List)*.projectId as Set == [
+                    exactBoundary.project.id().toString(),
+                    slottedSplit.project.id().toString()
+            ] as Set
+            (group4Resp.body().content as List)*.projectId.isEmpty()
+            !((unfilteredResp.body().content as List)*.projectId).contains(allSlotsEnded.project.id().toString())
+            !((day2NoGroupResp.body().content as List)*.projectId).contains(multiDayOtherSlots.project.id().toString())
+            ((unfilteredResp.body().content as List)*.projectId).contains(projLimitTight.project.id().toString())
+            isLocationSearch || ((unfilteredResp.body().content as List)*.projectId).contains(remoteFullVirtual.project.id().toString())
+            isLocationSearch || !((group3Resp.body().content as List)*.projectId).contains(remoteFullVirtual.project.id().toString())
+        }
+
+        where:
+        endpoint << ["/projects/search-by-location", "/projects/remote"]
+    }
+
+    def "SAME VENUE & SAME SHIFT | never mixes distance, dates, or capacity across separate venues or shifts"() {
+        given: "projects with mismatched venue/date/capacity combinations"
+        double lon = -111.8910d
+        double lat = 40.7608d
+        String token = UUID.randomUUID().toString().take(8)
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        LocalDate targetDay = now.plusDays(2).toLocalDate()
+        LocalDate otherDay = now.plusDays(5).toLocalDate()
+
+        def (venueMismatch, shiftMismatch, validSame) = createSearchProjects([
+                [
+                        title: "VenueMismatch ${token}",
+                        sites: [
+                                [name: "NearFull", lon: lon, lat: lat, plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
+                                [name: "FarOpen", lon: lon + 0.5d, lat: lat + 0.5d, plusDays: 2, capacity: 10]
+                        ]
+                ],
+                [
+                        title        : "ShiftMismatch ${token}",
+                        sites        : [[
+                                name  : "SameVenue",
+                                lon   : lon,
+                                lat   : lat,
+                                shifts: [
+                                        [plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
+                                        [plusDays: 5, capacity: 10]
+                                ]
+                        ]],
+                        virtualShifts: [
+                                [plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
+                                [plusDays: 5, capacity: 10]
+                        ]
+                ],
+                [
+                        title        : "ValidMatch ${token}",
+                        sites        : [[name: "ValidSite", lon: lon, lat: lat, plusDays: 2, capacity: 5, signups: [[groupSize: 2]]]],
+                        virtualShifts: [[plusDays: 2, capacity: 5, signups: [[groupSize: 2]]]]
+                ]
+        ])
+
+        when: "searching on targetDay with maxGroupSize=3 on both endpoints"
+        def locResp = searchProjectsByLocation(
+                lon: lon,
+                lat: lat,
+                radiusMeters: 2000.0d,
+                keyword: token,
+                startDate: targetDay.toString(),
+                endDate: targetDay.toString(),
+                maxGroupSize: 3
+        )
+        def remoteResp = searchRemoteProjects(
+                keyword: token,
+                startDate: targetDay.toString(),
+                endDate: targetDay.toString(),
+                maxGroupSize: 3
+        )
+        def locOtherDay = searchProjectsByLocation(
+                lon: lon,
+                lat: lat,
+                radiusMeters: 2000.0d,
+                keyword: token,
+                startDate: otherDay.toString(),
+                endDate: otherDay.toString(),
+                maxGroupSize: 3
+        )
+
+        then: "only the project where the same venue and same shift satisfy all criteria matches"
+        verifyAll {
+            (locResp.body().content as List)*.projectId == [validSame.project.id().toString()]
+            (remoteResp.body().content as List)*.projectId == [validSame.project.id().toString()]
+            (locOtherDay.body().content as List)*.projectId == [shiftMismatch.project.id().toString()]
+        }
+    }
+
+    def "SORTING & PAGINATION | supports NEAREST, SOONEST, NEWEST (NULLS LAST), stable pagination, and rejects invalid sort/page/size"() {
+        given: "projects with distinct distances, shift times, createdAt timestamps (including null), and multi-venue soonest"
+        double lon = -112.4510d
+        double lat = 41.2230d
+        String token = UUID.randomUUID().toString().take(8)
+        OffsetDateTime baseTime = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+
+        def (nearLateOld, farSoonNew, midSoonNullCreated) = createSearchProjects([
+                [
+                        title        : "NearLateOld ${token}",
+                        createdAt    : baseTime.minusDays(10),
+                        sites        : [
+                                [name: "CloseLater", lon: lon, lat: lat, startTime: baseTime.plusDays(4), endTime: baseTime.plusDays(4).plusHours(2)],
+                                [name: "MediumEarlier", lon: lon, lat: lat + 0.01d, startTime: baseTime.plusDays(1), endTime: baseTime.plusDays(1).plusHours(2)]
+                        ],
+                        virtualShifts: [[startTime: baseTime.plusDays(3), endTime: baseTime.plusDays(3).plusHours(2)]]
+                ],
+                [
+                        title        : "FarSoonNew ${token}",
+                        createdAt    : baseTime.minusDays(1),
+                        sites        : [[name: "FarSoon", lon: lon, lat: lat + 0.02d, startTime: baseTime, endTime: baseTime.plusHours(2)]],
+                        virtualShifts: [[startTime: baseTime, endTime: baseTime.plusHours(2)]]
+                ],
+                [
+                        title        : "MidNullCreated ${token}",
+                        createdAt    : null,
+                        sites        : [[name: "MidSite", lon: lon, lat: lat + 0.005d, startTime: baseTime.plusDays(2), endTime: baseTime.plusDays(2).plusHours(2)]],
+                        virtualShifts: [[startTime: baseTime.plusDays(2), endTime: baseTime.plusDays(2).plusHours(2)]]
+                ]
+        ])
+
+        when: "querying location search with default/NEAREST, SOONEST, NEWEST, and paging"
+        def locDefault = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token)
+        def locSoonest = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "SOONEST")
+        def locNewestPage0 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "NEWEST", page: 0, size: 2)
+        def locNewestPage1 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "NEWEST", page: 1, size: 2)
+
+        and: "querying remote search with default/SOONEST and NEWEST"
+        def remoteDefault = searchRemoteProjects(keyword: token)
+        def remoteNewestPage0 = searchRemoteProjects(keyword: token, sort: "NEWEST", page: 0, size: 2)
+        def remoteNewestPage1 = searchRemoteProjects(keyword: token, sort: "NEWEST", page: 1, size: 2)
+
+        then: "sort orders, soonest venue selection, NULLS LAST, and pagination totals are exact"
+        List locSoonestCards = locSoonest.body().content as List
+        List locNewestAll = ((locNewestPage0.body().content as List) + (locNewestPage1.body().content as List))*.projectId
+        List remoteNewestAll = ((remoteNewestPage0.body().content as List) + (remoteNewestPage1.body().content as List))*.projectId
+        verifyAll {
+            (locDefault.body().content as List)*.projectId == [
+                    nearLateOld.project.id().toString(),
+                    midSoonNullCreated.project.id().toString(),
+                    farSoonNew.project.id().toString()
+            ]
+            (locDefault.body().content as List)[0].locationName == "CloseLater"
+
+            locSoonestCards*.projectId == [
+                    farSoonNew.project.id().toString(),
+                    nearLateOld.project.id().toString(),
+                    midSoonNullCreated.project.id().toString()
+            ]
+            locSoonestCards[1].locationName == "MediumEarlier"
+
+            locNewestPage0.body().totalSize == 3
+            locNewestPage1.body().totalSize == 3
+            locNewestAll == [
+                    farSoonNew.project.id().toString(),
+                    nearLateOld.project.id().toString(),
+                    midSoonNullCreated.project.id().toString()
+            ]
+
+            (remoteDefault.body().content as List)*.projectId == [
+                    farSoonNew.project.id().toString(),
+                    midSoonNullCreated.project.id().toString(),
+                    nearLateOld.project.id().toString()
+            ]
+            remoteNewestPage0.body().totalSize == 3
+            remoteNewestPage1.body().totalSize == 3
+            remoteNewestAll == [
+                    farSoonNew.project.id().toString(),
+                    nearLateOld.project.id().toString(),
+                    midSoonNullCreated.project.id().toString()
+            ]
+        }
+    }
+
+    @Unroll
+    def "SORTING & PAGINATION | rejects #scenario on #endpoint with 400 Bad Request"(
+            String endpoint,
+            String scenario,
+            Map params
+    ) {
+        when: "calling #endpoint with #scenario"
+        if (endpoint == "/projects/search-by-location") {
+            searchProjectsByLocation([lon: -104.9903d, lat: 39.7392d, radiusMeters: 1000.0d] + params)
+        } else {
+            searchRemoteProjects(params)
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        endpoint                       | scenario             | params
+        "/projects/remote"             | "NEAREST sort"       | [sort: "NEAREST"]
+        "/projects/search-by-location" | "invalid sort enum"  | [sort: "FASTEST"]
+        "/projects/remote"             | "invalid sort enum"  | [sort: "FASTEST"]
+        "/projects/search-by-location" | "negative page"      | [page: -1]
+        "/projects/remote"             | "negative page"      | [page: -1]
+        "/projects/search-by-location" | "zero size"          | [size: 0]
+        "/projects/remote"             | "zero size"          | [size: 0]
+    }
+
+    @Unroll
+    def "COMBINED FILTERS | #endpoint applies keyword, dates, remaining capacity, contributionType, minAge, physicalDemand, and sort together"(
+            String endpoint
+    ) {
+        given: "matching project and near-miss projects failing one filter at a time"
+        double lon = -113.1000d
+        double lat = 39.8000d
+        String token = UUID.randomUUID().toString().take(8)
+        boolean isLocationSearch = endpoint == "/projects/search-by-location"
+        OffsetDateTime targetStart = OffsetDateTime.now(ZoneOffset.UTC).plusDays(4).withHour(16).withMinute(0).withSecond(0).truncatedTo(ChronoUnit.SECONDS)
+        LocalDate targetDate = targetStart.toLocalDate()
+
+        def makeSpec = { String name, Map overrides ->
+            Map base = [
+                    title         : "Harbor ${name} ${token}",
+                    minAge        : 16,
+                    maxGroupSize  : 6,
+                    physicalDemand: PhysicalDemand.LOW,
+                    contributions : [[type: isLocationSearch ? ContributionType.IN_PERSON : ContributionType.SKILL_BASED, title: "Helper"]]
+            ] + overrides
+            Map shiftSpec = [startTime: targetStart, endTime: targetStart.plusHours(2), capacity: 6, signups: [[groupSize: 2]]] + (overrides.shiftOverrides as Map ?: [:])
+            base.remove("shiftOverrides")
+            if (isLocationSearch) {
+                base.sites = [[name: "${name} Site", lon: lon, lat: lat, timezone: "UTC"] + shiftSpec]
+            } else {
+                base.virtualShifts = [shiftSpec]
+            }
+            return base
+        }
+
+        def (matchProj, wrongKeyword, wrongDate, wrongCap, wrongContrib, wrongAge, wrongDemand) = createSearchProjects([
+                makeSpec("Match", [:]),
+                makeSpec("Other", [title: "Mountain ${token}"]),
+                makeSpec("WrongDate", [shiftOverrides: [startTime: targetStart.plusDays(3), endTime: targetStart.plusDays(3).plusHours(2)]]),
+                makeSpec("WrongCap", [shiftOverrides: [signups: [[groupSize: 4]]]]),
+                makeSpec("WrongContrib", [contributions: [[type: ContributionType.DONATION, title: "Goods"]]]),
+                makeSpec("WrongAge", [minAge: 21]),
+                makeSpec("WrongDemand", [physicalDemand: PhysicalDemand.HIGH])
+        ])
+
+        when: "querying #endpoint with all filters combined"
+        Map query = [
+                keyword         : "Harbor",
+                startDate       : targetDate.toString(),
+                endDate         : targetDate.toString(),
+                maxGroupSize    : 4,
+                contributionType: isLocationSearch ? "IN_PERSON" : "SKILL_BASED",
+                minAge          : 18,
+                physicalDemand  : "LOW",
+                sort            : "SOONEST"
+        ]
+        def response = isLocationSearch
+                ? searchProjectsByLocation([lon: lon, lat: lat, radiusMeters: 2000.0d] + query)
+                : searchRemoteProjects(query)
+
+        then: "only the project satisfying every filter is returned"
+        List ids = (response.body().content as List)*.projectId
+        verifyAll {
+            response.status == HttpStatus.OK
+            ids.contains(matchProj.project.id().toString())
+            !ids.contains(wrongKeyword.project.id().toString())
+            !ids.contains(wrongDate.project.id().toString())
+            !ids.contains(wrongCap.project.id().toString())
+            !ids.contains(wrongContrib.project.id().toString())
+            !ids.contains(wrongAge.project.id().toString())
+            !ids.contains(wrongDemand.project.id().toString())
+            !isLocationSearch || response.body().totalSize == 1
         }
 
         where:

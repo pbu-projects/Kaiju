@@ -34,6 +34,7 @@ import lol.pbu.kaiju.shared.SpatialMappingService;
 import org.locationtech.jts.geom.Point;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -245,19 +246,25 @@ public class ProjectController {
     }
 
     /**
-     * Searches active projects by their closest location within a given radius.
-     * Each project is returned once, using its closest location in range.
+     * Searches active projects by their closest or soonest matching location within a given radius.
+     * Each project is returned once, using its closest matching location in range (or the venue with
+     * the soonest matching shift when {@code sort=SOONEST}).
      *
      * @param longitude          the longitude of the search center
      * @param latitude           the latitude of the search center
      * @param radiusMeters       the search radius in meters
      * @param contributionType   optional contribution type filter
-     * @param minAge             optional volunteer age matching projects with minAge &lt;= value or unset
-     * @param maxGroupSize       optional group size matching projects with maxGroupSize &gt;= value or unset
+     * @param minAge             optional volunteer age matching projects with minAge at or below value or unset
+     * @param maxGroupSize       optional group size matching project limits at or above value and remaining shift/slot capacity
      * @param physicalDemand     optional physical demand filter
+     * @param keyword            optional keyword matching project title, description, or organization name
+     * @param startDate          optional inclusive start date in the venue's local timezone (falls back to UTC when blank or invalid)
+     * @param endDate            optional inclusive end date in the venue's local timezone (falls back to UTC when blank or invalid)
+     * @param sort               optional sort order ({@code NEAREST}, {@code SOONEST}, or {@code NEWEST}; defaults to {@code NEAREST})
      * @param includeCoordinates whether to include location coordinates on each result
-     * @param pageable           pagination information
-     * @return a page of project search cards sorted by distance
+     * @param page               zero-based page index (defaults to 0)
+     * @param size               page size (defaults to 20, capped at 100)
+     * @return a page of project search cards
      */
     @Secured(IS_ANONYMOUS)
     @Get("/search-by-location")
@@ -269,16 +276,30 @@ public class ProjectController {
             @QueryValue @Nullable @Min(0) Integer minAge,
             @QueryValue @Nullable @Min(1) Integer maxGroupSize,
             @QueryValue @Nullable PhysicalDemand physicalDemand,
+            @QueryValue @Nullable @Size(max = ProjectSearchFilters.MAX_KEYWORD_LENGTH) String keyword,
+            @QueryValue @Nullable LocalDate startDate,
+            @QueryValue @Nullable LocalDate endDate,
+            @QueryValue @Nullable ProjectSearchSort sort,
             @QueryValue(defaultValue = "false") boolean includeCoordinates,
-            @Valid Pageable pageable
+            @QueryValue(defaultValue = "0") @Min(0) int page,
+            @QueryValue(defaultValue = "20") @Min(1) int size
     ) {
         Point point = spatialMappingService.toPoint(longitude, latitude);
         return projectService.searchByLocation(
                 point,
                 radiusMeters,
-                new ProjectSearchFilters(contributionType, minAge, maxGroupSize, physicalDemand),
+                new ProjectSearchFilters(
+                        contributionType,
+                        minAge,
+                        maxGroupSize,
+                        physicalDemand,
+                        keyword,
+                        startDate,
+                        endDate,
+                        sort
+                ),
                 includeCoordinates,
-                pageable
+                Pageable.from(page, size)
         );
     }
 
@@ -286,10 +307,15 @@ public class ProjectController {
      * Searches active remote or virtual projects from publicly visible verified organizations.
      *
      * @param contributionType optional contribution type filter
-     * @param minAge           optional volunteer age matching projects with minAge &lt;= value or unset
-     * @param maxGroupSize     optional group size matching projects with maxGroupSize &gt;= value or unset
+     * @param minAge           optional volunteer age matching projects with minAge at or below value or unset
+     * @param maxGroupSize     optional group size matching project limits at or above value and remaining virtual shift/slot capacity
      * @param physicalDemand   optional physical demand filter
-     * @param pageable         pagination information
+     * @param keyword          optional keyword matching project title, description, or organization name
+     * @param startDate        optional inclusive start date in UTC for matching virtual shifts
+     * @param endDate          optional inclusive end date in UTC for matching virtual shifts
+     * @param sort             optional sort order ({@code SOONEST} or {@code NEWEST}; defaults to {@code SOONEST})
+     * @param page             zero-based page index (defaults to 0)
+     * @param size             page size (defaults to 20, capped at 100)
      * @return a page of remote project search cards
      */
     @Secured(IS_ANONYMOUS)
@@ -299,11 +325,25 @@ public class ProjectController {
             @QueryValue @Nullable @Min(0) Integer minAge,
             @QueryValue @Nullable @Min(1) Integer maxGroupSize,
             @QueryValue @Nullable PhysicalDemand physicalDemand,
-            @Valid Pageable pageable
+            @QueryValue @Nullable @Size(max = ProjectSearchFilters.MAX_KEYWORD_LENGTH) String keyword,
+            @QueryValue @Nullable LocalDate startDate,
+            @QueryValue @Nullable LocalDate endDate,
+            @QueryValue @Nullable ProjectSearchSort sort,
+            @QueryValue(defaultValue = "0") @Min(0) int page,
+            @QueryValue(defaultValue = "20") @Min(1) int size
     ) {
         return projectService.searchRemote(
-                new ProjectSearchFilters(contributionType, minAge, maxGroupSize, physicalDemand),
-                pageable
+                new ProjectSearchFilters(
+                        contributionType,
+                        minAge,
+                        maxGroupSize,
+                        physicalDemand,
+                        keyword,
+                        startDate,
+                        endDate,
+                        sort
+                ),
+                Pageable.from(page, size)
         );
     }
 

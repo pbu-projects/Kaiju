@@ -17,4 +17,14 @@ public final class Text {
         }
         return value.trim();
     }
+
+    @Nullable
+    public static String escapeSqlLike(@Nullable String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+    }
 }

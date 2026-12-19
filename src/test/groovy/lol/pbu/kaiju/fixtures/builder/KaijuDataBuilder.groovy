@@ -460,44 +460,82 @@ class KaijuDataBuilder {
         return id
     }
 
-    void addShiftSignup(UUID shiftId, UUID userId, String status = "REGISTERED", UUID slotId = null) {
+    void addShiftSignup(
+            UUID shiftId,
+            UUID userId,
+            String status = "REGISTERED",
+            UUID slotId = null,
+            int groupSize = 1
+    ) {
         assert dataSource != null : "Cannot add shift signup without a DataSource"
         try (Connection conn = rawDataSource.connection) {
-            int updated = updateShiftSignup(conn, shiftId, userId, status, slotId)
+            int updated = updateShiftSignup(conn, shiftId, userId, status, slotId, groupSize)
             if (updated == 0) {
-                insertShiftSignup(conn, shiftId, userId, status, slotId)
+                insertShiftSignup(conn, shiftId, userId, status, slotId, groupSize)
             }
         }
         trackShiftSignup(shiftId, userId)
     }
 
-    private int updateShiftSignup(Connection conn, UUID shiftId, UUID userId, String status, UUID slotId) {
+    UUID addGuestShiftSignup(
+            UUID shiftId,
+            String guestName = "Guest Volunteer",
+            String guestEmail = null,
+            String status = "REGISTERED",
+            UUID slotId = null,
+            int groupSize = 1
+    ) {
+        assert dataSource != null : "Cannot add guest shift signup without a DataSource"
+        UUID id = UUID.randomUUID()
+        String resolvedEmail = Text.normalize(guestEmail) ?: "guest-${id.toString().take(8)}@example.org"
+        String sql = """
+            INSERT INTO shift_signups (id, shift_id, user_id, guest_name, guest_email, group_size, status, slot_id, cancelled_at)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END)
+        """
+        try (Connection conn = rawDataSource.connection; PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, id)
+            stmt.setObject(2, shiftId)
+            stmt.setString(3, Text.normalize(guestName) ?: "Guest Volunteer")
+            stmt.setString(4, resolvedEmail)
+            stmt.setInt(5, groupSize)
+            stmt.setString(6, status)
+            setSlotIdParameter(stmt, 7, slotId)
+            stmt.setString(8, status)
+            stmt.executeUpdate()
+        }
+        trackShiftSignup(id)
+        return id
+    }
+
+    private int updateShiftSignup(Connection conn, UUID shiftId, UUID userId, String status, UUID slotId, int groupSize) {
         String updateSql = """
             UPDATE shift_signups
-            SET status = ?, cancelled_at = CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END
+            SET status = ?, group_size = ?, cancelled_at = CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END
             WHERE shift_id = ? AND user_id = ? AND slot_id IS NOT DISTINCT FROM ? AND status IN ('REGISTERED', 'ATTENDED')
         """
         try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
             updateStmt.setString(1, status)
-            updateStmt.setString(2, status)
-            updateStmt.setObject(3, shiftId)
-            updateStmt.setObject(4, userId)
-            setSlotIdParameter(updateStmt, 5, slotId)
+            updateStmt.setInt(2, groupSize)
+            updateStmt.setString(3, status)
+            updateStmt.setObject(4, shiftId)
+            updateStmt.setObject(5, userId)
+            setSlotIdParameter(updateStmt, 6, slotId)
             return updateStmt.executeUpdate()
         }
     }
 
-    private void insertShiftSignup(Connection conn, UUID shiftId, UUID userId, String status, UUID slotId) {
+    private void insertShiftSignup(Connection conn, UUID shiftId, UUID userId, String status, UUID slotId, int groupSize) {
         String insertSql = """
-            INSERT INTO shift_signups (shift_id, user_id, status, slot_id, cancelled_at)
-            VALUES (?, ?, ?, ?, CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END)
+            INSERT INTO shift_signups (shift_id, user_id, group_size, status, slot_id, cancelled_at)
+            VALUES (?, ?, ?, ?, ?, CASE WHEN ? = 'CANCELLED' THEN NOW() ELSE NULL END)
         """
         try (PreparedStatement insertStmt = conn.prepareStatement(insertSql)) {
             insertStmt.setObject(1, shiftId)
             insertStmt.setObject(2, userId)
-            insertStmt.setString(3, status)
-            setSlotIdParameter(insertStmt, 4, slotId)
-            insertStmt.setString(5, status)
+            insertStmt.setInt(3, groupSize)
+            insertStmt.setString(4, status)
+            setSlotIdParameter(insertStmt, 5, slotId)
+            insertStmt.setString(6, status)
             insertStmt.executeUpdate()
         }
     }
@@ -510,8 +548,8 @@ class KaijuDataBuilder {
         }
     }
 
-    void addShiftSignup(Shift shift, User user, String status = "REGISTERED", UUID slotId = null) {
-        addShiftSignup(shift?.id(), user?.id(), status, slotId)
+    void addShiftSignup(Shift shift, User user, String status = "REGISTERED", UUID slotId = null, int groupSize = 1) {
+        addShiftSignup(shift?.id(), user?.id(), status, slotId, groupSize)
     }
 
     void addShiftTag(UUID shiftId, UUID tagId) {

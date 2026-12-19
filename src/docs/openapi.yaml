@@ -936,8 +936,8 @@ paths:
           - $ref: "#/components/schemas/ContributionType"
       - name: minAge
         in: query
-        description: optional volunteer age matching projects with minAge \<= value
-          or unset
+        description: optional volunteer age matching projects with minAge at or below
+          value or unset
         explode: false
         schema:
           minimum: 0
@@ -946,8 +946,8 @@ paths:
           nullable: true
       - name: maxGroupSize
         in: query
-        description: optional group size matching projects with maxGroupSize \>= value
-          or unset
+        description: optional group size matching project limits at or above value
+          and remaining virtual shift/slot capacity
         explode: false
         schema:
           minimum: 1
@@ -962,13 +962,57 @@ paths:
           nullable: true
           allOf:
           - $ref: "#/components/schemas/PhysicalDemand"
-      - name: pageable
+      - name: keyword
         in: query
-        description: pagination information
-        required: true
+        description: "optional keyword matching project title, description, or organization\
+          \ name"
         explode: false
         schema:
-          $ref: "#/components/schemas/Pageable"
+          maxLength: 200
+          type: string
+          nullable: true
+      - name: startDate
+        in: query
+        description: optional inclusive start date in UTC for matching virtual shifts
+        explode: false
+        schema:
+          type: string
+          format: date
+          nullable: true
+      - name: endDate
+        in: query
+        description: optional inclusive end date in UTC for matching virtual shifts
+        explode: false
+        schema:
+          type: string
+          format: date
+          nullable: true
+      - name: sort
+        in: query
+        description: optional sort order (`SOONEST` or `NEWEST`; defaults to `SOONEST`)
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ProjectSearchSort"
+      - name: page
+        in: query
+        description: zero-based page index (defaults to 0)
+        explode: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        description: "page size (defaults to 20, capped at 100)"
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          default: 20
       responses:
         "200":
           description: a page of remote project search cards
@@ -978,9 +1022,12 @@ paths:
                 $ref: "#/components/schemas/Page_ProjectSearchCard_"
   /projects/search-by-location:
     get:
-      summary: Searches active projects by their closest location within a given radius.
-      description: "Searches active projects by their closest location within a given\
-        \ radius. Each project is returned once, using its closest location in range."
+      summary: Searches active projects by their closest or soonest matching location
+        within a given radius.
+      description: "Searches active projects by their closest or soonest matching\
+        \ location within a given radius. Each project is returned once, using its\
+        \ closest matching location in range (or the venue with the soonest matching\
+        \ shift when `sort=SOONEST`)."
       operationId: searchByLocation_1
       parameters:
       - name: longitude
@@ -1024,8 +1071,8 @@ paths:
           - $ref: "#/components/schemas/ContributionType"
       - name: minAge
         in: query
-        description: optional volunteer age matching projects with minAge \<= value
-          or unset
+        description: optional volunteer age matching projects with minAge at or below
+          value or unset
         explode: false
         schema:
           minimum: 0
@@ -1034,8 +1081,8 @@ paths:
           nullable: true
       - name: maxGroupSize
         in: query
-        description: optional group size matching projects with maxGroupSize \>= value
-          or unset
+        description: optional group size matching project limits at or above value
+          and remaining shift/slot capacity
         explode: false
         schema:
           minimum: 1
@@ -1050,6 +1097,42 @@ paths:
           nullable: true
           allOf:
           - $ref: "#/components/schemas/PhysicalDemand"
+      - name: keyword
+        in: query
+        description: "optional keyword matching project title, description, or organization\
+          \ name"
+        explode: false
+        schema:
+          maxLength: 200
+          type: string
+          nullable: true
+      - name: startDate
+        in: query
+        description: optional inclusive start date in the venue's local timezone (falls
+          back to UTC when blank or invalid)
+        explode: false
+        schema:
+          type: string
+          format: date
+          nullable: true
+      - name: endDate
+        in: query
+        description: optional inclusive end date in the venue's local timezone (falls
+          back to UTC when blank or invalid)
+        explode: false
+        schema:
+          type: string
+          format: date
+          nullable: true
+      - name: sort
+        in: query
+        description: "optional sort order (`NEAREST`, `SOONEST`, or `NEWEST`; defaults\
+          \ to `NEAREST`)"
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ProjectSearchSort"
       - name: includeCoordinates
         in: query
         description: whether to include location coordinates on each result
@@ -1057,16 +1140,27 @@ paths:
         schema:
           type: boolean
           default: false
-      - name: pageable
+      - name: page
         in: query
-        description: pagination information
-        required: true
+        description: zero-based page index (defaults to 0)
         explode: false
         schema:
-          $ref: "#/components/schemas/Pageable"
+          minimum: 0
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        description: "page size (defaults to 20, capped at 100)"
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          default: 20
       responses:
         "200":
-          description: a page of project search cards sorted by distance
+          description: a page of project search cards
           content:
             application/json:
               schema:
@@ -4251,6 +4345,13 @@ components:
           type: number
           format: double
           nullable: true
+    ProjectSearchSort:
+      type: string
+      description: Sort options for public project search results.
+      enum:
+      - NEAREST
+      - SOONEST
+      - NEWEST
     ProjectStatus:
       type: string
       enum:
