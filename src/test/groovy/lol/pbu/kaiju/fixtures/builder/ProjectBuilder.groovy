@@ -442,10 +442,10 @@ class ProjectBuilder {
             return organization
         }
         if (organizationId != null) {
-            return new Organization(organizationId, "Org ${UUID.randomUUID()}", "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+            return new Organization(organizationId, "Org ${UUID.randomUUID()}", "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         }
         UUID newOrgId = UUID.randomUUID()
-        return new Organization(newOrgId, defaultOrgName(), "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+        return new Organization(newOrgId, defaultOrgName(), "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
     }
 
     private Organization resolvePersistedOrganization() {
@@ -453,7 +453,7 @@ class ProjectBuilder {
             return organization
         }
         if (organizationId != null) {
-            return new Organization(organizationId, null, null, null, true, null, null, [])
+            return new Organization(organizationId, null, null, null, null, true, null, null, [])
         }
         assert dataBuilder != null : "Cannot auto-associate with an organization without a KaijuDataBuilder instance"
         return dataBuilder.organization().persist()

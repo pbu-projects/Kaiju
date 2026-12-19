@@ -2410,7 +2410,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         def agent = saveUser(UserRole.REGION_AGENT)
         dataBuilder.regionUser().asRegionAgent(agent, region).persist()
 
-        def unsavedOrg = new Organization(null, "Unsaved Org", "https://example.org", null, false, VerificationStatus.UNVERIFIED, null, [])
+        def unsavedOrg = new Organization(null, "Unsaved Org", "https://example.org", null, null, false, VerificationStatus.UNVERIFIED, null, [])
         def unsavedRegion = new AdministrativeRegion(null, "Unsaved Region", null, denverBoxPolygon())
         def locationWithoutGeom = new Location(null, "No Geom", "123 St", "Denver", "CO", "80202", "US", null, "America/Denver")
 
@@ -2772,7 +2772,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
                 new GeometryFactory()
         )
         User admin = new User(UUID.randomUUID(), "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
-        Organization org = new Organization(UUID.randomUUID(), "Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(UUID.randomUUID(), "Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         Location loc = dataBuilder.location().withName("Loc").atPoint(-104.99, 39.74).build()
         Project project = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.DRAFT).atLocation(loc).build()
 
@@ -2805,7 +2805,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         )
         User member = new User(UUID.randomUUID(), "member@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
         UUID memberOrgId = UUID.randomUUID()
-        Organization org = new Organization(memberOrgId, "Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(memberOrgId, "Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         Location loc = dataBuilder.location().withName("Loc").atPoint(-104.99, 39.74).build()
         Project project = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.DRAFT).atLocation(loc).build()
         mockQueryRepo.isAnyOrgMember(member.id(), memberOrgId) >> true
@@ -2834,7 +2834,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
                 Mock(BoundaryRepository),
                 new GeometryFactory()
         )
-        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         Project activeProj = dataBuilder.project().forOrg(publicOrg).withStatus(ProjectStatus.ACTIVE).build()
 
         when: "checking visibility with a non-null user ID"
@@ -2855,7 +2855,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
                 Mock(BoundaryRepository),
                 new GeometryFactory()
         )
-        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
 
         when: "checking visibility with a non-null user ID"
         boolean canViewOrg = unitAuth.canViewOrganization(UUID.randomUUID(), publicOrg)
@@ -2915,6 +2915,7 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         Organization org = isNull ? null : new Organization(
                 UUID.randomUUID(),
                 "Visibility Check Org",
+                null,
                 null,
                 null,
                 isPublic,

@@ -28,6 +28,7 @@ import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
+import lol.pbu.kaiju.client.model.PageOrganization
 import lol.pbu.kaiju.client.model.PagePersonalPlanView
 import lol.pbu.kaiju.client.model.PageProjectSearchCard
 import lol.pbu.kaiju.client.model.Pageable
@@ -146,8 +147,16 @@ class ApiClientSpec extends BaseControllerSpec {
     }
 
     def "can list and read organizations"() {
-        given: "a logged in global admin"
+        given: "a logged in global admin and an organization with distinct websiteUrl and logoUrl"
         loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        def brandedOrg = dataBuilder.organization()
+                .withName("Client Branded Org ${suffix}")
+                .withWebsiteUrl("https://client-org-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/client-org-logo-${suffix}.png")
+                .asPublic()
+                .verified()
+                .persist()
 
         when: "fetching paginated organizations"
         CursoredPageOrganization page = defaultApi.getOrganizations(null)
@@ -159,13 +168,29 @@ class ApiClientSpec extends BaseControllerSpec {
             !content.isEmpty()
         }
 
-        when: "fetching a specific seeded organization by id"
-        Organization org = defaultApi.getOrganization(TestPersonas.NATIONAL_RELIEF_NETWORK_ID)
+        when: "fetching a specific seeded organization and branded organization by id and name search"
+        Organization seededOrg = defaultApi.getOrganization(TestPersonas.NATIONAL_RELIEF_NETWORK_ID)
+        Organization fetchedBranded = defaultApi.getOrganization(brandedOrg.id())
+        PageOrganization searchPage = defaultApi.searchByName(
+                brandedOrg.name(),
+                new Pageable([], 0, 10, PageableMode.OFFSET, new Sort([])),
+                true
+        )
 
-        then: "the specific organization is returned"
-        verifyAll(org) {
-            it != null
-            id == TestPersonas.NATIONAL_RELIEF_NETWORK_ID
+        then: "distinct websiteUrl and logoUrl are deserialized and null logoUrl stays null"
+        verifyAll {
+            seededOrg != null
+            seededOrg.id == TestPersonas.NATIONAL_RELIEF_NETWORK_ID
+            seededOrg.logoUrl == null
+            fetchedBranded != null
+            fetchedBranded.id == brandedOrg.id()
+            fetchedBranded.websiteUrl == "https://client-org-${suffix}.example.org"
+            fetchedBranded.logoUrl == "https://cdn.example.org/client-org-logo-${suffix}.png"
+            searchPage != null
+            searchPage.content.size() == 1
+            searchPage.content[0].id == brandedOrg.id()
+            searchPage.content[0].websiteUrl == "https://client-org-${suffix}.example.org"
+            searchPage.content[0].logoUrl == "https://cdn.example.org/client-org-logo-${suffix}.png"
         }
     }
 
@@ -639,6 +664,7 @@ class ApiClientSpec extends BaseControllerSpec {
         def org = dataBuilder.organization()
                 .withName("Client Search Org ${suffix}")
                 .withWebsiteUrl("https://search-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/search-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -717,6 +743,7 @@ class ApiClientSpec extends BaseControllerSpec {
             card.organization.id == org.id()
             card.organization.name == org.name()
             card.organization.websiteUrl == "https://search-${suffix}.example.org"
+            card.organization.logoUrl == "https://cdn.example.org/search-org-logo-${suffix}.png"
             card.contributions.size() == 1
             card.contributions[0].contributionType == ContributionType.IN_PERSON
             card.contributions[0].availabilityUnit == AvailabilityUnit.SPOT
@@ -749,6 +776,7 @@ class ApiClientSpec extends BaseControllerSpec {
         def org = dataBuilder.organization()
                 .withName("Client Remote Org ${suffix}")
                 .withWebsiteUrl("https://remote-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/remote-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -823,6 +851,8 @@ class ApiClientSpec extends BaseControllerSpec {
             card.locationTimezone == null
             card.organization.id == org.id()
             card.organization.name == org.name()
+            card.organization.websiteUrl == "https://remote-${suffix}.example.org"
+            card.organization.logoUrl == "https://cdn.example.org/remote-org-logo-${suffix}.png"
             card.contributions.size() == 1
             card.contributions[0].contributionType == ContributionType.REMOTE
             card.minAge == 16
@@ -845,6 +875,7 @@ class ApiClientSpec extends BaseControllerSpec {
         def org = dataBuilder.organization()
                 .withName("Client Detail Org ${suffix}")
                 .withWebsiteUrl("https://detail-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/detail-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -909,6 +940,7 @@ class ApiClientSpec extends BaseControllerSpec {
                 organization.id == org.id()
                 organization.name == org.name()
                 organization.websiteUrl == "https://detail-${suffix}.example.org"
+                organization.logoUrl == "https://cdn.example.org/detail-org-logo-${suffix}.png"
                 minAge == 15
                 maxGroupSize == 10
                 physicalDemand == PhysicalDemand.LOW
@@ -936,6 +968,8 @@ class ApiClientSpec extends BaseControllerSpec {
         DomainUser volunteer = dataBuilder.user().asVolunteer().persist()
         def org = dataBuilder.organization()
                 .withName("Client Saved Org ${suffix}")
+                .withWebsiteUrl("https://saved-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/saved-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -973,6 +1007,10 @@ class ApiClientSpec extends BaseControllerSpec {
             savedPage.content.size() == 1
             savedPage.content[0].projectId == project.id()
             savedPage.content[0].projectTitle == project.title()
+            savedPage.content[0].organization != null
+            savedPage.content[0].organization.id == org.id()
+            savedPage.content[0].organization.websiteUrl == "https://saved-${suffix}.example.org"
+            savedPage.content[0].organization.logoUrl == "https://cdn.example.org/saved-org-logo-${suffix}.png"
             savedPage.content[0].locationCity == loc.city()
             savedPage.content[0].locationTimezone == loc.timezone()
             savedPage.content[0].nextShiftId == shift.id()

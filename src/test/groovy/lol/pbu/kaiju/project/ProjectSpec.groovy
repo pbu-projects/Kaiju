@@ -65,7 +65,7 @@ class ProjectSpec extends Specification {
 
     def "Project backwards-compatible constructor and factory methods default new fields to null"() {
         given: "an organization and timestamps"
-        def org = new Organization(UUID.randomUUID(), "Helping Hands", "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+        def org = new Organization(UUID.randomUUID(), "Helping Hands", "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         def now = OffsetDateTime.now(ZoneOffset.UTC)
 
         when: "constructing a project with the legacy 12-arg constructor and 8-arg factories"
@@ -136,7 +136,7 @@ class ProjectSpec extends Specification {
 
     def "Project preserves structured contributions and participation constraints across copy helpers"() {
         given: "a project with structured contributions and participation constraints"
-        def org = new Organization(UUID.randomUUID(), "Helping Hands", "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+        def org = new Organization(UUID.randomUUID(), "Helping Hands", "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         def contribution = ProjectContribution.forCreation(
                 ContributionType.DONATION,
                 AvailabilityUnit.ITEM,

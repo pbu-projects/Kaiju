@@ -44,7 +44,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         when: "creating the organization"
         organizationService.createOrganization(
-                Organization.forCreation(orgName, null, parentId, true),
+                Organization.forCreation(orgName, rawWebsiteUrl, rawLogoUrl, parentId, true),
                 actorId
         )
 
@@ -56,9 +56,10 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         }
 
         where:
-        scenario                    | orgName               | useMissingCreator | useMissingParent || expectedStatus          | expectedMessage
-        "creator user is missing"   | "Missing Creator Org" | true              | false            || HttpStatus.UNAUTHORIZED | null
-        "parent org does not exist" | "Orphan Child Org"    | false             | true             || HttpStatus.BAD_REQUEST  | "Parent organization does not exist"
+        scenario                               | orgName               | rawWebsiteUrl          | rawLogoUrl             | useMissingCreator | useMissingParent || expectedStatus          | expectedMessage
+        "creator user is missing"              | "Missing Creator Org" | null                   | null                   | true              | false            || HttpStatus.UNAUTHORIZED | null
+        "creator missing even with bad URLs"   | "Bad URL Unauth Org"  | "javascript:alert(1)"  | "http://localhost/a"   | true              | false            || HttpStatus.UNAUTHORIZED | null
+        "parent org does not exist"            | "Orphan Child Org"    | null                   | null                   | false             | true             || HttpStatus.BAD_REQUEST  | "Parent organization does not exist"
     }
 
     def "createOrganization saves a child org with null locations and unverified status"() {
@@ -68,7 +69,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         when: "creating an organization with null locations and a valid parent ID"
         Organization created = track(organizationService.createOrganization(
-                new Organization(null, "Child With Null Locations", null, parentOrg.id(), true, VerificationStatus.UNVERIFIED, null, null),
+                new Organization(null, "Child With Null Locations", null, null, parentOrg.id(), true, VerificationStatus.UNVERIFIED, null, null),
                 admin.id()
         ))
 
@@ -116,7 +117,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         when: "updating the organization"
         organizationService.updateOrganization(
                 targetId,
-                Organization.forUpdate(targetId, "Updated Name", null, parentId, true),
+                Organization.forUpdate(targetId, "Updated Name", rawWebsiteUrl, rawLogoUrl, parentId, true),
                 admin.id()
         )
 
@@ -125,10 +126,110 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         ex.status == expectedStatus
 
         where:
-        scenario                     | missingOrg | selfParent | missingParent || expectedStatus
-        "organization is missing"    | true       | false      | false         || HttpStatus.NOT_FOUND
-        "parent is the org itself"   | false      | true       | false         || HttpStatus.BAD_REQUEST
-        "parent org does not exist"  | false      | false      | true          || HttpStatus.BAD_REQUEST
+        scenario                             | missingOrg | selfParent | missingParent | rawWebsiteUrl         | rawLogoUrl           || expectedStatus
+        "organization is missing"            | true       | false      | false         | null                  | null                 || HttpStatus.NOT_FOUND
+        "org missing even with bad URLs"     | true       | false      | false         | "javascript:alert(1)" | "http://localhost/x" || HttpStatus.NOT_FOUND
+        "parent is the org itself"           | false      | true       | false         | null                  | null                 || HttpStatus.BAD_REQUEST
+        "parent org does not exist"          | false      | false      | true          | null                  | null                 || HttpStatus.BAD_REQUEST
+    }
+
+    def "createOrganization and updateOrganization normalize distinct websiteUrl and logoUrl and clear blank logoUrl"() {
+        given: "an admin user"
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        when: "creating an organization with padded uppercase URLs"
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation(
+                        "Normalized URLs Org",
+                        "  HTTPS://Example.Org/home  ",
+                        "  HTTPS://Cdn.Example.Org/Logo.PNG  ",
+                        null,
+                        true
+                ),
+                admin.id()
+        ))
+
+        then: "both distinct normalized URLs are persisted"
+        verifyAll(created) {
+            websiteUrl() == "https://Example.Org/home"
+            logoUrl() == "https://Cdn.Example.Org/Logo.PNG"
+        }
+
+        when: "updating with blank logoUrl and a new websiteUrl"
+        Organization updated = organizationService.updateOrganization(
+                created.id(),
+                Organization.forUpdate(
+                        created.id(),
+                        "Normalized URLs Org",
+                        "  HTTP://Updated.Example.Org  ",
+                        "   ",
+                        null,
+                        true
+                ),
+                admin.id()
+        )
+
+        then: "websiteUrl is normalized and logoUrl is cleared to null"
+        verifyAll(updated) {
+            websiteUrl() == "http://Updated.Example.Org"
+            logoUrl() == null
+        }
+    }
+
+    @Unroll
+    def "#operation fails with BAD_REQUEST for #field with #badLabel"() {
+        given: "an admin user and an existing organization when updating"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def existing = operation == "update"
+                ? dataBuilder.organization().withName("Service URL Guard Org").asPublic().persist()
+                : null
+        String badUrl = badUrlOverride
+        if (badUrl == null) {
+            if (field == "websiteUrl") {
+                badUrl = "https://example.org/" + ("a" * 236)
+            } else {
+                badUrl = "https://example.org/" + ("a" * 481)
+            }
+        }
+        String websiteUrl = field == "websiteUrl" ? badUrl : "https://example.org"
+        String logoUrl = field == "logoUrl" ? badUrl : "https://cdn.example.org/logo.png"
+
+        when: "invoking #operation on OrganizationService"
+        if (operation == "create") {
+            organizationService.createOrganization(
+                    Organization.forCreation("Bad URL Org", websiteUrl, logoUrl, null, true),
+                    admin.id()
+            )
+        } else {
+            organizationService.updateOrganization(
+                    existing.id(),
+                    Organization.forUpdate(existing.id(), "Bad URL Org", websiteUrl, logoUrl, null, true),
+                    admin.id()
+            )
+        }
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [operation, field, badSpec] << [
+                ["create", "update"],
+                ["logoUrl", "websiteUrl"],
+                [
+                        [label: "relative path", url: "/logo.png"],
+                        [label: "javascript scheme", url: "javascript:alert(1)"],
+                        [label: "ftp scheme", url: "ftp://example.org/logo.png"],
+                        [label: "userinfo", url: "https://user:pass@example.org/logo.png"],
+                        [label: "localhost", url: "http://localhost/logo.png"],
+                        [label: ".local host", url: "https://printer.local/logo.png"],
+                        [label: "private IPv4", url: "http://10.0.0.1/logo.png"],
+                        [label: "loopback IPv6", url: "http://[::1]/logo.png"],
+                        [label: "over max length", url: null]
+                ]
+        ].combinations()
+        badLabel = badSpec.label
+        badUrlOverride = badSpec.url
     }
 
     def "updateOrganization reparents an organization to another existing parent"() {
@@ -268,7 +369,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         UUID actorId = UUID.randomUUID()
         UUID orgId = UUID.randomUUID()
         User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
-        Organization nullStatusOrg = new Organization(orgId, "Null Status Org", null, null, true, null, null, [])
+        Organization nullStatusOrg = new Organization(orgId, "Null Status Org", null, null, null, true, null, null, [])
 
         mockUserRepo.findById(actorId) >> Optional.of(admin)
         mockOrgRepo.findById(orgId) >> Optional.of(nullStatusOrg)

@@ -196,7 +196,7 @@ class WhitehatSecurityAuditSpec extends BaseControllerSpec {
     def "standard user cannot view private unverified organization by ID"() {
         given: "a private unverified organization"
         def privateOrg = organizationRepository.save(new Organization(
-                null, "Private Secret Org", null, null,
+                null, "Private Secret Org", null, null, null,
                 false, VerificationStatus.UNVERIFIED, null, null
         ))
         trackOrganization(privateOrg.id())
@@ -226,7 +226,7 @@ class WhitehatSecurityAuditSpec extends BaseControllerSpec {
     def "expired organization verification must not be treated as verified"() {
         given: "an organization whose verification expired yesterday"
         def expiredOrg = organizationRepository.save(new Organization(
-                null, "Expired Org", null, null,
+                null, "Expired Org", null, null, null,
                 true, VerificationStatus.VERIFIED,
                 OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
                 null

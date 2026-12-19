@@ -33,10 +33,12 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
     /********** CREATE Tests **********/
 
     def "CREATE | should successfully save a valid organization"() {
-        given: "a new valid organization request"
+        given: "a new valid organization request with distinct websiteUrl and logoUrl"
+        def domain = faker.internet().domainName()
         def request = new CreateOrganizationRequest(
                 "Test Org ${faker.company().name()}",
-                "https://${faker.internet().domainName()}",
+                "https://${domain}",
+                "https://cdn.${domain}/logo.png",
                 null,
                 true
         )
@@ -45,12 +47,13 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/organizations", request)), Organization)
         Organization saved = track(response.body())
 
-        then: "the organization is persisted with a generated ID"
+        then: "the organization is persisted with a generated ID and both URLs"
         verifyAll {
             response.status == HttpStatus.OK
             saved.id() != null
             saved.name() == request.name()
             saved.websiteUrl() == request.websiteUrl()
+            saved.logoUrl() == request.logoUrl()
         }
 
         and: "it can be retrieved from the database"
@@ -60,7 +63,39 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
             id() == saved.id()
             name() == request.name()
             websiteUrl() == request.websiteUrl()
+            logoUrl() == request.logoUrl()
         }
+    }
+
+    @Unroll
+    def "CREATE | handles logoUrl normalization for #scenario"() {
+        given: "a valid create payload with #scenario"
+        Map payload = [
+                name      : "Logo Norm Org ${UUID.randomUUID().toString().take(8)}".toString(),
+                websiteUrl: rawWebsiteUrl,
+                logoUrl   : rawLogoUrl,
+                isPublic  : true
+        ]
+
+        when: "creating the organization via HTTP POST"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/organizations", payload)), Organization)
+        Organization saved = track(response.body())
+
+        then: "the expected normalized URLs are returned and stored"
+        def dbOrg = organizationRepository.findById(saved.id()).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.websiteUrl() == expectedWebsiteUrl
+            saved.logoUrl() == expectedLogoUrl
+            dbOrg.websiteUrl() == expectedWebsiteUrl
+            dbOrg.logoUrl() == expectedLogoUrl
+        }
+
+        where:
+        scenario                     | rawWebsiteUrl                   | rawLogoUrl                                || expectedWebsiteUrl         | expectedLogoUrl
+        "uppercase padded URLs"      | "  HTTPS://Example.Org/home  "   | "  HTTPS://Cdn.Example.Org/Logo.PNG  "    || "https://Example.Org/home" | "https://Cdn.Example.Org/Logo.PNG"
+        "null logoUrl"               | "https://example.org"           | null                                      || "https://example.org"      | null
+        "blank logoUrl"              | "https://example.org"           | "   "                                     || "https://example.org"      | null
     }
 
     @Unroll
@@ -85,7 +120,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
     def "READ | should retrieve an existing organization by ID"() {
         given: "an existing organization"
-        def org = track(organizationRepository.save(new Organization(null, "Test Organization Read", "https://example.com", null, true, UNVERIFIED, null, [])))
+        def org = track(organizationRepository.save(new Organization(null, "Test Organization Read", "https://example.com", "https://cdn.example.com/logo.png", null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
 
         when: "the organization is requested by its ID via HTTP GET"
@@ -96,6 +131,8 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
             status == HttpStatus.OK
             body().id() == id
             body().name() == "Test Organization Read"
+            body().websiteUrl() == "https://example.com"
+            body().logoUrl() == "https://cdn.example.com/logo.png"
         }
     }
 
@@ -112,11 +149,13 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
     def "UPDATE | should successfully update an existing organization"() {
         given: "an existing organization"
-        def org = track(organizationRepository.save(new Organization(null, "Original Org Name", "https://example.com", null, true, UNVERIFIED, null, [])))
+        def org = track(organizationRepository.save(new Organization(null, "Original Org Name", "https://example.com", "https://cdn.example.com/old.png", null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
         def newName = "Updated ${faker.company().name()}"
-        def newUrl = "https://${faker.internet().domainName()}"
-        def updateRequest = new UpdateOrganizationRequest(newName, newUrl, null, true)
+        def newDomain = faker.internet().domainName()
+        def newUrl = "https://${newDomain}"
+        def newLogoUrl = "https://cdn.${newDomain}/brand.png"
+        def updateRequest = new UpdateOrganizationRequest(newName, newUrl, newLogoUrl, null, true)
 
         when: "the organization is updated via HTTP PUT"
         def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${id}", updateRequest)), Organization)
@@ -128,6 +167,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
             updated.id() == id
             updated.name() == newName
             updated.websiteUrl() == newUrl
+            updated.logoUrl() == newLogoUrl
         }
 
         and: "the changes are persisted in the database"
@@ -136,13 +176,55 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
             dbResult != null
             name() == newName
             websiteUrl() == newUrl
+            logoUrl() == newLogoUrl
         }
+    }
+
+    @Unroll
+    def "UPDATE | clears logoUrl when updated with #caseName"() {
+        given: "an existing organization with a logoUrl"
+        def org = track(organizationRepository.save(new Organization(
+                null,
+                "Clear Logo Org",
+                "https://example.com",
+                "https://cdn.example.com/logo.png",
+                null,
+                true,
+                UNVERIFIED,
+                null,
+                []
+        )))
+        Map payload = [
+                name      : "Clear Logo Org",
+                websiteUrl: "https://example.com",
+                logoUrl   : clearedValue,
+                isPublic  : true
+        ]
+
+        when: "updating the organization via HTTP PUT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${org.id()}", payload)), Organization)
+        Organization updated = response.body()
+
+        then: "logoUrl is cleared to null while websiteUrl remains intact"
+        def dbResult = organizationRepository.findById(org.id()).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            updated.websiteUrl() == "https://example.com"
+            updated.logoUrl() == null
+            dbResult.websiteUrl() == "https://example.com"
+            dbResult.logoUrl() == null
+        }
+
+        where:
+        caseName        | clearedValue
+        "null value"    | null
+        "blank spaces"  | "   "
     }
 
     def "UPDATE | should fail to update a non-existent organization"() {
         given: "a random non-existent ID and an update request"
         def nonExistentId = UUID.randomUUID()
-        def updateRequest = new UpdateOrganizationRequest("Test Org", "https://example.com", null, true)
+        def updateRequest = new UpdateOrganizationRequest("Test Org", "https://example.com", null, null, true)
 
         when: "an update is attempted via HTTP PUT"
         client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${nonExistentId}", updateRequest)), Organization)
@@ -152,10 +234,29 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.NOT_FOUND
     }
 
+    def "UPDATE | returns 404 before URL validation for unknown organization with invalid local URL"() {
+        given: "a non-existent organization ID and an update request with a private/localhost URL"
+        def nonExistentId = UUID.randomUUID()
+        def updateRequest = new UpdateOrganizationRequest(
+                "Test Org",
+                "http://localhost/home",
+                "http://127.0.0.1/logo.png",
+                null,
+                true
+        )
+
+        when: "an update is attempted via HTTP PUT"
+        client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${nonExistentId}", updateRequest)), Organization)
+
+        then: "404 NOT_FOUND is returned rather than 400 BAD_REQUEST"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
     @Unroll
     def "UPDATE | should fail to update organization with invalid data: #testCase"(String testCase, Map payload) {
         given: "an existing organization"
-        def org = track(organizationRepository.save(new Organization(null, "Valid Org For Update", "https://example.com", null, true, UNVERIFIED, null, [])))
+        def org = track(organizationRepository.save(new Organization(null, "Valid Org For Update", "https://example.com", null, null, true, UNVERIFIED, null, [])))
 
         when: "an update with invalid data is attempted via HTTP PUT"
         client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${org.id()}", payload)), Organization)
@@ -173,9 +274,60 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
+    def "#operation | rejects invalid #field URL '#badLabel' with 400 BAD_REQUEST"() {
+        given: "an existing organization for update operations"
+        def existingOrg = operation == "update"
+                ? track(organizationRepository.save(new Organization(null, "URL Matrix Org", "https://example.org", null, null, true, UNVERIFIED, null, [])))
+                : null
+        String badUrl = badUrlOverride
+        if (badUrl == null) {
+            if (field == "websiteUrl") {
+                badUrl = "https://example.org/" + ("a" * 236)
+            } else {
+                badUrl = "https://example.org/" + ("a" * 481)
+            }
+        }
+        Map payload = [
+                name      : "URL Validation Org",
+                websiteUrl: field == "websiteUrl" ? badUrl : "https://example.org",
+                logoUrl   : field == "logoUrl" ? badUrl : "https://cdn.example.org/logo.png",
+                isPublic  : true
+        ]
+
+        when: "submitting the #operation request"
+        def request = operation == "create"
+                ? HttpRequest.POST("/organizations", payload)
+                : HttpRequest.PUT("/organizations/${existingOrg.id()}", payload)
+        client.exchange(asGlobalAdmin(request), Organization)
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [operation, field, badSpec] << [
+                ["create", "update"],
+                ["logoUrl", "websiteUrl"],
+                [
+                        [label: "relative path", url: "/logo.png"],
+                        [label: "javascript scheme", url: "javascript:alert(1)"],
+                        [label: "ftp scheme", url: "ftp://example.org/logo.png"],
+                        [label: "userinfo", url: "https://user:pass@example.org/logo.png"],
+                        [label: "localhost", url: "http://localhost/logo.png"],
+                        [label: ".local host", url: "https://printer.local/logo.png"],
+                        [label: "private IPv4", url: "http://10.0.0.1/logo.png"],
+                        [label: "loopback IPv6", url: "http://[::1]/logo.png"],
+                        [label: "over max length", url: null]
+                ]
+        ].combinations()
+        badLabel = badSpec.label
+        badUrlOverride = badSpec.url
+    }
+
+    @Unroll
     def "UPDATE | should prevent mass assignment vulnerabilities: #testCase"(String testCase, Map payload, boolean shouldNameChange, VerificationStatus expectedStatus) {
         given: "an existing organization"
-        def org = track(organizationRepository.save(new Organization(null, "Original Name", "https://example.com", null, true, UNVERIFIED, null, [])))
+        def org = track(organizationRepository.save(new Organization(null, "Original Name", "https://example.com", null, null, true, UNVERIFIED, null, [])))
         UUID id = org.id()
 
         when: "an update is submitted via HTTP PUT"
@@ -203,6 +355,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         def request = new CreateOrganizationRequest(
                 "Temporary Org to Delete",
                 "https://example.org",
+                null,
                 null,
                 true
         )
@@ -307,8 +460,8 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
     }
 
     def "SECURITY | should reject unauthenticated POST /organizations with 401 UNAUTHORIZED"() {
-        when: "an unauthenticated caller attempts to create an organization"
-        def request = new CreateOrganizationRequest("Unauth Org", "https://example.com", null, true)
+        when: "an unauthenticated caller attempts to create an organization even with an invalid local URL"
+        def request = new CreateOrganizationRequest("Unauth Org", "http://localhost/home", "http://127.0.0.1/logo.png", null, true)
         client.exchange(HttpRequest.POST("/organizations", request), Organization)
 
         then: "a 401 UNAUTHORIZED response is returned"
@@ -318,7 +471,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
     def "SECURITY | should reject unauthenticated PUT /organizations/{id} with 401 UNAUTHORIZED"() {
         when: "an unauthenticated caller attempts to update an organization"
-        def request = new UpdateOrganizationRequest("Unauth Org", "https://example.com", null, true)
+        def request = new UpdateOrganizationRequest("Unauth Org", "https://example.com", null, null, true)
         client.exchange(HttpRequest.PUT("/organizations/${UUID.randomUUID()}", request), Organization)
 
         then: "a 401 UNAUTHORIZED response is returned"
@@ -348,12 +501,12 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
     def "SECURITY | should return 403 FORBIDDEN when standard user without org admin authority updates organization"() {
         given: "an organization and a standard unauthorized user"
         def org = dataBuilder.organization().withName("Auth Org ${faker.company().name()}").withWebsiteUrl("https://example.com").unverified().persist()
-        def updated = new UpdateOrganizationRequest("Hacked Name", "https://hacked.com", null, true)
+        def updated = new UpdateOrganizationRequest("Hacked Name", "http://localhost/hacked", "http://127.0.0.1/logo.png", null, true)
 
         when: "unauthorized user attempts to update the organization"
         client.exchange(asVolunteer(HttpRequest.PUT("/organizations/${org.id()}", updated), TestPersonas.VICTOR_VOLUNTEER), Organization)
 
-        then: "a 403 Forbidden is thrown"
+        then: "a 403 Forbidden is thrown before URL validation"
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.FORBIDDEN
     }
@@ -375,7 +528,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         def org = dataBuilder.organization().withName("Allowed Org ${faker.company().name()}").withWebsiteUrl("https://example.com").unverified().persist()
         dataBuilder.organizationUser().asOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN.id, org.id()).persist()
 
-        def updated = new UpdateOrganizationRequest("Updated By Admin", "https://example.com", null, true)
+        def updated = new UpdateOrganizationRequest("Updated By Admin", "https://example.com", "https://cdn.example.com/admin-logo.png", null, true)
 
         when: "org admin updates the organization via HTTP PUT"
         def response = client.exchange(asOrgAdmin(HttpRequest.PUT("/organizations/${org.id()}", updated), TestPersonas.LEO_LOCAL_ADMIN), Organization)
@@ -384,6 +537,8 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         verifyAll(response) {
             status == HttpStatus.OK
             body().name() == "Updated By Admin"
+            body().websiteUrl() == "https://example.com"
+            body().logoUrl() == "https://cdn.example.com/admin-logo.png"
         }
     }
 

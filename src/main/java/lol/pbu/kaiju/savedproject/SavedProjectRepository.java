@@ -24,6 +24,7 @@ public interface SavedProjectRepository extends GenericRepository<Project, UUID>
                        o.id AS organization_id,
                        o.name AS organization_name,
                        o.website_url AS organization_website_url,
+                       o.logo_url AS organization_logo_url,
                        COALESCE(nl.id, CASE WHEN ns.id IS NULL THEN fl.id END) AS location_id,
                        COALESCE(nl.name, CASE WHEN ns.id IS NULL THEN fl.name END) AS location_name,
                        COALESCE(nl.city, CASE WHEN ns.id IS NULL THEN fl.city END) AS location_city,

@@ -445,7 +445,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
 
         when: "updating the organization with parentId equal to its own id"
         def selfParentCandidate = new Organization(
-                org.id(), org.name(), org.websiteUrl(), org.id(), true, null, null, null
+                org.id(), org.name(), org.websiteUrl(), org.logoUrl(), org.id(), true, null, null, null
         )
         organizationService.updateOrganization(org.id(), selfParentCandidate, TestPersonas.SARAH_ADMIN.id)
 
@@ -464,7 +464,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
 
         when: "updating the organization with a nonexistent parentId"
         def missingParentCandidate = new Organization(
-                org.id(), org.name(), org.websiteUrl(), UUID.randomUUID(), true, null, null, null
+                org.id(), org.name(), org.websiteUrl(), org.logoUrl(), UUID.randomUUID(), true, null, null, null
         )
         organizationService.updateOrganization(org.id(), missingParentCandidate, TestPersonas.SARAH_ADMIN.id)
 

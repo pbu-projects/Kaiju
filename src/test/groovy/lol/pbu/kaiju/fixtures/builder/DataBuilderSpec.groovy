@@ -46,6 +46,7 @@ class DataBuilderSpec extends Specification {
             id() == null
             name() != null
             websiteUrl() == "https://example.org"
+            logoUrl() == null
             parentId() == null
             isPublic() == true
             verificationStatus() == VerificationStatus.VERIFIED
@@ -59,7 +60,7 @@ class DataBuilderSpec extends Specification {
         given: "a builder with customized properties"
         UUID customId = UUID.randomUUID()
         UUID expectedParentId = UUID.randomUUID()
-        Organization parentOrg = new Organization(expectedParentId, "Parent Org", "https://parent.org", null, true, VerificationStatus.VERIFIED, null, [])
+        Organization parentOrg = new Organization(expectedParentId, "Parent Org", "https://parent.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         OffsetDateTime expiresAt = OffsetDateTime.now().plusMonths(6)
         Location loc = new Location(UUID.randomUUID(), "Main HQ", "123 St", "Denver", "CO", "80202", "US", null, "America/Denver")
         UUID loc2Id = UUID.randomUUID()
@@ -69,6 +70,7 @@ class DataBuilderSpec extends Specification {
                 .withId(customId)
                 .withName("Custom Org")
                 .withWebsiteUrl("https://custom.org")
+                .withLogoUrl("https://cdn.custom.org/logo.png")
                 .withParent(parentOrg)
                 .asPrivate()
                 .unverified()
@@ -82,6 +84,7 @@ class DataBuilderSpec extends Specification {
             id() == customId
             name() == "Custom Org"
             websiteUrl() == "https://custom.org"
+            logoUrl() == "https://cdn.custom.org/logo.png"
             parentId() == expectedParentId
             isPublic() == false
             verificationStatus() == VerificationStatus.UNVERIFIED
@@ -112,7 +115,7 @@ class DataBuilderSpec extends Specification {
         given: "a builder"
         def builder = new OrganizationUserBuilder(null)
         UUID orgId = UUID.randomUUID()
-        Organization org = new Organization(orgId, "Test Org", "https://test.org", null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(orgId, "Test Org", "https://test.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         User user = new User(UUID.randomUUID(), "user@test.org", UserRole.STANDARD_USER, OffsetDateTime.now())
 
         when: "building as org admin"
@@ -227,7 +230,7 @@ class DataBuilderSpec extends Specification {
     def "ProjectBuilder | should apply custom configurations and generate valid requests"() {
         given: "a project builder with customized properties"
         UUID projectId = UUID.randomUUID()
-        Organization org = new Organization(UUID.randomUUID(), "Custom Org", "https://custom.org", null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(UUID.randomUUID(), "Custom Org", "https://custom.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         AdministrativeRegion region = new AdministrativeRegion(UUID.randomUUID(), "Custom Region", null, null)
         Location loc = new Location(UUID.randomUUID(), "Main Loc", "123 St", "Denver", "CO", "80202", "US", null, "America/Denver")
         OffsetDateTime created = OffsetDateTime.now()
@@ -481,7 +484,7 @@ class DataBuilderSpec extends Specification {
         UUID polyOrgId = UUID.randomUUID()
         UUID polyProjId = UUID.randomUUID()
         User polyUser = new User(polyUserId, "test@kaiju.local", UserRole.STANDARD_USER, OffsetDateTime.now())
-        Organization polyOrg = new Organization(polyOrgId, "Test Org", "https://test.local", null, true, VerificationStatus.VERIFIED, null, [])
+        Organization polyOrg = new Organization(polyOrgId, "Test Org", "https://test.local", null, null, true, VerificationStatus.VERIFIED, null, [])
         Project polyProj = new Project(polyProjId, polyOrg, null, "Test Proj", "Desc", ProjectType.STANDARD, ProjectStatus.ACTIVE, OffsetDateTime.now(), null, null, [], [])
 
         dataBuilder.track(polyUser)

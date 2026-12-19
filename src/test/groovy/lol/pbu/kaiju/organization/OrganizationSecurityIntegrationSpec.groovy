@@ -51,7 +51,7 @@ class OrganizationSecurityIntegrationSpec extends BaseControllerSpec {
         def id = UUID.randomUUID()
 
         and: "a dummy organization payload"
-        def dummy = new Organization(null, "Test", "https://example.com", null, true, VerificationStatus.UNVERIFIED, null, [])
+        def dummy = new Organization(null, "Test", "https://example.com", null, null, true, VerificationStatus.UNVERIFIED, null, [])
 
         when: "an unauthenticated request is made to a no-look endpoint (PUT)"
         client.exchange(HttpRequest.PUT("/organizations/${id}/no-look", dummy).accept(MediaType.APPLICATION_JSON_TYPE))

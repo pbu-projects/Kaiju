@@ -31,6 +31,7 @@ import jakarta.annotation.Generated;
     OrganizationSummary.JSON_PROPERTY_ID,
     OrganizationSummary.JSON_PROPERTY_NAME,
     OrganizationSummary.JSON_PROPERTY_WEBSITE_URL,
+    OrganizationSummary.JSON_PROPERTY_LOGO_URL,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -39,6 +40,7 @@ public class OrganizationSummary {
     public static final String JSON_PROPERTY_ID = "id";
     public static final String JSON_PROPERTY_NAME = "name";
     public static final String JSON_PROPERTY_WEBSITE_URL = "websiteUrl";
+    public static final String JSON_PROPERTY_LOGO_URL = "logoUrl";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -52,6 +54,11 @@ public class OrganizationSummary {
     @JsonProperty(JSON_PROPERTY_WEBSITE_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String websiteUrl;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_LOGO_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String logoUrl;
 
     public OrganizationSummary() {
     }
@@ -139,6 +146,32 @@ public class OrganizationSummary {
         return this;
     }
 
+    /**
+     * @return the logoUrl property value
+     */
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    /**
+     * Set the logoUrl property value
+     *
+     * @param logoUrl property value to set
+     */
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    /**
+     * Set logoUrl in a chainable fashion.
+     *
+     * @return The same instance of OrganizationSummary for chaining.
+     */
+    public OrganizationSummary logoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -150,12 +183,13 @@ public class OrganizationSummary {
         var organizationSummary = (OrganizationSummary) o;
         return Objects.equals(this.id, organizationSummary.id)
             && Objects.equals(this.name, organizationSummary.name)
-            && Objects.equals(this.websiteUrl, organizationSummary.websiteUrl);
+            && Objects.equals(this.websiteUrl, organizationSummary.websiteUrl)
+            && Objects.equals(this.logoUrl, organizationSummary.logoUrl);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, websiteUrl);
+        return Objects.hash(id, name, websiteUrl, logoUrl);
     }
 
     @Override
@@ -163,7 +197,8 @@ public class OrganizationSummary {
         return "OrganizationSummary("
             + "id: " + getId() + ", "
             + "name: " + getName() + ", "
-            + "websiteUrl: " + getWebsiteUrl()
+            + "websiteUrl: " + getWebsiteUrl() + ", "
+            + "logoUrl: " + getLogoUrl()
             + ")";
     }
 

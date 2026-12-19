@@ -15,6 +15,7 @@ public record ProjectSearchCardRow(
         UUID organizationId,
         String organizationName,
         @Nullable String organizationWebsiteUrl,
+        @Nullable String organizationLogoUrl,
         @Nullable UUID locationId,
         @Nullable String locationName,
         @Nullable String locationCity,

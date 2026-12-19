@@ -734,7 +734,7 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
     }
 
     private static Organization orgWith(String name, VerificationStatus status) {
-        return new Organization(UUID.randomUUID(), name, null, null, true, status, null, [])
+        return new Organization(UUID.randomUUID(), name, null, null, null, true, status, null, [])
     }
 
     private static Location locationWith(String name, String city, String stateProvince) {
@@ -897,7 +897,7 @@ class DiscoveryViewControllerSpec extends BaseControllerSpec {
         OffsetDateTime expiresAt = expiresOffsetDays != null
                 ? OffsetDateTime.now(ZoneOffset.UTC).plusDays(expiresOffsetDays)
                 : null
-        Organization org = new Organization(UUID.randomUUID(), "Badge Org", null, null, isPublic, status, expiresAt, [])
+        Organization org = new Organization(UUID.randomUUID(), "Badge Org", null, null, null, isPublic, status, expiresAt, [])
         Project project = projectWith(org, null, ProjectType.STANDARD, [])
 
         when: "rendering the featured project view"

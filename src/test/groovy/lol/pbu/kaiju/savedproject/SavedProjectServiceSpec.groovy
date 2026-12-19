@@ -226,6 +226,7 @@ class SavedProjectServiceSpec extends Specification {
                 orgId,
                 "Org",
                 null,
+                null,
                 locationId,
                 "Main Hall",
                 "Denver",

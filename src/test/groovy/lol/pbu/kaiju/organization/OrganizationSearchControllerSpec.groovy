@@ -38,6 +38,7 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
                     item.id ? UUID.fromString(item.id as String) : null,
                     item.name as String,
                     item.websiteUrl as String,
+                    item.logoUrl as String,
                     item.parentId ? UUID.fromString(item.parentId as String) : null,
                     item.isPublic != null ? (item.isPublic as Boolean) : true,
                     item.verificationStatus ? VerificationStatus.valueOf(item.verificationStatus as String) : null,
@@ -367,6 +368,75 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
             results.content[0].id() == org1Id
             results.content[0].name() == "Colorado Food Bank"
         }
+    }
+
+    @Unroll
+    def "SEARCH LOGO URL | #queryMode query returns distinct websiteUrl and logoUrl and null when omitted"() {
+        given: "two public verified organizations: one with a distinct logoUrl and one with null logoUrl"
+        String suffix = UUID.randomUUID().toString().take(8)
+        def locA = dataBuilder.location()
+                .withName("Logo Loc A ${suffix}")
+                .withAddressLine("100 Logo Ave")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.7392)
+                .persist()
+        def locB = dataBuilder.location()
+                .withName("Logo Loc B ${suffix}")
+                .withAddressLine("200 Logo Ave")
+                .withCity("Denver")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.7402)
+                .persist()
+        def orgWithLogo = dataBuilder.organization()
+                .withName("Bright Beacon ${suffix}")
+                .withWebsiteUrl("https://beacon-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/beacon-${suffix}.png")
+                .asPublic()
+                .verified()
+                .withLocation(locA)
+                .persist()
+        def orgWithoutLogo = dataBuilder.organization()
+                .withName("Bright Beacon ${suffix} Auxiliary")
+                .withWebsiteUrl("https://aux-${suffix}.example.org")
+                .withLogoUrl(null)
+                .asPublic()
+                .verified()
+                .withLocation(locB)
+                .persist()
+        def region = dataBuilder.region().withName("Logo Search Region ${suffix}").persist()
+        dataBuilder.linkOrganizationToRegion(orgWithLogo.id(), region.id())
+        dataBuilder.linkOrganizationToRegion(orgWithoutLogo.id(), region.id())
+
+        when: "querying organizations via #queryMode"
+        PageResponse<Organization> results = switch (queryMode) {
+            case "name-exact" -> searchByName("Bright Beacon ${suffix}", true, Pageable.from(0, 10))
+            case "name-ranked" -> searchByName("Bright Beacon ${suffix}", false, Pageable.from(0, 10))
+            case "name-fuzzy" -> searchByName("Brgiht Beacon ${suffix}", false, Pageable.from(0, 10))
+            case "location" -> searchByLocation(-104.9903, 39.7392, 5000, Pageable.from(0, 10))
+            case "region" -> searchByRegion(region.id(), Pageable.from(0, 10))
+            default -> throw new IllegalArgumentException(queryMode)
+        }
+        Organization matchedWithLogo = results.content.find { it.id() == orgWithLogo.id() }
+        Organization matchedWithoutLogo = results.content.find { it.id() == orgWithoutLogo.id() }
+
+        then: "distinct websiteUrl and logoUrl are returned, and omitted logoUrl stays null"
+        verifyAll {
+            matchedWithLogo != null
+            matchedWithLogo.websiteUrl() == "https://beacon-${suffix}.example.org"
+            matchedWithLogo.logoUrl() == "https://cdn.example.org/beacon-${suffix}.png"
+            !expectSecondOrg || matchedWithoutLogo != null
+            !expectSecondOrg || matchedWithoutLogo.websiteUrl() == "https://aux-${suffix}.example.org"
+            !expectSecondOrg || matchedWithoutLogo.logoUrl() == null
+        }
+
+        where:
+        queryMode     || expectSecondOrg
+        "name-exact"  || false
+        "name-ranked" || true
+        "name-fuzzy"  || true
+        "location"    || true
+        "region"      || true
     }
 
     @Unroll

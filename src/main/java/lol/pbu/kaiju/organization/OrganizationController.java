@@ -185,6 +185,7 @@ public class OrganizationController {
         Organization organization = Organization.forCreation(
                 request.name(),
                 request.websiteUrl(),
+                request.logoUrl(),
                 request.parentId(),
                 request.isPublic()
         );
@@ -207,6 +208,7 @@ public class OrganizationController {
                 id,
                 request.name(),
                 request.websiteUrl(),
+                request.logoUrl(),
                 request.parentId(),
                 request.isPublic()
         );

@@ -148,7 +148,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         UUID shiftId = UUID.randomUUID()
 
         User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
-        Organization org = new Organization(UUID.randomUUID(), "Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(UUID.randomUUID(), "Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         Location allowedLoc = new Location(allowedLocId, "Allowed", "123 St", "Denver", "CO", "80202", "US", null, "America/Denver")
         Location foreignLoc = new Location(foreignLocId, "Foreign", "456 St", "Denver", "CO", "80202", "US", null, "America/Denver")
         Project projectWithLocations = new Project(

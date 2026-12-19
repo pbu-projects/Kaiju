@@ -581,6 +581,14 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         def org = dataBuilder.organization()
                 .withName("Enriched Org ${suffix}")
                 .withWebsiteUrl("https://enriched-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/org-logo-${suffix}.png")
+                .asPublic()
+                .verified()
+                .persist()
+        def orgWithoutLogo = dataBuilder.organization()
+                .withName("Unlimited Org ${suffix}")
+                .withWebsiteUrl("https://unlimited-${suffix}.example.org")
+                .withLogoUrl(null)
                 .asPublic()
                 .verified()
                 .persist()
@@ -643,6 +651,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         ]]
                 ],
                 [
+                        org  : orgWithoutLogo,
                         title: "Unlimited Enriched ${suffix}",
                         slug : "unlimited-enriched-${suffix}",
                         sites: [[
@@ -671,6 +680,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             cappedCard.organization?.id == org.id().toString()
             cappedCard.organization?.name == org.name()
             cappedCard.organization?.websiteUrl == org.websiteUrl()
+            cappedCard.organization?.logoUrl == org.logoUrl()
             cappedCard.locationId == cappedProj.locations[0].id().toString()
             cappedCard.locationName == "Capped Hub"
             cappedCard.locationCity == "Aurora"
@@ -705,6 +715,8 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             (fullCard.contributions as List).isEmpty()
 
             unlimitedCard != null
+            unlimitedCard.organization?.websiteUrl == orgWithoutLogo.websiteUrl()
+            unlimitedCard.organization?.logoUrl == null
             unlimitedCard.locationCity == "Denver"
             unlimitedCard.locationTimezone == "America/Denver"
             unlimitedCard.nextShiftId == unlimitedProj.shifts[0].id().toString()
@@ -829,9 +841,25 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         given: "remote-only, virtual-shift, hybrid, expired-virtual, and local-only projects"
         double lon = -107.8801d
         double lat = 37.2753d
+        String suffix = UUID.randomUUID().toString().take(8)
+        def remoteOrgWithLogo = dataBuilder.organization()
+                .withName("Remote Logo Org ${suffix}")
+                .withWebsiteUrl("https://remote-org-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/remote-org-${suffix}.png")
+                .asPublic()
+                .verified()
+                .persist()
+        def remoteOrgWithoutLogo = dataBuilder.organization()
+                .withName("Remote No Logo Org ${suffix}")
+                .withWebsiteUrl("https://remote-nologo-${suffix}.example.org")
+                .withLogoUrl(null)
+                .asPublic()
+                .verified()
+                .persist()
         def baselineRemoteTotal = searchRemoteProjects(size: 1).body().totalSize as long
         def (remoteContribOnly, virtualShiftOnly, hybridProj, hybridPhysicalOnly, pastVirtualOnly, localOnly) = createSearchProjects([
                 [
+                        org           : remoteOrgWithLogo,
                         title         : "Remote Contrib Only",
                         minAge        : 12,
                         maxGroupSize  : 8,
@@ -839,6 +867,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         contributions : [[type: ContributionType.REMOTE, unit: AvailabilityUnit.HOURS, title: "Phone Outreach"]]
                 ],
                 [
+                        org           : remoteOrgWithoutLogo,
                         title         : "Virtual Shift Only",
                         minAge        : 16,
                         maxGroupSize  : 4,
@@ -919,6 +948,9 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             ] as Set
 
             remoteOnlyCard != null
+            remoteOnlyCard.organization?.id == remoteOrgWithLogo.id().toString()
+            remoteOnlyCard.organization?.websiteUrl == remoteOrgWithLogo.websiteUrl()
+            remoteOnlyCard.organization?.logoUrl == remoteOrgWithLogo.logoUrl()
             remoteOnlyCard.locationId == null
             remoteOnlyCard.locationName == null
             remoteOnlyCard.locationCity == null
@@ -935,6 +967,9 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             !remoteOnlyCard.containsKey("longitude")
 
             virtualCard != null
+            virtualCard.organization?.id == remoteOrgWithoutLogo.id().toString()
+            virtualCard.organization?.websiteUrl == remoteOrgWithoutLogo.websiteUrl()
+            virtualCard.organization?.logoUrl == null
             virtualCard.locationCity == null
             virtualCard.locationTimezone == null
             virtualCard.nextShiftId == virtualShiftOnly.virtualShifts[1].id().toString()

@@ -16,7 +16,7 @@ import static lol.pbu.kaiju.project.ProjectType.STANDARD
 class ShiftSpec extends Specification {
 
     private static Project createDummyProject() {
-        def org = new Organization(UUID.randomUUID(), "Dummy Org", null, null, true, UNVERIFIED, null, [])
+        def org = new Organization(UUID.randomUUID(), "Dummy Org", null, null, null, true, UNVERIFIED, null, [])
         return new Project(UUID.randomUUID(), org, null, "Dummy Project", "Description", STANDARD, DRAFT, OffsetDateTime.now(), null, null, [], [])
     }
 
