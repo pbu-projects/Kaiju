@@ -50,6 +50,7 @@ class EmailTemplateRendererSpec extends Specification {
                 name,
                 websiteUrl,
                 null,
+                null,
                 true,
                 VerificationStatus.VERIFIED,
                 null,

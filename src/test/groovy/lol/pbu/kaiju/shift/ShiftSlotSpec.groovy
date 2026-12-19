@@ -16,7 +16,7 @@ import java.time.ZoneOffset
 class ShiftSlotSpec extends Specification {
 
     private static Shift createDummyShift() {
-        def org = new Organization(UUID.randomUUID(), "Dummy Org", null, null, true, VerificationStatus.UNVERIFIED, null, [])
+        def org = new Organization(UUID.randomUUID(), "Dummy Org", null, null, null, true, VerificationStatus.UNVERIFIED, null, [])
         def project = new Project(UUID.randomUUID(), org, null, "Dummy Project", "Description long enough", ProjectType.STANDARD, ProjectStatus.ACTIVE, OffsetDateTime.now(ZoneOffset.UTC), null, null, [], [])
         def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
         return new Shift(UUID.randomUUID(), project, true, null, start, start.plusHours(4), 10, [])

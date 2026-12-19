@@ -2428,11 +2428,18 @@ components:
         websiteUrl:
           maxLength: 255
           minLength: 1
-          pattern: ^https?://.+
+          pattern: (?i)^https?://.+
           type: string
           nullable: true
           x-pattern-message: Organization website URL must start with http:// or https://.
           x-size-message: Organization website URL must be between 1 and 255 characters.
+        logoUrl:
+          maxLength: 500
+          pattern: (?i)^https?://.+
+          type: string
+          nullable: true
+          x-pattern-message: Logo URL must start with http:// or https://.
+          x-size-message: Logo URL must be at most 500 characters.
         parentId:
           type: string
           format: uuid
@@ -3373,6 +3380,11 @@ components:
           type: string
           nullable: true
           x-size-message: Organization website URL must be between 1 and 255 characters.
+        logoUrl:
+          maxLength: 500
+          type: string
+          nullable: true
+          x-size-message: Logo URL must be at most 500 characters.
         parentId:
           type: string
           format: uuid
@@ -3433,6 +3445,9 @@ components:
         name:
           type: string
         websiteUrl:
+          type: string
+          nullable: true
+        logoUrl:
           type: string
           nullable: true
     OrganizationUser:
@@ -5200,11 +5215,18 @@ components:
         websiteUrl:
           maxLength: 255
           minLength: 1
-          pattern: ^https?://.+
+          pattern: (?i)^https?://.+
           type: string
           nullable: true
           x-pattern-message: Organization website URL must start with http:// or https://.
           x-size-message: Organization website URL must be between 1 and 255 characters.
+        logoUrl:
+          maxLength: 500
+          pattern: (?i)^https?://.+
+          type: string
+          nullable: true
+          x-pattern-message: Logo URL must start with http:// or https://.
+          x-size-message: Logo URL must be at most 500 characters.
         parentId:
           type: string
           format: uuid

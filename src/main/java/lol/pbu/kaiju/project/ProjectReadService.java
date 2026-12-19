@@ -411,7 +411,8 @@ public class ProjectReadService {
         OrganizationSummary organization = new OrganizationSummary(
                 row.organizationId(),
                 row.organizationName(),
-                row.organizationWebsiteUrl()
+                row.organizationWebsiteUrl(),
+                row.organizationLogoUrl()
         );
         List<ProjectContributionView> contributions = contributionsByProjectId.getOrDefault(row.projectId(), List.of());
         int totalLocationCount = locationCountsByProjectId.getOrDefault(row.projectId(), 0);

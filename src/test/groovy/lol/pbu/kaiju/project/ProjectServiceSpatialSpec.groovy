@@ -341,7 +341,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         def ctx = createEdgeProjectContext()
         Organization targetOrg = switch (orgCase) {
             case "null" -> null
-            case "unsaved" -> new Organization(null, "Unsaved", null, null, true, VerificationStatus.UNVERIFIED, null, [])
+            case "unsaved" -> new Organization(null, "Unsaved", null, null, null, true, VerificationStatus.UNVERIFIED, null, [])
             default -> ctx.org
         }
         AdministrativeRegion targetRegion = regionCase == "unsaved"
@@ -400,7 +400,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         ))
 
         Organization targetOrg = unsavedOrg
-                ? new Organization(null, "Missing Id", null, null, true, VerificationStatus.UNVERIFIED, null, [])
+                ? new Organization(null, "Missing Id", null, null, null, true, VerificationStatus.UNVERIFIED, null, [])
                 : ctx.org
         AdministrativeRegion targetRegion = missingRegion
                 ? AdministrativeRegion.forId(UUID.randomUUID())
@@ -583,7 +583,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         given: "an active public project with one assigned location and a shift pointing to an unlisted location"
         def h = createMockProjectHarness()
         UUID projId = UUID.randomUUID()
-        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization publicOrg = new Organization(UUID.randomUUID(), "Public Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         Location listedLoc = new Location(UUID.randomUUID(), "Alpha Site", "100 Main St", "Denver", "CO", "80202", "US", null, "America/Denver")
         Location unlistedLoc = new Location(UUID.randomUUID(), "Beta Spillover Site", "200 Oak St", "Denver", "CO", "80203", "US", null, "America/Denver")
         Project project = new Project(
@@ -677,7 +677,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         given: "a mocked project harness with an organization"
         def h = createMockProjectHarness()
         UUID orgId = UUID.randomUUID()
-        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(orgId, "Mock Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         h.mockOrgRepo.findById(orgId) >> Optional.of(org)
         h.mockProjectRepo.save(_ as Project) >> { Project p -> p.withId(UUID.randomUUID()) }
 
@@ -763,7 +763,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         given: "a mocked project harness where save throws SQLState 23505 on uq_projects_slug_active"
         def h = createMockProjectHarness()
         UUID orgId = UUID.randomUUID()
-        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(orgId, "Mock Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         h.mockOrgRepo.findById(orgId) >> Optional.of(org)
         h.mockProjectRepo.save(_ as Project) >> {
             throw new DataAccessException(
@@ -809,7 +809,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         given: "a mocked project harness where the first save hits 23505 and a subsequent check sees the winning slug"
         def h = createMockProjectHarness()
         UUID orgId = UUID.randomUUID()
-        Organization org = new Organization(orgId, "Mock Org", null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization org = new Organization(orgId, "Mock Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
         h.mockOrgRepo.findById(orgId) >> Optional.of(org)
         int saveCalls = 0
         h.mockProjectRepo.existsActiveSlug("shared-cleanup") >>> [false, true]

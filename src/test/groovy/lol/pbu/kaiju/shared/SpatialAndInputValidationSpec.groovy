@@ -596,11 +596,13 @@ class SpatialAndInputValidationSpec extends Specification {
     // --- Bean Validation tests ---
 
     @Unroll
-    def "#requestType rejects javascript URLs for websiteUrl"() {
+    def "#requestType rejects invalid #field URL '#badUrl'"() {
         given:
+        String websiteUrl = field == "websiteUrl" ? badUrl : "https://example.org"
+        String logoUrl = field == "logoUrl" ? badUrl : null
         def request = requestType == "CreateOrganizationRequest"
-                ? new CreateOrganizationRequest("Mutual Aid Group", "javascript:alert(1)", null, true)
-                : new UpdateOrganizationRequest("Mutual Aid Group", "javascript:alert(1)", null, true)
+                ? new CreateOrganizationRequest("Mutual Aid Group", websiteUrl, logoUrl, null, true)
+                : new UpdateOrganizationRequest("Mutual Aid Group", websiteUrl, logoUrl, null, true)
 
         when:
         def violations = validator.validate(request)
@@ -608,7 +610,39 @@ class SpatialAndInputValidationSpec extends Specification {
         then:
         verifyAll {
             violations.size() == 1
-            violations[0].propertyPath.toString() == "websiteUrl"
+            violations[0].propertyPath.toString() == field
+        }
+
+        where:
+        [requestType, field, badUrl] << [
+                ["CreateOrganizationRequest", "UpdateOrganizationRequest"],
+                ["websiteUrl", "logoUrl"],
+                ["javascript:alert(1)", "ftp://example.org/logo.png", "/relative/path"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "#requestType normalizes blank URLs to null and accepts uppercase HTTPS scheme"() {
+        given:
+        def blankRequest = requestType == "CreateOrganizationRequest"
+                ? new CreateOrganizationRequest("Mutual Aid Group", "   ", "   ", null, true)
+                : new UpdateOrganizationRequest("Mutual Aid Group", "   ", "   ", null, true)
+        def uppercaseRequest = requestType == "CreateOrganizationRequest"
+                ? new CreateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTP://cdn.example.org/Logo.png  ", null, true)
+                : new UpdateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTP://cdn.example.org/Logo.png  ", null, true)
+
+        when:
+        def blankViolations = validator.validate(blankRequest)
+        def uppercaseViolations = validator.validate(uppercaseRequest)
+
+        then:
+        verifyAll {
+            blankViolations.isEmpty()
+            blankRequest.websiteUrl() == null
+            blankRequest.logoUrl() == null
+            uppercaseViolations.isEmpty()
+            uppercaseRequest.websiteUrl() == "HTTPS://Example.org"
+            uppercaseRequest.logoUrl() == "HTTP://cdn.example.org/Logo.png"
         }
 
         where:

@@ -371,6 +371,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         def org = dataBuilder.organization()
                 .withName("Detail Kitchen Org ${suffix}")
                 .withWebsiteUrl("https://detail-org-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/detail-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -468,6 +469,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             organization().id() == org.id()
             organization().name() == org.name()
             organization().websiteUrl() == "https://detail-org-${suffix}.example.org"
+            organization().logoUrl() == "https://cdn.example.org/detail-org-logo-${suffix}.png"
             minAge() == 14
             maxGroupSize() == 12
             physicalDemand() == PhysicalDemand.MODERATE
@@ -516,6 +518,8 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             id() == project.id()
             slug() == null
             canonicalPath() == "/projects/${project.id()}"
+            organization() != null
+            organization().logoUrl() == null
             contributions().isEmpty()
             locations().isEmpty()
             virtualShifts().isEmpty()
@@ -526,13 +530,20 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         given: "an active project with a slug, location, and past and upcoming shifts"
         String suffix = UUID.randomUUID().toString().take(8)
         String expectedSlug = "river-cleanup-${suffix}"
+        def org = dataBuilder.organization()
+                .withName("River Cleanup Org ${suffix}")
+                .withWebsiteUrl("https://river-org-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/river-org-logo-${suffix}.png")
+                .asPublic()
+                .verified()
+                .persist()
         def location = dataBuilder.location()
                 .withName("River Trailhead")
                 .withAddress("400 River Rd", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9903d, 39.7392d)
                 .persist()
         def project = dataBuilder.project()
-                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .forOrg(org)
                 .withTitle("River Cleanup ${suffix}")
                 .withDescription("Clean trash and invasive weeds along the riverfront path.")
                 .withStatus(ACTIVE)
@@ -569,6 +580,10 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             id() == project.id()
             slug() == expectedSlug
             canonicalPath() == "/projects/${project.id()}/${expectedSlug}"
+            organization() != null
+            organization().id() == org.id()
+            organization().websiteUrl() == "https://river-org-${suffix}.example.org"
+            organization().logoUrl() == "https://cdn.example.org/river-org-logo-${suffix}.png"
             contributions().size() == 1
             locations().size() == 1
             locations()[0].shifts()*.id() == [pastShift.id(), futureShift.id()]

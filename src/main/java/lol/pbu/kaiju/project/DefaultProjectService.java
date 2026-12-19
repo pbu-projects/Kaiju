@@ -18,6 +18,7 @@ import lol.pbu.kaiju.project.ProjectRelationService.PreparedRelations;
 import lol.pbu.kaiju.project.ProjectRelationService.SyncedRelations;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
+import lol.pbu.kaiju.shared.PublicUrls;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
@@ -26,20 +27,16 @@ import org.locationtech.jts.geom.Point;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.PSQLState;
 
-import java.net.InetAddress;
-import java.net.URI;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 @Singleton
@@ -55,8 +52,6 @@ public class DefaultProjectService implements ProjectService {
     private static final int RANDOM_SLUG_RETRY_THRESHOLD = 2;
     private static final int MAX_IMAGE_URL_LENGTH = 500;
     private static final int MAX_CANCELLATION_MESSAGE_LENGTH = 2000;
-    private static final Pattern DNS_LABEL_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
-    private static final Pattern TLD_PATTERN = Pattern.compile("^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$");
 
     private final ProjectRepository projectRepository;
     private final ProjectReadService projectReadService;
@@ -331,7 +326,11 @@ public class DefaultProjectService implements ProjectService {
         if (project.maxGroupSize() != null && project.maxGroupSize() < 1) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Maximum group size must be at least 1");
         }
-        String normalizedImageUrl = normalizeAndValidateImageUrl(project.imageUrl());
+        String normalizedImageUrl = PublicUrls.normalizeAndValidate(
+                project.imageUrl(),
+                MAX_IMAGE_URL_LENGTH,
+                INVALID_IMAGE_URL_MESSAGE
+        );
         projectRelationService.validateContributions(project.contributions());
         return normalizedImageUrl;
     }
@@ -427,86 +426,6 @@ public class DefaultProjectService implements ProjectService {
             end--;
         }
         return value.substring(start, end);
-    }
-
-    private static @Nullable String normalizeAndValidateImageUrl(@Nullable String rawImageUrl) {
-        String value = Text.normalize(rawImageUrl);
-        if (value == null) {
-            return null;
-        }
-        if (value.length() > MAX_IMAGE_URL_LENGTH) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
-        }
-        URI parsed;
-        try {
-            parsed = URI.create(value);
-        } catch (IllegalArgumentException _) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
-        }
-        String scheme = parsed.getScheme();
-        if (scheme == null
-                || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
-                || parsed.getRawUserInfo() != null
-                || !isAllowedPublicHost(parsed.getHost())) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_IMAGE_URL_MESSAGE);
-        }
-        return scheme.toLowerCase(Locale.ROOT) + value.substring(scheme.length());
-    }
-
-    private static boolean isAllowedPublicHost(@Nullable String host) {
-        if (host == null || host.isBlank()) {
-            return false;
-        }
-        String candidate = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
-        if (candidate.isEmpty()) {
-            return false;
-        }
-        if (candidate.startsWith("[") && candidate.endsWith("]")) {
-            String literal = candidate.substring(1, candidate.length() - 1);
-            if (literal.contains("%")) {
-                return false;
-            }
-            try {
-                return !isDisallowedIpAddress(InetAddress.ofLiteral(literal));
-            } catch (IllegalArgumentException _) {
-                return false;
-            }
-        }
-        try {
-            return !isDisallowedIpAddress(InetAddress.ofLiteral(candidate));
-        } catch (IllegalArgumentException _) {
-            // Not an IP literal; validate as a public DNS hostname below.
-        }
-        String lower = candidate.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(lower)
-                || lower.endsWith(".localhost")
-                || lower.endsWith(".local")
-                || lower.endsWith(".internal")) {
-            return false;
-        }
-        String[] labels = lower.split("\\.", -1);
-        if (labels.length < 2) {
-            return false;
-        }
-        return Arrays.stream(labels).allMatch(label -> DNS_LABEL_PATTERN.matcher(label).matches())
-                && TLD_PATTERN.matcher(labels[labels.length - 1]).matches();
-    }
-
-    private static boolean isDisallowedIpAddress(InetAddress address) {
-        if (address.isAnyLocalAddress()
-                || address.isLoopbackAddress()
-                || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress()
-                || address.isMulticastAddress()) {
-            return true;
-        }
-        byte[] bytes = address.getAddress();
-        if (bytes.length == 16) {
-            return (bytes[0] & 0xfe) == 0xfc;
-        }
-        int first = bytes[0] & 0xff;
-        int second = bytes[1] & 0xff;
-        return first == 0 || (first == 100 && (second & 0xc0) == 64);
     }
 
     private void queueReviewNoticeIfAssigned(Project existing, Project updated) {

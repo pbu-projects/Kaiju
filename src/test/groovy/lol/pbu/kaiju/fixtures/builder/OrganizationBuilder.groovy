@@ -19,6 +19,7 @@ class OrganizationBuilder {
     private UUID id
     private String name
     private String websiteUrl = "https://example.org"
+    private String logoUrl
     private UUID parentId
     private Boolean isPublic = true
     private VerificationStatus verificationStatus = VerificationStatus.VERIFIED
@@ -47,6 +48,11 @@ class OrganizationBuilder {
 
     OrganizationBuilder withWebsiteUrl(String websiteUrl) {
         this.websiteUrl = websiteUrl
+        return this
+    }
+
+    OrganizationBuilder withLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl
         return this
     }
 
@@ -129,6 +135,7 @@ class OrganizationBuilder {
                 id,
                 orgName,
                 websiteUrl,
+                logoUrl,
                 parentId,
                 isPublic,
                 verificationStatus,
@@ -143,6 +150,7 @@ class OrganizationBuilder {
                 id,
                 name ?: "Org ${faker.company().name()} ${UUID.randomUUID().toString().substring(0, 8)}",
                 websiteUrl,
+                logoUrl,
                 parentId,
                 isPublic,
                 verificationStatus,
@@ -161,6 +169,7 @@ class OrganizationBuilder {
                 saved.id(),
                 saved.name(),
                 saved.websiteUrl(),
+                saved.logoUrl(),
                 saved.parentId(),
                 saved.isPublic(),
                 saved.verificationStatus(),

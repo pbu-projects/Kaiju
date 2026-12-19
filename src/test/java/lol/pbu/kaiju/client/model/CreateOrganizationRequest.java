@@ -31,6 +31,7 @@ import jakarta.annotation.Generated;
     CreateOrganizationRequest.JSON_PROPERTY_NAME,
     CreateOrganizationRequest.JSON_PROPERTY_IS_PUBLIC,
     CreateOrganizationRequest.JSON_PROPERTY_WEBSITE_URL,
+    CreateOrganizationRequest.JSON_PROPERTY_LOGO_URL,
     CreateOrganizationRequest.JSON_PROPERTY_PARENT_ID,
 })
 @Serdeable
@@ -40,6 +41,7 @@ public class CreateOrganizationRequest {
     public static final String JSON_PROPERTY_NAME = "name";
     public static final String JSON_PROPERTY_IS_PUBLIC = "isPublic";
     public static final String JSON_PROPERTY_WEBSITE_URL = "websiteUrl";
+    public static final String JSON_PROPERTY_LOGO_URL = "logoUrl";
     public static final String JSON_PROPERTY_PARENT_ID = "parentId";
 
     @NotNull
@@ -52,11 +54,18 @@ public class CreateOrganizationRequest {
     private Boolean isPublic;
 
     @Nullable
-    @Pattern(regexp = "^https?://.+", message = "Organization website URL must start with http:// or https://.")
+    @Pattern(regexp = "(?i)^https?://.+", message = "Organization website URL must start with http:// or https://.")
     @Size(min = 1, max = 255, message = "Organization website URL must be between 1 and 255 characters.")
     @JsonProperty(JSON_PROPERTY_WEBSITE_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String websiteUrl;
+
+    @Nullable
+    @Pattern(regexp = "(?i)^https?://.+", message = "Logo URL must start with http:// or https://.")
+    @Size(max = 500, message = "Logo URL must be at most 500 characters.")
+    @JsonProperty(JSON_PROPERTY_LOGO_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String logoUrl;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_PARENT_ID)
@@ -150,6 +159,32 @@ public class CreateOrganizationRequest {
     }
 
     /**
+     * @return the logoUrl property value
+     */
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    /**
+     * Set the logoUrl property value
+     *
+     * @param logoUrl property value to set
+     */
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    /**
+     * Set logoUrl in a chainable fashion.
+     *
+     * @return The same instance of CreateOrganizationRequest for chaining.
+     */
+    public CreateOrganizationRequest logoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+        return this;
+    }
+
+    /**
      * @return the parentId property value
      */
     public UUID getParentId() {
@@ -187,12 +222,13 @@ public class CreateOrganizationRequest {
         return Objects.equals(this.name, createOrganizationRequest.name)
             && Objects.equals(this.isPublic, createOrganizationRequest.isPublic)
             && Objects.equals(this.websiteUrl, createOrganizationRequest.websiteUrl)
+            && Objects.equals(this.logoUrl, createOrganizationRequest.logoUrl)
             && Objects.equals(this.parentId, createOrganizationRequest.parentId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, isPublic, websiteUrl, parentId);
+        return Objects.hash(name, isPublic, websiteUrl, logoUrl, parentId);
     }
 
     @Override
@@ -201,6 +237,7 @@ public class CreateOrganizationRequest {
             + "name: " + getName() + ", "
             + "isPublic: " + getIsPublic() + ", "
             + "websiteUrl: " + getWebsiteUrl() + ", "
+            + "logoUrl: " + getLogoUrl() + ", "
             + "parentId: " + getParentId()
             + ")";
     }

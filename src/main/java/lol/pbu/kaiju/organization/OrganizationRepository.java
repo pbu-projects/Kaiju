@@ -23,7 +23,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     CursoredPage<Organization> findAll(@NonNull CursoredPageable pageable);
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
         FROM organizations o
         WHERE LOWER(TRIM(o.name)) = LOWER(TRIM(:searchTerm))
           AND o.is_public = TRUE
@@ -41,7 +41,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     Page<Organization> searchByNameExact(@NonNull String searchTerm, @NonNull Pageable pageable);
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
         FROM organizations o
         WHERE o.is_public = TRUE
           AND o.verification_status = 'VERIFIED'
@@ -85,7 +85,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
         FROM organizations o
         WHERE o.is_public = TRUE
           AND o.verification_status = 'VERIFIED'
@@ -116,10 +116,10 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
         FROM (
             SELECT DISTINCT ON (o.id)
-                o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+                o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
                 ST_Distance(l.geom, CAST(:point AS geography)) AS distance
             FROM organizations o
             INNER JOIN organization_locations ol ON o.id = ol.organization_id
@@ -148,7 +148,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
         FROM organizations o
         INNER JOIN organization_regions org_r ON o.id = org_r.organization_id
         WHERE org_r.region_id = :regionId

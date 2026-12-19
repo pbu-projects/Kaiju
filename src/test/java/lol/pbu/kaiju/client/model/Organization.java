@@ -40,6 +40,7 @@ import jakarta.annotation.Generated;
     Organization.JSON_PROPERTY_VERIFICATION_STATUS,
     Organization.JSON_PROPERTY_LOCATIONS,
     Organization.JSON_PROPERTY_WEBSITE_URL,
+    Organization.JSON_PROPERTY_LOGO_URL,
     Organization.JSON_PROPERTY_PARENT_ID,
     Organization.JSON_PROPERTY_VERIFICATION_EXPIRES_AT,
 })
@@ -53,6 +54,7 @@ public class Organization {
     public static final String JSON_PROPERTY_VERIFICATION_STATUS = "verificationStatus";
     public static final String JSON_PROPERTY_LOCATIONS = "locations";
     public static final String JSON_PROPERTY_WEBSITE_URL = "websiteUrl";
+    public static final String JSON_PROPERTY_LOGO_URL = "logoUrl";
     public static final String JSON_PROPERTY_PARENT_ID = "parentId";
     public static final String JSON_PROPERTY_VERIFICATION_EXPIRES_AT = "verificationExpiresAt";
 
@@ -82,6 +84,12 @@ public class Organization {
     @JsonProperty(JSON_PROPERTY_WEBSITE_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String websiteUrl;
+
+    @Nullable
+    @Size(max = 500, message = "Logo URL must be at most 500 characters.")
+    @JsonProperty(JSON_PROPERTY_LOGO_URL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String logoUrl;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_PARENT_ID)
@@ -271,6 +279,32 @@ public class Organization {
     }
 
     /**
+     * @return the logoUrl property value
+     */
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    /**
+     * Set the logoUrl property value
+     *
+     * @param logoUrl property value to set
+     */
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    /**
+     * Set logoUrl in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization logoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+        return this;
+    }
+
+    /**
      * @return the parentId property value
      */
     public UUID getParentId() {
@@ -337,13 +371,14 @@ public class Organization {
             && Objects.equals(this.verificationStatus, organization.verificationStatus)
             && Objects.equals(this.locations, organization.locations)
             && Objects.equals(this.websiteUrl, organization.websiteUrl)
+            && Objects.equals(this.logoUrl, organization.logoUrl)
             && Objects.equals(this.parentId, organization.parentId)
             && Objects.equals(this.verificationExpiresAt, organization.verificationExpiresAt);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, isPublic, verificationStatus, locations, websiteUrl, parentId, verificationExpiresAt);
+        return Objects.hash(id, name, isPublic, verificationStatus, locations, websiteUrl, logoUrl, parentId, verificationExpiresAt);
     }
 
     @Override
@@ -355,6 +390,7 @@ public class Organization {
             + "verificationStatus: " + getVerificationStatus() + ", "
             + "locations: " + getLocations() + ", "
             + "websiteUrl: " + getWebsiteUrl() + ", "
+            + "logoUrl: " + getLogoUrl() + ", "
             + "parentId: " + getParentId() + ", "
             + "verificationExpiresAt: " + getVerificationExpiresAt()
             + ")";

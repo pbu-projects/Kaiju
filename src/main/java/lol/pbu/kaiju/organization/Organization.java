@@ -34,6 +34,10 @@ public record Organization(
         @Size(min = 1, max = 255, message = "Organization website URL must be between 1 and 255 characters.")
         String websiteUrl,
 
+        @Nullable
+        @Size(max = 500, message = "Logo URL must be at most 500 characters.")
+        String logoUrl,
+
         @Nullable UUID parentId,
 
         @NotNull(message = "isPublic is required.")
@@ -54,7 +58,7 @@ public record Organization(
         List<Location> locations
 ) {
     public static Organization forId(@NotNull UUID id) {
-        return new Organization(id, null, null, null, true, null, null, null);
+        return new Organization(id, null, null, null, null, true, null, null, null);
     }
 
     public static Organization forCreation(
@@ -63,10 +67,21 @@ public record Organization(
             @Nullable UUID parentId,
             @NotNull Boolean isPublic
     ) {
+        return forCreation(name, websiteUrl, null, parentId, isPublic);
+    }
+
+    public static Organization forCreation(
+            @NotNull String name,
+            @Nullable String websiteUrl,
+            @Nullable String logoUrl,
+            @Nullable UUID parentId,
+            @NotNull Boolean isPublic
+    ) {
         return new Organization(
                 null,
                 name,
                 websiteUrl,
+                logoUrl,
                 parentId,
                 isPublic,
                 VerificationStatus.UNVERIFIED,
@@ -82,10 +97,22 @@ public record Organization(
             @Nullable UUID parentId,
             @NotNull Boolean isPublic
     ) {
+        return forUpdate(id, name, websiteUrl, null, parentId, isPublic);
+    }
+
+    public static Organization forUpdate(
+            @NotNull UUID id,
+            @NotNull String name,
+            @Nullable String websiteUrl,
+            @Nullable String logoUrl,
+            @Nullable UUID parentId,
+            @NotNull Boolean isPublic
+    ) {
         return new Organization(
                 id,
                 name,
                 websiteUrl,
+                logoUrl,
                 parentId,
                 isPublic,
                 null,
@@ -106,6 +133,7 @@ public record Organization(
                 newId,
                 this.name(),
                 this.websiteUrl(),
+                this.logoUrl(),
                 this.parentId(),
                 this.isPublic(),
                 this.verificationStatus(),
@@ -115,13 +143,16 @@ public record Organization(
     }
 
     public Organization withCreationDetails(
+            @Nullable String normalizedWebsiteUrl,
+            @Nullable String normalizedLogoUrl,
             @NotNull VerificationStatus newVerificationStatus,
             @NotNull List<Location> newLocations
     ) {
         return new Organization(
                 null,
                 this.name(),
-                this.websiteUrl(),
+                normalizedWebsiteUrl,
+                normalizedLogoUrl,
                 this.parentId(),
                 this.isPublic(),
                 newVerificationStatus,
@@ -132,12 +163,15 @@ public record Organization(
 
     public Organization withUpdatedDetails(
             @NotNull Organization source,
+            @Nullable String normalizedWebsiteUrl,
+            @Nullable String normalizedLogoUrl,
             @Nullable UUID newParentId
     ) {
         return new Organization(
                 this.id(),
                 source.name(),
-                source.websiteUrl(),
+                normalizedWebsiteUrl,
+                normalizedLogoUrl,
                 newParentId,
                 source.isPublic(),
                 this.verificationStatus(),
@@ -151,6 +185,7 @@ public record Organization(
                 this.id(),
                 this.name(),
                 this.websiteUrl(),
+                this.logoUrl(),
                 this.parentId(),
                 this.isPublic(),
                 newStatus,

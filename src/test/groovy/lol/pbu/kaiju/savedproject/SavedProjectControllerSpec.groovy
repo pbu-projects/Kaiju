@@ -527,6 +527,9 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
             listResponse.status == HttpStatus.OK
             listResponse.body().totalSize == 1
             projectId == project.id().toString()
+            organization.id == (ctx.org as Organization).id().toString()
+            organization.websiteUrl == (ctx.org as Organization).websiteUrl()
+            organization.logoUrl == null
             locationId == location.id().toString()
             locationName == location.name()
             locationCity == "Aurora"
@@ -549,6 +552,7 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
         Organization org = dataBuilder.organization()
                 .withName("Multi Org ${suffix}")
                 .withWebsiteUrl("https://multi-${suffix}.example.org")
+                .withLogoUrl("https://cdn.example.org/multi-org-logo-${suffix}.png")
                 .asPublic()
                 .verified()
                 .persist()
@@ -629,6 +633,8 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
             imageUrl == "https://example.org/multi-${suffix}.png"
             organization.id == org.id().toString()
             organization.name == org.name()
+            organization.websiteUrl == "https://multi-${suffix}.example.org"
+            organization.logoUrl == "https://cdn.example.org/multi-org-logo-${suffix}.png"
             locationId == locB.id().toString()
             locationName == locB.name()
             locationCity == "Chicago"

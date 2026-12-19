@@ -250,13 +250,13 @@ class ShiftBuilder {
             return project
         }
         if (projectId != null) {
-            Organization dummyOrg = new Organization(UUID.randomUUID(), "Org", "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+            Organization dummyOrg = new Organization(UUID.randomUUID(), "Org", "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
             return new Project(projectId, dummyOrg, null, "Project", "Description", ProjectType.STANDARD, ProjectStatus.ACTIVE, OffsetDateTime.now(ZoneOffset.UTC), null, null, [], [])
         }
         if (dataBuilder != null) {
             return dataBuilder.project().build()
         }
-        Organization dummyOrg = new Organization(UUID.randomUUID(), "Org", "https://example.org", null, true, VerificationStatus.VERIFIED, null, [])
+        Organization dummyOrg = new Organization(UUID.randomUUID(), "Org", "https://example.org", null, null, true, VerificationStatus.VERIFIED, null, [])
         return new Project(UUID.randomUUID(), dummyOrg, null, "Project", "Description", ProjectType.STANDARD, ProjectStatus.ACTIVE, OffsetDateTime.now(ZoneOffset.UTC), null, null, [], [])
     }
 
@@ -265,7 +265,7 @@ class ShiftBuilder {
             return project
         }
         if (projectId != null) {
-            Organization dummyOrg = new Organization(UUID.randomUUID(), null, null, null, true, null, null, [])
+            Organization dummyOrg = new Organization(UUID.randomUUID(), null, null, null, null, true, null, null, [])
             return new Project(projectId, dummyOrg, null, null, null, null, null, null, null, null, [], [])
         }
         assert dataBuilder != null : "Cannot persist shift without project or KaijuDataBuilder instance"
