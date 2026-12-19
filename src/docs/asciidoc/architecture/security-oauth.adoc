@@ -67,6 +67,14 @@ When an HTTP request includes an `Authorization: Bearer ...` header, Kaiju valid
 
 If your production deployment only accepts API Bearer tokens and does not serve browser OAuth login directly from Kaiju, you can also set `MICRONAUT_SECURITY_AUTHENTICATION=bearer`.
 
+=== Local Authentik Scope Mapping (`kaiju-api`)
+
+For local development and testing only, `database/authentik-blueprints.yaml` includes a `kaiju-api` scope mapping on the local Authentik provider. When a client asks for `scope=openid email profile kaiju-api`, Authentik replaces `kaiju-client` with `["kaiju-api"]` in the `aud` claim on both the `access_token` and the `id_token`. Regular logins that do not ask for `kaiju-api` still get the default `kaiju-client` audience.
+
+Because Authentik rewrites `aud` on both tokens when `kaiju-api` is requested, local callers testing separate audience values for login cookies and API calls should request login tokens without `kaiju-api` and API tokens with `kaiju-api`.
+
+This mapping is for local development and automated tests only (not production), so our tests can verify real https://datatracker.ietf.org/doc/html/rfc7518#section-3.3[RS256] signed tokens end to end. It may not be needed once the Next.js frontend server is running against a production identity provider.
+
 == Production Safeguard for Starting Roles
 
 By default, `kaiju.security.allow-idp-elevated-roles` (`KAIJU_ALLOW_IDP_ELEVATED_ROLES`) is `false`. That means every brand-new user who signs in for the first time starts as `STANDARD_USER`, even if their identity provider token lists admin groups.

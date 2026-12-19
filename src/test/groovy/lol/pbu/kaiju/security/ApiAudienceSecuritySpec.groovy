@@ -114,19 +114,53 @@ class ApiAudienceSecuritySpec extends Specification {
         ].combinations()
     }
 
-    def "Bearer token with client audience kaiju-client is rejected with 401 when api-audience is kaiju-api"() {
-        given: "a live Authentik access_token whose audience is kaiju-client"
+    def "live Authentik RS256 access_token with kaiju-api scope authenticates GET /users/me -> 200 OK"() {
+        given: "a live Authentik RS256 access_token obtained with kaiju-api scope"
+        Map<String, String> tokens = authentikDriver.obtainLiveTokens(
+                "victor.volunteer1@kaiju.local",
+                "KaijuCommunity2026!",
+                "openid email profile kaiju-api"
+        )
+        SignedJWT parsedAccessToken = SignedJWT.parse(tokens.accessToken)
+
+        when: "calling GET /users/me with the Authorization Bearer header"
+        def response = client.exchange(
+                HttpRequest.GET("/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens.accessToken}"),
+                User
+        )
+
+        then: "the RS256 token carries kaiju-api audience and access is granted"
+        verifyAll {
+            parsedAccessToken.header.algorithm == JWSAlgorithm.RS256
+            parsedAccessToken.JWTClaimsSet.audience.contains("kaiju-api")
+            response.status == HttpStatus.OK
+            response.body().email() == "victor.volunteer1@kaiju.local"
+        }
+    }
+
+    @Unroll
+    def "live Authentik #tokenType without kaiju-api scope is rejected as Bearer with 401 when api-audience is kaiju-api"() {
+        given: "a live Authentik token without kaiju-api scope whose audience is kaiju-client"
         Map<String, String> tokens = authentikDriver.obtainLiveTokens("victor.volunteer1@kaiju.local")
+        SignedJWT parsedToken = SignedJWT.parse(tokens[tokenType])
 
         when: "sending it as an API Bearer token"
         client.exchange(
                 HttpRequest.GET("/users/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens.accessToken}")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer ${tokens[tokenType]}")
         )
 
-        then: "access is rejected with 401 Unauthorized"
+        then: "the RS256 token carries kaiju-client audience and access is rejected with 401 Unauthorized"
         HttpClientResponseException ex = thrown()
-        ex.status == HttpStatus.UNAUTHORIZED
+        verifyAll {
+            parsedToken.header.algorithm == JWSAlgorithm.RS256
+            parsedToken.JWTClaimsSet.audience == ["kaiju-client"]
+            ex.status == HttpStatus.UNAUTHORIZED
+        }
+
+        where:
+        tokenType << ["accessToken", "idToken"]
     }
 
     def "valid Bearer token with aud=kaiju-api succeeds even when paired with a valid client JWT cookie"() {

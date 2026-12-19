@@ -149,7 +149,11 @@ class AuthentikTestDriver {
         }
     }
 
-    Map<String, String> obtainLiveTokens(String username, String password = "KaijuCommunity2026!") {
+    Map<String, String> obtainLiveTokens(
+            String username,
+            String password = "KaijuCommunity2026!",
+            String scope = "openid email profile"
+    ) {
         Map<String, String> cookies = [:]
         CookieHandler handler = createCookieJar(cookies)
 
@@ -162,11 +166,12 @@ class AuthentikTestDriver {
                 .connectTimeout(Duration.ofSeconds(5))
                 .build()
                 .withCloseable { authClient ->
+                    String encodedScope = URLEncoder.encode(scope, StandardCharsets.UTF_8).replace("+", "%20")
                     String authUrl = "${baseUrl}/application/o/authorize/?" +
                             "client_id=${URLEncoder.encode(clientId, StandardCharsets.UTF_8)}&" +
                             "response_type=code&" +
                             "redirect_uri=${URLEncoder.encode(defaultRedirectUri, StandardCharsets.UTF_8)}&" +
-                            "scope=openid%20email%20profile"
+                            "scope=${encodedScope}"
                     JavaHttpRequest authReq = JavaHttpRequest.newBuilder()
                             .uri(URI.create(authUrl))
                             .GET()

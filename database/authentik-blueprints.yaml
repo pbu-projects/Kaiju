@@ -387,6 +387,20 @@ entries:
       groups:
         - !KeyOf group-standard-users
 
+  # Custom scope mapping for split-audience API Bearer tokens
+  - id: scope-kaiju-api
+    model: authentik_providers_oauth2.scopemapping
+    state: present
+    identifiers:
+      name: "Kaiju API Audience"
+    attrs:
+      scope_name: kaiju-api
+      description: "Kaiju API resource audience"
+      expression: |
+        return {
+            "aud": ["kaiju-api"],
+        }
+
   # OAuth2 Provider for Kaiju Application
   - id: kaiju-oauth2-provider
     model: authentik_providers_oauth2.oauth2provider
@@ -413,6 +427,7 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, email]]
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, profile]]
+        - !KeyOf scope-kaiju-api
 
   # Kaiju Application Entry
   - model: authentik_core.application
