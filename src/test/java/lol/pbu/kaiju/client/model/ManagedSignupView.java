@@ -56,6 +56,7 @@ import jakarta.annotation.Generated;
     ManagedSignupView.JSON_PROPERTY_VENUE_POSTAL_CODE,
     ManagedSignupView.JSON_PROPERTY_VENUE_COUNTRY_CODE,
     ManagedSignupView.JSON_PROPERTY_VENUE_TIMEZONE,
+    ManagedSignupView.JSON_PROPERTY_TIMEZONE,
     ManagedSignupView.JSON_PROPERTY_PREPARATION_NOTES,
 })
 @Serdeable
@@ -88,6 +89,7 @@ public class ManagedSignupView {
     public static final String JSON_PROPERTY_VENUE_POSTAL_CODE = "venuePostalCode";
     public static final String JSON_PROPERTY_VENUE_COUNTRY_CODE = "venueCountryCode";
     public static final String JSON_PROPERTY_VENUE_TIMEZONE = "venueTimezone";
+    public static final String JSON_PROPERTY_TIMEZONE = "timezone";
     public static final String JSON_PROPERTY_PREPARATION_NOTES = "preparationNotes";
 
     @NotNull
@@ -209,6 +211,11 @@ public class ManagedSignupView {
     @JsonProperty(JSON_PROPERTY_VENUE_TIMEZONE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String venueTimezone;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_TIMEZONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String timezone;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_PREPARATION_NOTES)
@@ -908,6 +915,32 @@ public class ManagedSignupView {
     }
 
     /**
+     * @return the timezone property value
+     */
+    public String getTimezone() {
+        return timezone;
+    }
+
+    /**
+     * Set the timezone property value
+     *
+     * @param timezone property value to set
+     */
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    /**
+     * Set timezone in a chainable fashion.
+     *
+     * @return The same instance of ManagedSignupView for chaining.
+     */
+    public ManagedSignupView timezone(String timezone) {
+        this.timezone = timezone;
+        return this;
+    }
+
+    /**
      * @return the preparationNotes property value
      */
     public String getPreparationNotes() {
@@ -968,12 +1001,13 @@ public class ManagedSignupView {
             && Objects.equals(this.venuePostalCode, managedSignupView.venuePostalCode)
             && Objects.equals(this.venueCountryCode, managedSignupView.venueCountryCode)
             && Objects.equals(this.venueTimezone, managedSignupView.venueTimezone)
+            && Objects.equals(this.timezone, managedSignupView.timezone)
             && Objects.equals(this.preparationNotes, managedSignupView.preparationNotes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, status, groupSize, createdAt, projectId, projectTitle, shiftId, shiftStartTime, shiftEndTime, isVirtual, guestName, guestEmail, cancelledAt, projectSlug, organizationName, slotId, slotTitle, slotStartTime, slotEndTime, venueName, venueAddressLine, venueCity, venueStateProvince, venuePostalCode, venueCountryCode, venueTimezone, preparationNotes);
+        return Objects.hash(id, status, groupSize, createdAt, projectId, projectTitle, shiftId, shiftStartTime, shiftEndTime, isVirtual, guestName, guestEmail, cancelledAt, projectSlug, organizationName, slotId, slotTitle, slotStartTime, slotEndTime, venueName, venueAddressLine, venueCity, venueStateProvince, venuePostalCode, venueCountryCode, venueTimezone, timezone, preparationNotes);
     }
 
     @Override
@@ -1005,6 +1039,7 @@ public class ManagedSignupView {
             + "venuePostalCode: " + getVenuePostalCode() + ", "
             + "venueCountryCode: " + getVenueCountryCode() + ", "
             + "venueTimezone: " + getVenueTimezone() + ", "
+            + "timezone: " + getTimezone() + ", "
             + "preparationNotes: " + getPreparationNotes()
             + ")";
     }

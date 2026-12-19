@@ -498,6 +498,14 @@ public class DefaultShiftService implements ShiftService {
         if (shift.capacity() != null && shift.capacity() < 1) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shift capacity must be at least 1");
         }
+        if (shift.timezone() != null) {
+            if (shift.timezone().length() > 64) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shift timezone must be at most 64 characters");
+            }
+            if (!ValidTimeZoneValidator.isValidTimeZoneId(shift.timezone())) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Timezone must be a valid IANA time zone ID");
+            }
+        }
     }
 
     private void validateActiveProject(Project project) {

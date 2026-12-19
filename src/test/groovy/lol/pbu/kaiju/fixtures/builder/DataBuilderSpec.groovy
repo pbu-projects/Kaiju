@@ -359,17 +359,26 @@ class DataBuilderSpec extends Specification {
             tags[0].name() == "Outdoor"
         }
 
-        when: "configuring virtual shift"
-        Shift virtualShift = new ShiftBuilder(null, null, faker)
+        when: "configuring virtual shift with timezone and switching back to location"
+        def virtualBuilder = new ShiftBuilder(null, null, faker)
                 .forProject(projId)
                 .asVirtual()
-                .build()
+                .withTimezone("America/Denver")
+        Shift virtualShift = virtualBuilder.build()
+        CreateShiftRequest virtualCreateReq = virtualBuilder.asRequest()
+        UpdateShiftRequest virtualUpdateReq = virtualBuilder.asUpdateRequest()
+        Shift switchedToPhysical = virtualBuilder.atLocation(loc).build()
 
-        then: "virtual shift has no location"
-        verifyAll(virtualShift) {
-            project.id() == projId
-            isVirtual
-            location == null
+        then: "virtual shift preserves timezone and switching to physical clears it"
+        verifyAll {
+            virtualShift.project().id() == projId
+            virtualShift.isVirtual()
+            virtualShift.location() == null
+            virtualShift.timezone() == "America/Denver"
+            virtualCreateReq.timezone() == "America/Denver"
+            virtualUpdateReq.timezone() == "America/Denver"
+            !switchedToPhysical.isVirtual()
+            switchedToPhysical.timezone() == null
         }
 
         when: "generating create shift request for physical shift"

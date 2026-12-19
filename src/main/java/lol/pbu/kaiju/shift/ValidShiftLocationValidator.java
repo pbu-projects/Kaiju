@@ -3,6 +3,7 @@ package lol.pbu.kaiju.shift;
 import io.micronaut.core.annotation.Introspected;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
+import lol.pbu.kaiju.shared.Text;
 
 @Introspected
 public class ValidShiftLocationValidator implements ConstraintValidator<ValidShiftLocation, ShiftLocation> {
@@ -13,7 +14,20 @@ public class ValidShiftLocationValidator implements ConstraintValidator<ValidShi
         if (value == null) {
             return true;
         }
-        return (value.isVirtual() && value.locationId() == null)
+        boolean validPairing = (value.isVirtual() && value.locationId() == null)
                 || (!value.isVirtual() && value.locationId() != null);
+        if (!validPairing) {
+            return false;
+        }
+        if (!value.isVirtual() && Text.normalize(value.timezone()) != null) {
+            if (context != null) {
+                context.disableDefaultConstraintViolation();
+                context.buildConstraintViolationWithTemplate("Timezone can only be set for virtual shifts.")
+                        .addPropertyNode("timezone")
+                        .addConstraintViolation();
+            }
+            return false;
+        }
+        return true;
     }
 }

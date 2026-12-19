@@ -42,6 +42,7 @@ import jakarta.annotation.Generated;
     LocationShiftView.JSON_PROPERTY_SLOTS,
     LocationShiftView.JSON_PROPERTY_CAPACITY,
     LocationShiftView.JSON_PROPERTY_REMAINING_SPOTS,
+    LocationShiftView.JSON_PROPERTY_TIMEZONE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -55,6 +56,7 @@ public class LocationShiftView {
     public static final String JSON_PROPERTY_SLOTS = "slots";
     public static final String JSON_PROPERTY_CAPACITY = "capacity";
     public static final String JSON_PROPERTY_REMAINING_SPOTS = "remainingSpots";
+    public static final String JSON_PROPERTY_TIMEZONE = "timezone";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -89,6 +91,11 @@ public class LocationShiftView {
     @JsonProperty(JSON_PROPERTY_REMAINING_SPOTS)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Integer remainingSpots;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_TIMEZONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String timezone;
 
     public LocationShiftView() {
     }
@@ -330,6 +337,32 @@ public class LocationShiftView {
         return this;
     }
 
+    /**
+     * @return the timezone property value
+     */
+    public String getTimezone() {
+        return timezone;
+    }
+
+    /**
+     * Set the timezone property value
+     *
+     * @param timezone property value to set
+     */
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    /**
+     * Set timezone in a chainable fashion.
+     *
+     * @return The same instance of LocationShiftView for chaining.
+     */
+    public LocationShiftView timezone(String timezone) {
+        this.timezone = timezone;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -346,12 +379,13 @@ public class LocationShiftView {
             && Objects.equals(this.tags, locationShiftView.tags)
             && Objects.equals(this.slots, locationShiftView.slots)
             && Objects.equals(this.capacity, locationShiftView.capacity)
-            && Objects.equals(this.remainingSpots, locationShiftView.remainingSpots);
+            && Objects.equals(this.remainingSpots, locationShiftView.remainingSpots)
+            && Objects.equals(this.timezone, locationShiftView.timezone);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, isVirtual, startTime, endTime, tags, slots, capacity, remainingSpots);
+        return Objects.hash(id, isVirtual, startTime, endTime, tags, slots, capacity, remainingSpots, timezone);
     }
 
     @Override
@@ -364,7 +398,8 @@ public class LocationShiftView {
             + "tags: " + getTags() + ", "
             + "slots: " + getSlots() + ", "
             + "capacity: " + getCapacity() + ", "
-            + "remainingSpots: " + getRemainingSpots()
+            + "remainingSpots: " + getRemainingSpots() + ", "
+            + "timezone: " + getTimezone()
             + ")";
     }
 

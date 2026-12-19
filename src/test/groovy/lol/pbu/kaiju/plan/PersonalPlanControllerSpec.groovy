@@ -89,6 +89,9 @@ class PersonalPlanControllerSpec extends BaseControllerSpec {
                 .withCapacity(shiftCapacity)
         if (isVirtual) {
             shiftBuilder.asVirtual()
+            if (opts.containsKey("timezone")) {
+                shiftBuilder.withTimezone(opts.timezone as String)
+            }
         } else {
             shiftBuilder.atLocation(location)
         }
@@ -262,6 +265,7 @@ class PersonalPlanControllerSpec extends BaseControllerSpec {
 
         Map slotCtx = createPlanFixture(
                 isVirtual: true,
+                timezone: "America/Denver",
                 withSlot: true,
                 shiftStart: now.plusDays(2),
                 slotStart: now.plusDays(2),
@@ -316,6 +320,7 @@ class PersonalPlanControllerSpec extends BaseControllerSpec {
             inPersonPlan.venuePostalCode == shiftLoc.postalCode()
             inPersonPlan.venueCountryCode == shiftLoc.countryCode()
             inPersonPlan.venueTimezone == "America/Denver"
+            inPersonPlan.timezone == "America/Denver"
             inPersonPlan.accessibilityNotes == "Step-free side entrance."
             inPersonPlan.preparationNotes == "Bring water bottle."
             virtualSlotPlan != null
@@ -326,6 +331,8 @@ class PersonalPlanControllerSpec extends BaseControllerSpec {
             virtualSlotPlan.slotEndTime != null
             virtualSlotPlan.locationId == null
             virtualSlotPlan.venueName == null
+            virtualSlotPlan.venueTimezone == null
+            virtualSlotPlan.timezone == "America/Denver"
             claimedPlan != null
             claimedPlan.status == "REGISTERED"
         }
@@ -773,6 +780,67 @@ class PersonalPlanControllerSpec extends BaseControllerSpec {
         "past shift endTime"          | "pastShift"           | HttpStatus.BAD_REQUEST
         "past slot endTime"           | "pastSlot"            | HttpStatus.BAD_REQUEST
         "past shift with future slot" | "pastShiftFutureSlot" | HttpStatus.BAD_REQUEST
+    }
+
+    def "POST cancel returns effective timezone for virtual and physical shifts across scopes"() {
+        given: "a volunteer with a virtual Denver shift, a virtual UTC shift, and an upcoming physical shift"
+        User volunteer = dataBuilder.user().asVolunteer().persist()
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+
+        Shift virtualDenverShift = createPlanFixture(
+                isVirtual: true,
+                timezone: "America/Denver",
+                shiftStart: now.plusDays(2)
+        ).shift as Shift
+        Shift physicalDenverShift = createPlanFixture(
+                isVirtual: false,
+                shiftStart: now.plusDays(3)
+        ).shift as Shift
+        Shift virtualUtcPastShift = createPlanFixture(
+                isVirtual: true,
+                timezone: null,
+                shiftStart: now.minusDays(2),
+                shiftEnd: now.minusDays(1)
+        ).shift as Shift
+        ShiftSignupView virtualDenverBooking = bookViaHttp(virtualDenverShift.id(), volunteer, [groupSize: 1])
+        ShiftSignupView physicalDenverBooking = bookViaHttp(physicalDenverShift.id(), volunteer, [groupSize: 1])
+        ShiftSignup pastUtcSignup = insertDirectUserSignup([shift: virtualUtcPastShift, slot: null], volunteer)
+
+        when: "listing UPCOMING, PAST, and ALL plans and cancelling both upcoming bookings"
+        HttpResponse<Map> upcoming = getPlans(volunteer, [scope: "UPCOMING"])
+        HttpResponse<Map> past = getPlans(volunteer, [scope: "PAST"])
+        HttpResponse<Map> all = getPlans(volunteer, [scope: "ALL"])
+        HttpResponse<PersonalPlanView> cancelledVirtual = cancelPlan(virtualDenverBooking.id(), volunteer)
+        HttpResponse<PersonalPlanView> cancelledPhysical = cancelPlan(physicalDenverBooking.id(), volunteer)
+
+        then: "venueTimezone stays null for virtual shifts while timezone returns the effective timezone"
+        Map upcomingById = (upcoming.body().content as List<Map>).collectEntries { [(it.id): it] }
+        Map allById = (all.body().content as List<Map>).collectEntries { [(it.id): it] }
+        verifyAll {
+            upcomingById[virtualDenverBooking.id().toString()].venueTimezone == null
+            upcomingById[virtualDenverBooking.id().toString()].timezone == "America/Denver"
+            upcomingById[physicalDenverBooking.id().toString()].venueTimezone == "America/Denver"
+            upcomingById[physicalDenverBooking.id().toString()].timezone == "America/Denver"
+
+            past.body().content[0].id == pastUtcSignup.id().toString()
+            past.body().content[0].venueTimezone == null
+            past.body().content[0].timezone == "UTC"
+
+            allById[virtualDenverBooking.id().toString()].venueTimezone == null
+            allById[virtualDenverBooking.id().toString()].timezone == "America/Denver"
+            allById[physicalDenverBooking.id().toString()].venueTimezone == "America/Denver"
+            allById[physicalDenverBooking.id().toString()].timezone == "America/Denver"
+            allById[pastUtcSignup.id().toString()].venueTimezone == null
+            allById[pastUtcSignup.id().toString()].timezone == "UTC"
+
+            cancelledVirtual.status == HttpStatus.OK
+            cancelledVirtual.body().venueTimezone() == null
+            cancelledVirtual.body().timezone() == "America/Denver"
+
+            cancelledPhysical.status == HttpStatus.OK
+            cancelledPhysical.body().venueTimezone() == "America/Denver"
+            cancelledPhysical.body().timezone() == "America/Denver"
+        }
     }
 
     @Unroll

@@ -43,6 +43,7 @@ public interface PersonalPlanRepository extends GenericRepository<ShiftSignup, U
                    loc.postal_code AS venue_postal_code,
                    loc.country_code AS venue_country_code,
                    loc.timezone AS venue_timezone,
+                   CASE WHEN s.is_virtual THEN COALESCE(s.timezone, 'UTC') ELSE loc.timezone END AS timezone,
                    loc.accessibility_notes AS accessibility_notes,
                    p.preparation_notes AS preparation_notes
             FROM shift_signups ss

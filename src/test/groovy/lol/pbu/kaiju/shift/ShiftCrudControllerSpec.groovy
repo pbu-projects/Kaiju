@@ -418,6 +418,65 @@ class ShiftCrudControllerSpec extends BaseControllerSpec {
         }
     }
 
+    @Unroll
+    def "CREATE | virtual shift timezone '#rawTimezone' persists as '#expectedStored' and reads as '#expectedView'"() {
+        given: "an active virtual project"
+        def project = getRandomProject()
+        def start = OffsetDateTime.now().plusDays(1).truncatedTo(SECONDS)
+        def end = start.plusHours(2)
+        def request = new CreateShiftRequest(project.id(), true, null, start, end, 10, rawTimezone, null)
+
+        when: "creating the virtual shift and reading it via GET /shifts/{id}"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", request)), Shift)
+        Shift saved = track(response.body())
+        ShiftView view = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${saved.id()}")), ShiftView).body()
+        Shift dbShift = shiftRepository.findById(saved.id()).orElseThrow()
+
+        then: "raw response and DB store normalized timezone while ShiftView returns effective timezone"
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.timezone() == expectedStored
+            dbShift.timezone() == expectedStored
+            view.timezone() == expectedView
+        }
+
+        where:
+        rawTimezone          | expectedStored   | expectedView
+        "  America/Denver  " | "America/Denver" | "America/Denver"
+        null                 | null             | "UTC"
+        "   "                | null             | "UTC"
+    }
+
+    def "CREATE | physical shift returns venue timezone on GET /shifts/{id} and keeps shift timezone null"() {
+        given: "an active project with a Denver location"
+        def location = dataBuilder.location()
+                .withName("Venue TZ Loc")
+                .withAddress("123 Main", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Physical TZ Proj ${UUID.randomUUID()}")
+                .withDescription("Project for testing physical shift effective timezone.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        def start = OffsetDateTime.now().plusDays(1).truncatedTo(SECONDS)
+        def request = new CreateShiftRequest(project.id(), false, location.id(), start, start.plusHours(2), 10, null, null)
+
+        when: "creating the physical shift and fetching it via GET /shifts/{id}"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", request)), Shift)
+        Shift saved = track(response.body())
+        ShiftView view = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${saved.id()}")), ShiftView).body()
+
+        then: "raw shift timezone is null and ShiftView returns the venue timezone"
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.timezone() == null
+            view.timezone() == "America/Denver"
+        }
+    }
+
     /********** UPDATE Tests **********/
 
     def "UPDATE | should replace persisted shift tags in PostgreSQL"() {
@@ -656,6 +715,142 @@ class ShiftCrudControllerSpec extends BaseControllerSpec {
         testCase                            | isVirtual | locationId
         "physical shift without locationId" | false     | null
         "virtual shift with locationId"     | true      | UUID.randomUUID()
+    }
+
+    def "UPDATE | updates and clears virtual shift timezone and clears timezone when switching to physical"() {
+        given: "a project with a location and a virtual shift initialized with America/Denver"
+        def location = dataBuilder.location()
+                .withName("Switch Loc")
+                .withAddress("456 Main", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Switch Shift TZ Proj ${UUID.randomUUID()}")
+                .withDescription("Project for virtual and physical shift timezone updates.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(2)
+        Shift created = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/shifts", new CreateShiftRequest(project.id(), true, null, start, end, 10, "America/Denver", null))),
+                Shift
+        ).body())
+
+        when: "updating virtual shift timezone to America/New_York"
+        def nyResp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", new UpdateShiftRequest(true, null, start, end, 10, "America/New_York", null))),
+                Shift
+        )
+        ShiftView nyView = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${created.id()}")), ShiftView).body()
+
+        then: "timezone is updated in DB and ShiftView"
+        verifyAll {
+            nyResp.status == HttpStatus.OK
+            nyResp.body().timezone() == "America/New_York"
+            shiftRepository.findById(created.id()).orElseThrow().timezone() == "America/New_York"
+            nyView.timezone() == "America/New_York"
+        }
+
+        when: "clearing virtual shift timezone with blank whitespace"
+        def clearedResp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", new UpdateShiftRequest(true, null, start, end, 10, "   ", null))),
+                Shift
+        )
+        ShiftView clearedView = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${created.id()}")), ShiftView).body()
+
+        then: "DB stores null and ShiftView defaults to UTC"
+        verifyAll {
+            clearedResp.status == HttpStatus.OK
+            clearedResp.body().timezone() == null
+            shiftRepository.findById(created.id()).orElseThrow().timezone() == null
+            clearedView.timezone() == "UTC"
+        }
+
+        when: "setting timezone back to America/Chicago and then converting to a physical shift"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", new UpdateShiftRequest(true, null, start, end, 10, "America/Chicago", null))),
+                Shift
+        )
+        def physicalResp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", new UpdateShiftRequest(false, location.id(), start, end, 10, null, null))),
+                Shift
+        )
+        ShiftView physicalView = client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${created.id()}")), ShiftView).body()
+
+        then: "DB timezone is cleared to null and ShiftView uses the venue timezone"
+        verifyAll {
+            physicalResp.status == HttpStatus.OK
+            !physicalResp.body().isVirtual()
+            physicalResp.body().timezone() == null
+            shiftRepository.findById(created.id()).orElseThrow().timezone() == null
+            physicalView.timezone() == "America/Denver"
+        }
+
+        when: "converting the physical shift back to virtual with America/Denver"
+        def backToVirtualResp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/shifts/${created.id()}", new UpdateShiftRequest(true, null, start, end, 10, "America/Denver", null))),
+                Shift
+        )
+
+        then: "virtual timezone is persisted again"
+        verifyAll {
+            backToVirtualResp.status == HttpStatus.OK
+            backToVirtualResp.body().isVirtual()
+            backToVirtualResp.body().timezone() == "America/Denver"
+            shiftRepository.findById(created.id()).orElseThrow().timezone() == "America/Denver"
+        }
+    }
+
+    @Unroll
+    def "#operation | rejects invalid timezone '#badTimezone' for virtual=#isVirtual with 400 BAD_REQUEST"() {
+        given: "an active project with a location and an existing virtual shift"
+        def location = getRandomLocation()
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Bad TZ Proj ${UUID.randomUUID()}")
+                .withDescription("Project for invalid shift timezone validation tests.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(2)
+        def existing = operation == "UPDATE"
+                ? track(dataBuilder.shift().forProject(project).asVirtual().withTimes(start, end).persist())
+                : null
+        UUID locId = isVirtual ? null : location.id()
+
+        when: "sending the invalid timezone request"
+        if (operation == "CREATE") {
+            def request = new CreateShiftRequest(project.id(), isVirtual, locId, start, end, 10, badTimezone, null)
+            client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", request)), Shift)
+        } else {
+            def request = new UpdateShiftRequest(isVirtual, locId, start, end, 10, badTimezone, null)
+            client.exchange(asGlobalAdmin(HttpRequest.PUT("/shifts/${existing.id()}", request)), Shift)
+        }
+
+        then: "400 Bad Request is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [operation, testCase] << [
+                ["CREATE", "UPDATE"],
+                [
+                        [isVirtual: true, tz: "Mars/Olympus"],
+                        [isVirtual: true, tz: "Not/A_Zone"],
+                        [isVirtual: true, tz: "+05:00"],
+                        [isVirtual: true, tz: "Z"],
+                        [isVirtual: true, tz: "EST"],
+                        [isVirtual: true, tz: "America/Not_Real"],
+                        [isVirtual: true, tz: "A" * 65],
+                        [isVirtual: false, tz: "America/Denver"],
+                        [isVirtual: false, tz: "Mars/Olympus"]
+                ]
+        ].combinations()
+        isVirtual = testCase.isVirtual
+        badTimezone = testCase.tz
     }
 
     /********** DELETE Tests **********/

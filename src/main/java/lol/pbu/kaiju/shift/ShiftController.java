@@ -228,6 +228,7 @@ public class ShiftController {
                 request.startTime(),
                 request.endTime(),
                 request.capacity(),
+                request.timezone(),
                 stubTags(request.tagIds())
         );
         UUID actorUserId = UUID.fromString(principal.getName());
@@ -255,6 +256,7 @@ public class ShiftController {
                 request.startTime(),
                 request.endTime(),
                 request.capacity(),
+                request.timezone(),
                 stubTags(request.tagIds())
         );
         UUID actorUserId = UUID.fromString(principal.getName());

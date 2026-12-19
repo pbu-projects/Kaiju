@@ -20,8 +20,8 @@ class ShiftSpec extends Specification {
         return new Project(UUID.randomUUID(), org, null, "Dummy Project", "Description", STANDARD, DRAFT, OffsetDateTime.now(), null, null, [], [])
     }
 
-    private static Location createDummyLocation() {
-        return new Location(UUID.randomUUID(), "Dummy Location", "123 St", "City", null, null, "US", null)
+    private static Location createDummyLocation(String timezone = null) {
+        return new Location(UUID.randomUUID(), "Dummy Location", "123 St", "City", null, null, "US", null, timezone)
     }
 
     def "positive testing | constructs a virtual shift without a location"() {
@@ -122,5 +122,55 @@ class ShiftSpec extends Specification {
 
         where:
         invalidCapacity << [0, -1, -5]
+    }
+
+    def "positive testing | normalizes and preserves virtual shift timezone across factory and copy helpers"() {
+        given:
+        def project = createDummyProject()
+        def location = createDummyLocation("  America/Denver  ")
+        def start = OffsetDateTime.now()
+        def end = start.plusHours(2)
+        def newId = UUID.randomUUID()
+
+        when:
+        def virtualWithZone = Shift.forSubmission(null, project, true, null, start, end, 10, "  America/Denver  ", [])
+        def virtualBlankZone = Shift.forSubmission(null, project, true, null, start, end, 10, "   ", [])
+        def unknownStoredZone = Shift.forSubmission(newId, project, true, null, start, end, 10, "Old/Zone", [])
+        def withId = virtualWithZone.withId(newId)
+        def forCreation = virtualWithZone.withCreationDetails(project, null, [])
+        def updatedSource = Shift.forSubmission(newId, project, true, null, start.plusHours(1), end.plusHours(1), 20, "America/New_York", [])
+        def updatedVirtual = withId.withUpdatedDetails(updatedSource, null, [])
+        def physicalSource = Shift.forSubmission(newId, project, false, location, start.plusHours(1), end.plusHours(1), 20, null, [])
+        def updatedPhysical = withId.withUpdatedDetails(physicalSource, location, [])
+
+        then:
+        verifyAll {
+            virtualWithZone.timezone() == "America/Denver"
+            virtualWithZone.effectiveTimezone() == "America/Denver"
+            virtualBlankZone.timezone() == null
+            virtualBlankZone.effectiveTimezone() == "UTC"
+            unknownStoredZone.timezone() == "Old/Zone"
+            unknownStoredZone.effectiveTimezone() == "Old/Zone"
+            withId.timezone() == "America/Denver"
+            forCreation.timezone() == "America/Denver"
+            updatedVirtual.timezone() == "America/New_York"
+            updatedPhysical.timezone() == null
+            updatedPhysical.effectiveTimezone() == "America/Denver"
+            new Shift(UUID.randomUUID(), project, false, createDummyLocation("   "), start, end, []).effectiveTimezone() == null
+        }
+    }
+
+    def "negative testing | constructor rejects timezone on physical shift"() {
+        given:
+        def project = createDummyProject()
+        def location = createDummyLocation("America/Denver")
+        def start = OffsetDateTime.now()
+
+        when:
+        Shift.forSubmission(UUID.randomUUID(), project, false, location, start, start.plusHours(2), 10, "America/Denver", [])
+
+        then:
+        def ex = thrown(ValidationException)
+        ex.message == "Timezone can only be set for virtual shifts."
     }
 }

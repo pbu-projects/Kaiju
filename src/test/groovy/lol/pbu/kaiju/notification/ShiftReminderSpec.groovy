@@ -26,8 +26,11 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -96,31 +99,41 @@ class ShiftReminderSpec extends BaseControllerSpec {
                 .withVerificationExpiresAt(opts.verificationExpiresAt as OffsetDateTime)
         Organization org = orgBuilder.persist()
 
-        Location location = dataBuilder.location()
+        boolean isVirtual = opts.containsKey("isVirtual") ? opts.isVirtual as boolean : false
+        Location location = isVirtual ? null : dataBuilder.location()
                 .withName("Community Hub")
                 .withAddress("450 Oak Ave", "Denver", "CO", "80203", "US")
                 .withTimezone("America/Denver")
                 .persist()
 
-        Project project = dataBuilder.project()
+        def projectBuilder = dataBuilder.project()
                 .forOrg(org)
                 .withTitle((opts.projectTitle ?: "Food Pantry ${UUID.randomUUID().toString().take(8)}") as String)
                 .withDescription("Help pack food boxes.")
                 .withStatus((opts.projectStatus ?: ProjectStatus.ACTIVE) as ProjectStatus)
-                .atLocation(location)
-                .persist()
+        if (location != null) {
+            projectBuilder.atLocation(location)
+        }
+        Project project = projectBuilder.persist()
         if (opts.projectDeletedAt != null) {
             markProjectDeleted(project.id(), opts.projectDeletedAt as OffsetDateTime)
         }
 
         OffsetDateTime shiftStart = (opts.shiftStart ?: now.plusHours(6)) as OffsetDateTime
         OffsetDateTime shiftEnd = shiftStart.plusHours(3)
-        Shift shift = dataBuilder.shift()
+        def shiftBuilder = dataBuilder.shift()
                 .forProject(project)
-                .atLocation(location)
                 .withTimes(shiftStart, shiftEnd)
                 .withCapacity(10)
-                .persist()
+        if (isVirtual) {
+            shiftBuilder.asVirtual()
+            if (opts.containsKey("timezone")) {
+                shiftBuilder.withTimezone(opts.timezone as String)
+            }
+        } else {
+            shiftBuilder.atLocation(location)
+        }
+        Shift shift = shiftBuilder.persist()
 
         ShiftSlot slot = null
         if (opts.slotStart != null) {
@@ -771,6 +784,94 @@ class ShiftReminderSpec extends BaseControllerSpec {
                     "SHIFT_REMINDER:${signup.id()}:${rescheduledStart.toEpochSecond()}"
             ] as Set
             outboxRows.every { it.status() == NotificationStatus.SENT }
+        }
+    }
+
+    def "projects and renders virtual shift reminders in the shift timezone across shift, slot, and eligible lookups"() {
+        given: "a virtual shift reminder with America/Denver, a virtual slot reminder with America/New_York, and a virtual shift reminder with null timezone"
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+        def virtualDenver = createReminderScenario(
+                isVirtual: true,
+                timezone: "America/Denver",
+                shiftStart: now.plusHours(5),
+                projectTitle: "Virtual Denver ${UUID.randomUUID().toString().take(8)}"
+        )
+        def virtualNySlot = createReminderScenario(
+                isVirtual: true,
+                timezone: "America/New_York",
+                shiftStart: now.plusHours(6),
+                slotStart: now.plusHours(7),
+                slotTitle: "Remote NY Slot",
+                projectTitle: "Virtual NY Slot ${UUID.randomUUID().toString().take(8)}"
+        )
+        def virtualUtc = createReminderScenario(
+                isVirtual: true,
+                timezone: null,
+                shiftStart: now.plusHours(8),
+                projectTitle: "Virtual UTC ${UUID.randomUUID().toString().take(8)}"
+        )
+
+        ShiftSignup denverSignup = virtualDenver.signup as ShiftSignup
+        ShiftSignup nySlotSignup = virtualNySlot.signup as ShiftSignup
+        ShiftSignup utcSignup = virtualUtc.signup as ShiftSignup
+
+        when: "querying eligible reminder and running enqueueDueReminders"
+        def eligibleDenver = shiftReminderRepository.findEligibleReminder(denverSignup.id(), now, now.plusHours(24)).orElseThrow()
+        def eligibleNySlot = shiftReminderRepository.findEligibleReminder(nySlotSignup.id(), now, now.plusHours(24)).orElseThrow()
+        def eligibleUtc = shiftReminderRepository.findEligibleReminder(utcSignup.id(), now, now.plusHours(24)).orElseThrow()
+
+        reminderScheduler.enqueueDueReminders()
+        trackOutboxForSignup(denverSignup.id())
+        trackOutboxForSignup(nySlotSignup.id())
+        trackOutboxForSignup(utcSignup.id())
+
+        then: "both repository queries and rendered reminder emails use the virtual shift timezone or fall back to UTC"
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == (virtualDenver.user as User).email() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == (virtualNySlot.user as User).email() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == (virtualUtc.user as User).email() } == 1
+        }
+        EmailMessage denverMsg = recordingSender.sent.find { it.recipientEmail() == (virtualDenver.user as User).email() }
+        EmailMessage nySlotMsg = recordingSender.sent.find { it.recipientEmail() == (virtualNySlot.user as User).email() }
+        EmailMessage utcMsg = recordingSender.sent.find { it.recipientEmail() == (virtualUtc.user as User).email() }
+
+        def timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        def dateTimeFmt = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy, h:mm a", Locale.US)
+        def zoneFmt = DateTimeFormatter.ofPattern("z", Locale.US)
+        def formatExpectedRange = { OffsetDateTime startTime, OffsetDateTime endTime, String zoneName ->
+            ZoneId zone = ZoneId.of(zoneName)
+            def localStart = startTime.atZoneSameInstant(zone)
+            def localEnd = endTime.atZoneSameInstant(zone)
+            String zoneLabel = zoneName == "UTC" ? "UTC" : zoneFmt.format(localStart)
+            localStart.toLocalDate() == localEnd.toLocalDate()
+                    ? "${timeFmt.format(localStart)} - ${timeFmt.format(localEnd)} ${zoneLabel}"
+                    : "${dateTimeFmt.format(localStart)} - ${dateTimeFmt.format(localEnd)} ${zoneLabel}"
+        }
+        Shift denverShift = virtualDenver.shift as Shift
+        ShiftSlot nySlot = virtualNySlot.slot as ShiftSlot
+        Shift utcShift = virtualUtc.shift as Shift
+        String expectedDenverRange = formatExpectedRange(denverShift.startTime(), denverShift.endTime(), "America/Denver")
+        String expectedNySlotRange = formatExpectedRange(nySlot.startTime(), nySlot.endTime(), "America/New_York")
+        String expectedUtcRange = formatExpectedRange(utcShift.startTime(), utcShift.endTime(), "UTC")
+
+        verifyAll {
+            eligibleDenver.virtualShift()
+            eligibleDenver.timezone() == "America/Denver"
+            eligibleNySlot.virtualShift()
+            eligibleNySlot.timezone() == "America/New_York"
+            eligibleUtc.virtualShift()
+            eligibleUtc.timezone() == "UTC"
+
+            denverMsg.bodyText().contains("Where: Virtual / Remote")
+            denverMsg.bodyText().contains(expectedDenverRange)
+            denverMsg.bodyHtml().contains(expectedDenverRange)
+            nySlotMsg.bodyText().contains("Slot: Remote NY Slot")
+            nySlotMsg.bodyText().contains(expectedNySlotRange)
+            nySlotMsg.bodyHtml().contains(expectedNySlotRange)
+            utcMsg.bodyText().contains("Where: Virtual / Remote")
+            utcMsg.bodyText().contains(expectedUtcRange)
+            utcMsg.bodyHtml().contains(expectedUtcRange)
         }
     }
 

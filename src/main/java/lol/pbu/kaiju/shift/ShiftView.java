@@ -23,6 +23,7 @@ public record ShiftView(
         OffsetDateTime endTime,
         @Nullable Integer capacity,
         @Nullable Integer remainingSpots,
+        @Nullable String timezone,
         List<Tag> tags,
         @JsonInclude(ALWAYS)
         List<ShiftSlotView> slots
@@ -30,20 +31,6 @@ public record ShiftView(
     public ShiftView {
         tags = tags != null ? tags : List.of();
         slots = slots != null ? slots : List.of();
-    }
-
-    public ShiftView(
-            UUID id,
-            Project project,
-            boolean isVirtual,
-            @Nullable Location location,
-            OffsetDateTime startTime,
-            OffsetDateTime endTime,
-            @Nullable Integer capacity,
-            @Nullable Integer remainingSpots,
-            List<Tag> tags
-    ) {
-        this(id, project, isVirtual, location, startTime, endTime, capacity, remainingSpots, tags, List.of());
     }
 
     public static ShiftView from(Shift shift, @Nullable Integer remainingSpots) {
@@ -69,6 +56,7 @@ public record ShiftView(
                 shift.endTime(),
                 shift.capacity(),
                 remainingSpots,
+                shift.effectiveTimezone(),
                 tags != null ? tags : List.of(),
                 slots != null ? slots : List.of()
         );

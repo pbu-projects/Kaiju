@@ -2601,6 +2601,11 @@ components:
           format: int32
           nullable: true
           x-minimum-message: Shift capacity must be at least 1.
+        timezone:
+          maxLength: 64
+          type: string
+          nullable: true
+          x-size-message: Shift timezone must be at most 64 characters.
         tagIds:
           maxItems: 50
           type: array
@@ -3251,6 +3256,9 @@ components:
           type: integer
           format: int32
           nullable: true
+        timezone:
+          type: string
+          nullable: true
         tags:
           type: array
           items:
@@ -3350,6 +3358,9 @@ components:
           type: string
           nullable: true
         venueTimezone:
+          type: string
+          nullable: true
+        timezone:
           type: string
           nullable: true
         preparationNotes:
@@ -3831,6 +3842,9 @@ components:
           type: string
           nullable: true
         venueTimezone:
+          type: string
+          nullable: true
+        timezone:
           type: string
           nullable: true
         accessibilityNotes:
@@ -4451,6 +4465,11 @@ components:
           format: int32
           nullable: true
           x-minimum-message: Shift capacity must be at least 1.
+        timezone:
+          maxLength: 64
+          type: string
+          nullable: true
+          x-size-message: Shift timezone must be at most 64 characters.
         tags:
           type: array
           items:
@@ -4565,6 +4584,9 @@ components:
         remainingSpots:
           type: integer
           format: int32
+          nullable: true
+        timezone:
+          type: string
           nullable: true
         tags:
           type: array
@@ -5358,6 +5380,11 @@ components:
           format: int32
           nullable: true
           x-minimum-message: Shift capacity must be at least 1.
+        timezone:
+          maxLength: 64
+          type: string
+          nullable: true
+          x-size-message: Shift timezone must be at most 64 characters.
         tagIds:
           maxItems: 50
           type: array

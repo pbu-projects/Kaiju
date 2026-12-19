@@ -187,6 +187,45 @@ class EmailTemplateRendererSpec extends Specification {
         }
     }
 
+    @Unroll
+    def "renders virtual shift booking, cancellation, and organizer alert in '#shiftTimezone' across '#season'"() {
+        given: "a virtual shift with timezone '#shiftTimezone' at a UTC-date-crossing instant"
+        def org = buildOrg()
+        def project = buildProject(org)
+        def shift = Shift.forSubmission(UUID.randomUUID(), project, true, null, shiftStart, shiftStart.plusHours(2), 10, shiftTimezone, List.of())
+        def signup = ShiftSignup.forGuest(shift, null, "Sam", "sam@example.com", 1, null, "h1")
+                .withId(UUID.randomUUID())
+                .withStatus(SignupStatus.CANCELLED, cancelledAt)
+
+        when: "rendering confirmation, cancellation, and organizer signup alert"
+        EmailMessage confirmed = renderer.renderBookingConfirmation(signup, "https://volunteer.monster/signups/manage?token=v1")
+        EmailMessage cancelled = renderer.renderBookingCancellation(signup)
+        EmailMessage alert = renderer.renderOrganizerSignupAlert("organizer@example.com", signup)
+
+        then: "all three emails format dates and times in the expected zone"
+        verifyAll {
+            confirmed.bodyText().contains("Where: Virtual / Remote")
+            confirmed.bodyText().contains(expectedDate)
+            confirmed.bodyText().contains(expectedTimeRange)
+            confirmed.bodyHtml().contains(expectedTimeRange)
+
+            cancelled.bodyText().contains(expectedDate)
+            cancelled.bodyText().contains(expectedTimeRange)
+            cancelled.bodyText().contains(expectedCancelledLabel)
+
+            alert.bodyText().contains("Where: Virtual / Remote")
+            alert.bodyText().contains(expectedDate)
+            alert.bodyText().contains(expectedTimeRange)
+            alert.bodyHtml().contains(expectedTimeRange)
+        }
+
+        where:
+        season          | shiftTimezone    | shiftStart                                                | cancelledAt                                               | expectedDate        | expectedTimeRange         | expectedCancelledLabel
+        "summer MDT"    | "America/Denver" | OffsetDateTime.of(2026, 7, 16, 1, 0, 0, 0, ZoneOffset.UTC) | OffsetDateTime.of(2026, 7, 15, 22, 30, 0, 0, ZoneOffset.UTC) | "Wed, Jul 15, 2026" | "7:00 PM - 9:00 PM MDT"   | "Wed, Jul 15, 2026, 4:30 PM MDT"
+        "winter MST"    | "America/Denver" | OffsetDateTime.of(2026, 1, 16, 1, 0, 0, 0, ZoneOffset.UTC) | OffsetDateTime.of(2026, 1, 15, 22, 30, 0, 0, ZoneOffset.UTC) | "Thu, Jan 15, 2026" | "6:00 PM - 8:00 PM MST"   | "Thu, Jan 15, 2026, 3:30 PM MST"
+        "invalid zone"  | "Old/Bad_Zone"   | OffsetDateTime.of(2026, 7, 16, 1, 0, 0, 0, ZoneOffset.UTC) | OffsetDateTime.of(2026, 7, 15, 22, 30, 0, 0, ZoneOffset.UTC) | "Thu, Jul 16, 2026" | "1:00 AM - 3:00 AM UTC"   | "Wed, Jul 15, 2026, 10:30 PM UTC"
+    }
+
     def "escapes HTML without double-escaping plain text and strips CR LF control characters"() {
         given: "a project title and guest name containing HTML tags, ampersands, and CR/LF header injection"
         def org = buildOrg("Parks & Rec", "https://parks.example.org")
