@@ -1,9 +1,12 @@
 package lol.pbu.kaiju.config
 
+import io.micronaut.http.HttpHeaders
+import io.micronaut.http.HttpMethod
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.MediaType
+import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import spock.lang.Unroll
@@ -33,6 +36,7 @@ class SecurityHeadersFilterSpec extends BaseControllerSpec {
             directives["img-src"].contains("https://unpkg.com/leaflet@1.9.4/dist/images/")
             response.header("X-Content-Type-Options") == "nosniff"
             response.header("X-Frame-Options") == "DENY"
+            response.header(HttpHeaders.CACHE_CONTROL) != "no-store"
         }
 
         where:
@@ -40,6 +44,33 @@ class SecurityHeadersFilterSpec extends BaseControllerSpec {
         "/"                | MediaType.TEXT_HTML
         "/projects"        | MediaType.TEXT_HTML
         "/js/projects.js"  | MediaType.ALL
+    }
+
+    @Unroll
+    def "guest manage route #method #path sets Cache-Control no-store even on error responses"() {
+        given: "a request without a management token"
+        HttpRequest<?> request = method == HttpMethod.GET
+                ? HttpRequest.GET(path)
+                : HttpRequest.POST(path, null)
+
+        when: "the guest manage endpoint rejects the request"
+        client.exchange(request, String)
+
+        then: "400 BAD_REQUEST includes Cache-Control no-store and browser security headers"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll(ex.response) {
+            status == HttpStatus.BAD_REQUEST
+            header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            header("X-Content-Type-Options") == "nosniff"
+            header("X-Frame-Options") == "DENY"
+        }
+
+        where:
+        method          | path
+        HttpMethod.GET  | "/signups/manage"
+        HttpMethod.POST | "/signups/manage"
+        HttpMethod.POST | "/signups/manage/"
+        HttpMethod.POST | "/signups/manage/cancel"
     }
 
     private static Map<String, String> cspDirectives(String csp) {

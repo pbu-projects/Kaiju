@@ -33,6 +33,7 @@ public class DefaultSignupService implements SignupService {
     private static final String SLOT_NOT_FOUND = "Shift slot not found";
     private static final String SIGNUP_NOT_FOUND = "Signup not found.";
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+    private static final int MAX_MANAGEMENT_TOKEN_LENGTH = 256;
 
     private final ShiftRepository shiftRepository;
     private final ShiftSlotRepository shiftSlotRepository;
@@ -239,6 +240,12 @@ public class DefaultSignupService implements SignupService {
         String normalized = Text.normalize(token);
         if (normalized == null) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Management token is required.");
+        }
+        if (normalized.length() > MAX_MANAGEMENT_TOKEN_LENGTH) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Management token must be at most " + MAX_MANAGEMENT_TOKEN_LENGTH + " characters."
+            );
         }
         return managementTokenService.hashToken(normalized);
     }

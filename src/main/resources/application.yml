@@ -113,3 +113,11 @@ kaiju:
       connection-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_CONNECTION_TIMEOUT_MS:5000}
       read-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_READ_TIMEOUT_MS:10000}
       write-timeout-ms: ${KAIJU_NOTIFICATIONS_SMTP_WRITE_TIMEOUT_MS:10000}
+  signup:
+    rate-limit:
+      enabled: ${KAIJU_SIGNUP_RATE_LIMIT_ENABLED:true}
+      booking-max-requests: ${KAIJU_SIGNUP_RATE_LIMIT_BOOKING_MAX_REQUESTS:30}
+      manage-max-requests: ${KAIJU_SIGNUP_RATE_LIMIT_MANAGE_MAX_REQUESTS:60}
+      window-seconds: ${KAIJU_SIGNUP_RATE_LIMIT_WINDOW_SECONDS:60}
+      trust-forwarded-headers: ${KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS:false}
+      trusted-proxy-count: ${KAIJU_SIGNUP_RATE_LIMIT_TRUSTED_PROXY_COUNT:1}

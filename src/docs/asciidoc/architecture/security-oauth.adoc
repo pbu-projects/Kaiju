@@ -88,3 +88,36 @@ To promote your first `GLOBAL_ADMIN` in a fresh production database after that p
 ----
 UPDATE users SET role = 'GLOBAL_ADMIN' WHERE email = 'admin@example.org';
 ----
+
+== Guest Signup Tokens and Proxy Rate Limiting
+
+Guests who book a volunteer shift without logging in receive a private management token so they can view or cancel their booking later.
+
+=== Keeping Guest Manage Tokens Out of Server Logs
+
+When a frontend server such as https://nextjs.org/[Next.js] calls Kaiju on a visitor's behalf, avoid putting the management token in `?token=` because query strings are saved in web server and proxy access logs.
+
+* **Lookup (`POST /signups/manage` or `GET /signups/manage`)**: Send the token in the `X-Signup-Management-Token` header or in the JSON body of `POST /signups/manage` (`{"token": "..."}`). Kaiju checks the header first, then the query parameter on `GET`, or the JSON body on `POST`. `POST /signups/manage` ignores `?token=` in the URL.
+* **Cancel (`POST /signups/manage/cancel`)**: Send the token in the `X-Signup-Management-Token` header or in the JSON body (`{"token": "..."}`). Kaiju checks the header first, then the query parameter, then the JSON body.
+* **Email Links**: Confirmation emails (`booking-confirmed.jte`) still send volunteers a clickable `?token=` link to the frontend URL. When Next.js handles that page visit, strip or redact `?token=` from frontend logs and forward the token to Kaiju in the `X-Signup-Management-Token` header or `POST` body.
+* **No Proxy Caching**: Kaiju sets the https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control[Cache-Control] header (`Cache-Control: no-store`) on all `/signups/manage` and `/signups/manage/cancel` responses (including error responses) so proxies never store guest names or emails.
+
+=== Proxy-Safe Signup Rate Limiting
+
+Kaiju limits how fast each IP address can call public booking (`POST /shifts/{id}/signups`) and guest management (`GET`, `HEAD`, `POST /signups/manage`, and `POST /signups/manage/cancel`) endpoints.
+
+By default, `KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS` is `false`, so Kaiju reads the direct socket address. If Next.js proxies all visitor traffic to Kaiju from one server IP, every visitor shares one limit unless trusted proxy headers are enabled:
+
+* Set `KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS=true`.
+* Set `KAIJU_SIGNUP_RATE_LIMIT_TRUSTED_PROXY_COUNT` to `1` or higher. Kaiju fails fast on startup if forwarded headers are trusted while the proxy count is less than `1`.
+
+When running behind Next.js and a load balancer, follow these rules:
+
+* **Set `X-Forwarded-For` explicitly in Next.js**: Server-side `fetch()` calls in Next.js do not automatically forward or append the visitor's IP in https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For[X-Forwarded-For]. Next.js must read the verified client IP from the incoming request and overwrite or append it on the outgoing `fetch()` request to Kaiju. Never forward an untrusted client `X-Forwarded-For` header unchanged.
+* **Match the real hop count**: Use `KAIJU_SIGNUP_RATE_LIMIT_TRUSTED_PROXY_COUNT=1` when one trusted proxy sits in front of Kaiju (such as a load balancer alone, or Next.js alone writing the client IP). Use `2` when traffic passes through two trusted proxies that each append a hop (for example, a load balancer in front of Next.js). Setting a higher count than your real proxy chain lets attackers add fake leftmost IPs to bypass limits.
+* **Understand the fallback**: If `X-Forwarded-For` is missing, shorter than `trusted-proxy-count`, or contains an invalid value in the rightmost trusted hops, Kaiju falls back to the proxy socket address instead of trusting unverified leftmost values.
+* **Block direct public access to Kaiju**: Whenever `KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS=true`, keep Kaiju on a private network that only your trusted proxies can reach so outside callers cannot send forged `X-Forwarded-For` headers directly to Kaiju.
+
+=== Scaling Past One Kaiju Instance
+
+`SignupRateLimitFilter` keeps counters in an in-memory https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html[ConcurrentHashMap] inside each Kaiju process. That keeps hosting simple and cheap for a single replica. If you run two or more Kaiju replicas, each replica tracks its own separate map, so visitors can split requests across replicas and pass the limit. Replace the in-memory store with a shared backend such as https://redis.io/[Redis] or https://www.postgresql.org/[PostgreSQL] before running multiple Kaiju replicas.

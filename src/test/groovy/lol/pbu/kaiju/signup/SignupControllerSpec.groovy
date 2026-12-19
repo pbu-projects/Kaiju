@@ -1,8 +1,10 @@
 package lol.pbu.kaiju.signup
 
+import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
+import io.micronaut.http.MediaType
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
@@ -161,23 +163,62 @@ class SignupControllerSpec extends BaseControllerSpec {
     }
 
     private HttpResponse<ManagedSignupView> getManagedSignup(String token) {
-        String uri = token == null
-                ? "/signups/manage"
-                : UriBuilder.of("/signups/manage").queryParam("token", token).build().toString()
-        return client.exchange(HttpRequest.GET(uri), ManagedSignupView)
+        return lookupManagedSignup("GET + query", token)
+    }
+
+    private HttpResponse<ManagedSignupView> lookupManagedSignup(String delivery, String token) {
+        def request = switch (delivery) {
+            case "GET + query" -> {
+                String uri = token == null
+                        ? "/signups/manage"
+                        : UriBuilder.of("/signups/manage").queryParam("token", token).build().toString()
+                yield HttpRequest.GET(uri)
+            }
+            case "GET + header" -> {
+                def req = HttpRequest.GET("/signups/manage")
+                yield token == null ? req : req.header(SignupController.MANAGEMENT_TOKEN_HEADER, token)
+            }
+            case "POST + header" -> {
+                def req = HttpRequest.POST("/signups/manage", null)
+                yield token == null ? req : req.header(SignupController.MANAGEMENT_TOKEN_HEADER, token)
+            }
+            case "POST + body" -> HttpRequest.POST("/signups/manage", [token: token])
+            default -> throw new IllegalArgumentException("Unknown lookup delivery: ${delivery}")
+        }
+        return client.exchange(request, ManagedSignupView)
     }
 
     private HttpResponse<ManagedSignupView> cancelManagedSignup(String token, boolean viaBody = false) {
-        if (viaBody) {
-            return client.exchange(
-                    HttpRequest.POST("/signups/manage/cancel", [token: token]),
-                    ManagedSignupView
-            )
+        return cancelManagedSignupByDelivery(viaBody ? "JSON body" : "query parameter", token)
+    }
+
+    private HttpResponse<ManagedSignupView> cancelManagedSignupByDelivery(String delivery, String token) {
+        def request = switch (delivery) {
+            case "header" -> {
+                def req = HttpRequest.POST("/signups/manage/cancel", null)
+                yield token == null ? req : req.header(SignupController.MANAGEMENT_TOKEN_HEADER, token)
+            }
+            case "query parameter" -> {
+                String uri = token == null
+                        ? "/signups/manage/cancel"
+                        : UriBuilder.of("/signups/manage/cancel").queryParam("token", token).build().toString()
+                yield HttpRequest.POST(uri, null)
+            }
+            case "JSON body" -> HttpRequest.POST("/signups/manage/cancel", [token: token])
+            default -> throw new IllegalArgumentException("Unknown cancel delivery: ${delivery}")
         }
-        String uri = token == null
-                ? "/signups/manage/cancel"
-                : UriBuilder.of("/signups/manage/cancel").queryParam("token", token).build().toString()
-        return client.exchange(HttpRequest.POST(uri, null), ManagedSignupView)
+        return client.exchange(request, ManagedSignupView)
+    }
+
+    private HttpResponse<ManagedSignupView> sendManageRequest(String delivery, String token) {
+        return switch (delivery) {
+            case "GET + header", "GET + query", "POST + header", "POST + body" ->
+                lookupManagedSignup(delivery, token)
+            case "CANCEL + header" -> cancelManagedSignupByDelivery("header", token)
+            case "CANCEL + query" -> cancelManagedSignupByDelivery("query parameter", token)
+            case "CANCEL + body" -> cancelManagedSignupByDelivery("JSON body", token)
+            default -> throw new IllegalArgumentException("Unknown delivery: ${delivery}")
+        }
     }
 
     private void attemptConcurrentCancel(
@@ -195,7 +236,8 @@ class SignupControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "GET /signups/manage returns safe booking, slot, and venue details for an in-person shift"() {
+    @Unroll
+    def "lookup via #delivery returns safe booking, slot, and venue details with no-store cache header"() {
         given: "an in-person shift with a slot and a guest signup"
         Map ctx = createManageFixture(withSlot: true)
         Organization org = ctx.org as Organization
@@ -211,13 +253,14 @@ class SignupControllerSpec extends BaseControllerSpec {
                 groupSize : 2
         ])
 
-        when: "the guest fetches their booking with the management token"
-        HttpResponse<ManagedSignupView> response = getManagedSignup(created.managementToken())
+        when: "the guest fetches their booking via #delivery"
+        HttpResponse<ManagedSignupView> response = lookupManagedSignup(delivery, created.managementToken())
         ManagedSignupView view = response.body()
 
-        then: "200 OK is returned with all expected booking and venue fields"
+        then: "200 OK is returned with Cache-Control no-store and all expected booking and venue fields"
         verifyAll(view) {
             response.status == HttpStatus.OK
+            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
             id() == created.id()
             status() == SignupStatus.REGISTERED
             groupSize() == 2
@@ -246,6 +289,9 @@ class SignupControllerSpec extends BaseControllerSpec {
             venueTimezone() == "America/Denver"
             preparationNotes() == project.preparationNotes()
         }
+
+        where:
+        delivery << ["GET + header", "GET + query", "POST + header", "POST + body"]
     }
 
     def "GET /signups/manage returns isVirtual true and null venue fields for a virtual shift"() {
@@ -264,9 +310,10 @@ class SignupControllerSpec extends BaseControllerSpec {
         HttpResponse<ManagedSignupView> response = getManagedSignup(created.managementToken())
         ManagedSignupView view = response.body()
 
-        then: "200 OK is returned with isVirtual true and null venue and slot fields"
+        then: "200 OK is returned with Cache-Control no-store, isVirtual true, and null venue and slot fields"
         verifyAll(view) {
             response.status == HttpStatus.OK
+            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
             id() == created.id()
             projectId() == project.id()
             shiftId() == shift.id()
@@ -286,7 +333,181 @@ class SignupControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "GET /signups/manage rejects #scenario with #expectedStatus"() {
+    def "POST #endpoint with header token succeeds for body mode #bodyMode"() {
+        given: "an active guest signup"
+        Map ctx = createManageFixture()
+        Shift shift = ctx.shift as Shift
+        ShiftSignupView created = postGuestSignup(shift.id(), [
+                guestName : "Casey Lin",
+                guestEmail: "casey-${UUID.randomUUID().toString().take(6)}@example.com".toString()
+        ])
+
+        and: "a POST request using #bodyMode and X-Signup-Management-Token"
+        def request = switch (bodyMode) {
+            case "noBody" -> HttpRequest.POST(endpoint, null)
+            case "emptyJson" -> HttpRequest.POST(endpoint, "").contentType(MediaType.APPLICATION_JSON_TYPE)
+            case "emptyObject" -> HttpRequest.POST(endpoint, "{}").contentType(MediaType.APPLICATION_JSON_TYPE)
+            default -> throw new IllegalArgumentException("Unknown bodyMode: ${bodyMode}")
+        }
+        request.header(SignupController.MANAGEMENT_TOKEN_HEADER, created.managementToken())
+
+        when: "sending the POST request"
+        HttpResponse<ManagedSignupView> response = client.exchange(request, ManagedSignupView)
+
+        then: "200 OK is returned with Cache-Control no-store and expected signup status"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            id() == created.id()
+            status() == (endpoint == "/signups/manage" ? SignupStatus.REGISTERED : SignupStatus.CANCELLED)
+        }
+
+        where:
+        [endpoint, bodyMode] << [
+                ["/signups/manage", "/signups/manage/cancel"],
+                ["noBody", "emptyJson", "emptyObject"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "token precedence selects #winningSource on #endpoint (#scenario)"() {
+        given: "an active guest signup"
+        Map ctx = createManageFixture()
+        Shift shift = ctx.shift as Shift
+        ShiftSignupView created = postGuestSignup(shift.id(), [
+                guestName : "Robin Hart",
+                guestEmail: "robin-${UUID.randomUUID().toString().take(6)}@example.com".toString()
+        ])
+
+        and: "a request with tokens placed according to #scenario"
+        String valid = created.managementToken()
+        def resolveToken = { String mode, String wrongValue ->
+            switch (mode) {
+                case "valid": return valid
+                case "empty": return ""
+                case "wrong": return wrongValue
+                default: return null
+            }
+        }
+        String headerVal = resolveToken(headerMode, "wrong-header-token")
+        String queryVal = resolveToken(queryMode, "wrong-query-token")
+        String bodyVal = resolveToken(bodyMode, "wrong-body-token")
+
+        String uri = queryVal == null
+                ? endpoint
+                : UriBuilder.of(endpoint).queryParam("token", queryVal).build().toString()
+        def postBody = bodyMode == "none" ? null : [token: bodyVal]
+        def request = endpoint == "/signups/manage" && method == "GET"
+                ? HttpRequest.GET(uri)
+                : HttpRequest.POST(uri, postBody)
+        if (headerVal != null) {
+            request.header(SignupController.MANAGEMENT_TOKEN_HEADER, headerVal)
+        }
+
+        when: "calling the endpoint"
+        HttpResponse<ManagedSignupView> response = client.exchange(request, ManagedSignupView)
+
+        then: "the winning token succeeds with 200 OK and Cache-Control no-store"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            id() == created.id()
+            status() == (endpoint == "/signups/manage/cancel" ? SignupStatus.CANCELLED : SignupStatus.REGISTERED)
+        }
+
+        where:
+        endpoint                 | method | scenario                     | headerMode | queryMode | bodyMode | winningSource
+        "/signups/manage"        | "GET"  | "header beats query"         | "valid"    | "wrong"   | "none"   | "header"
+        "/signups/manage"        | "GET"  | "empty header falls back"    | "empty"    | "valid"   | "none"   | "query"
+        "/signups/manage"        | "POST" | "header beats body"          | "valid"    | "none"    | "wrong"  | "header"
+        "/signups/manage"        | "POST" | "empty header falls back"    | "empty"    | "none"    | "valid"  | "body"
+        "/signups/manage/cancel" | "POST" | "header beats query & body"  | "valid"    | "wrong"   | "wrong"  | "header"
+        "/signups/manage/cancel" | "POST" | "query beats body"           | "none"     | "valid"   | "wrong"  | "query"
+        "/signups/manage/cancel" | "POST" | "empty header uses query"    | "empty"    | "valid"   | "wrong"  | "query"
+    }
+
+    def "POST /signups/manage ignores query string token when header and body are absent"() {
+        given: "an active guest signup"
+        Map ctx = createManageFixture()
+        Shift shift = ctx.shift as Shift
+        ShiftSignupView created = postGuestSignup(shift.id(), [
+                guestName : "Devon Reed",
+                guestEmail: "devon@example.com"
+        ])
+
+        when: "POST /signups/manage is called with only ?token= in the query string"
+        String uri = UriBuilder.of("/signups/manage").queryParam("token", created.managementToken()).build().toString()
+        client.exchange(HttpRequest.POST(uri, null), ManagedSignupView)
+
+        then: "400 BAD_REQUEST is returned with Cache-Control no-store"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            ex.response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
+    }
+
+    @Unroll
+    def "manage #delivery rejects #tokenCase token with 400 BAD_REQUEST and no-store without echoing token"() {
+        given: "an invalid token matching #tokenCase"
+        String oversizedToken = "a" * 257
+        String tokenToUse = switch (tokenCase) {
+            case "missing" -> null
+            case "empty" -> ""
+            case "blank" -> "   "
+            case "oversized" -> oversizedToken
+            default -> throw new IllegalArgumentException("Unknown tokenCase: ${tokenCase}")
+        }
+
+        when: "calling the manage endpoint"
+        sendManageRequest(delivery, tokenToUse)
+
+        then: "400 BAD_REQUEST is returned with Cache-Control no-store and without echoing the token"
+        def ex = thrown(HttpClientResponseException)
+        String errorBody = ex.response.getBody(String).orElse("")
+        Map parsedError = ex.response.getBody(Map).orElse([:])
+        String topMessage = parsedError?.message?.toString() ?: ""
+        List<String> errorMessages = ((parsedError?._embedded?.errors ?: []) as List<Map>)
+                .collect { it.message?.toString() ?: "" }
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            ex.response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            !topMessage.contains(oversizedToken)
+            errorMessages.every { !it.contains(oversizedToken) }
+            // Query error responses echo the request URL query string in Micronaut's _links.self.href.
+            tokenCase != "oversized" || delivery.contains("query") || !errorBody.contains(oversizedToken)
+            tokenCase != "oversized" || errorMessages.any { it.contains("Management token must be at most 256 characters.") }
+        }
+
+        where:
+        [delivery, tokenCase] << (
+                [
+                        ["GET + query", "POST + body", "CANCEL + query", "CANCEL + body"],
+                        ["missing", "empty", "blank", "oversized"]
+                ].combinations() + [
+                        ["GET + header", "POST + header", "CANCEL + header"],
+                        ["missing", "empty", "oversized"]
+                ].combinations()
+        )
+    }
+
+    def "256-character unknown token passes length check and returns 404 NOT_FOUND"() {
+        given: "an unknown token of exactly 256 characters"
+        String maxValidLengthToken = "b" * 256
+
+        when: "looking up via POST /signups/manage body"
+        lookupManagedSignup("POST + body", maxValidLengthToken)
+
+        then: "404 NOT_FOUND is returned with Cache-Control no-store"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            ex.response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
+    }
+
+    @Unroll
+    def "lookup via #delivery rejects #scenario with #expectedStatus"() {
         given: "a token or signup matching the negative scenario"
         String tokenToUse = rawToken
 
@@ -317,26 +538,29 @@ class SignupControllerSpec extends BaseControllerSpec {
         }
 
         when: "looking up the signup"
-        getManagedSignup(tokenToUse)
+        lookupManagedSignup(delivery, tokenToUse)
 
-        then: "the expected error status is returned"
+        then: "the expected error status is returned with Cache-Control no-store"
         def ex = thrown(HttpClientResponseException)
-        ex.status == expectedStatus
+        verifyAll {
+            ex.status == expectedStatus
+            ex.response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
 
         where:
-        scenario                  | setupMode        | rawToken        | fixtureOpts                              | expectedStatus
-        "missing token"           | "direct"         | null            | [:]                                      | HttpStatus.BAD_REQUEST
-        "empty token"             | "direct"         | ""              | [:]                                      | HttpStatus.BAD_REQUEST
-        "blank token"             | "direct"         | "   "           | [:]                                      | HttpStatus.BAD_REQUEST
-        "unknown token"           | "direct"         | "unknown-token" | [:]                                      | HttpStatus.NOT_FOUND
-        "raw signup UUID"         | "rawUuid"        | null            | [:]                                      | HttpStatus.NOT_FOUND
-        "soft-deleted project"    | "deletedProject" | null            | [:]                                      | HttpStatus.NOT_FOUND
-        "DRAFT project"           | "hidden"         | null            | [projectStatus: ProjectStatus.DRAFT]     | HttpStatus.NOT_FOUND
-        "PENDING project"         | "hidden"         | null            | [projectStatus: ProjectStatus.PENDING]   | HttpStatus.NOT_FOUND
-        "private organization"    | "hidden"         | null            | [orgMode: "private"]                     | HttpStatus.NOT_FOUND
-        "unverified organization" | "hidden"         | null            | [orgMode: "unverified"]                  | HttpStatus.NOT_FOUND
-        "suspended organization"  | "hidden"         | null            | [orgMode: "suspended"]                   | HttpStatus.NOT_FOUND
-        "expired organization"    | "hidden"         | null            | [orgMode: "expired"]                     | HttpStatus.NOT_FOUND
+        scenario                  | delivery        | setupMode        | rawToken        | fixtureOpts                            | expectedStatus
+        "missing token"           | "GET + query"   | "direct"         | null            | [:]                                    | HttpStatus.BAD_REQUEST
+        "empty token"             | "GET + header"  | "direct"         | ""              | [:]                                    | HttpStatus.BAD_REQUEST
+        "blank token"             | "POST + body"   | "direct"         | "   "           | [:]                                    | HttpStatus.BAD_REQUEST
+        "unknown token"           | "POST + header" | "direct"         | "unknown-token" | [:]                                    | HttpStatus.NOT_FOUND
+        "raw signup UUID"         | "POST + body"   | "rawUuid"        | null            | [:]                                    | HttpStatus.NOT_FOUND
+        "soft-deleted project"    | "GET + header"  | "deletedProject" | null            | [:]                                    | HttpStatus.NOT_FOUND
+        "DRAFT project"           | "POST + header" | "hidden"         | null            | [projectStatus: ProjectStatus.DRAFT]   | HttpStatus.NOT_FOUND
+        "PENDING project"         | "POST + body"   | "hidden"         | null            | [projectStatus: ProjectStatus.PENDING] | HttpStatus.NOT_FOUND
+        "private organization"    | "GET + query"   | "hidden"         | null            | [orgMode: "private"]                   | HttpStatus.NOT_FOUND
+        "unverified organization" | "GET + header"  | "hidden"         | null            | [orgMode: "unverified"]                | HttpStatus.NOT_FOUND
+        "suspended organization"  | "POST + header" | "hidden"         | null            | [orgMode: "suspended"]                 | HttpStatus.NOT_FOUND
+        "expired organization"    | "POST + body"   | "hidden"         | null            | [orgMode: "expired"]                   | HttpStatus.NOT_FOUND
     }
 
     @Unroll
@@ -356,13 +580,16 @@ class SignupControllerSpec extends BaseControllerSpec {
         assert shiftSignupRepository.sumActiveGroupSizeBySlotId(slotId) == 2
 
         when: "the guest cancels the signup"
-        HttpResponse<ManagedSignupView> cancelResponse = cancelManagedSignup(initial.managementToken(), viaBody)
+        HttpResponse<ManagedSignupView> cancelResponse = cancelManagedSignupByDelivery(delivery, initial.managementToken())
         ManagedSignupView cancelled = cancelResponse.body()
 
-        then: "200 OK is returned with CANCELLED status, GET /signups/manage reflects it, and capacity drops to 0"
-        ManagedSignupView fetchedAfterCancel = getManagedSignup(initial.managementToken()).body()
+        then: "200 OK is returned with Cache-Control no-store, CANCELLED status, and capacity drops to 0"
+        HttpResponse<ManagedSignupView> fetchedResponse = lookupManagedSignup("POST + header", initial.managementToken())
+        ManagedSignupView fetchedAfterCancel = fetchedResponse.body()
         verifyAll(cancelled) {
             cancelResponse.status == HttpStatus.OK
+            cancelResponse.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            fetchedResponse.header(HttpHeaders.CACHE_CONTROL) == "no-store"
             id() == initial.id()
             status() == SignupStatus.CANCELLED
             cancelledAt() != null
@@ -397,9 +624,7 @@ class SignupControllerSpec extends BaseControllerSpec {
         }
 
         where:
-        delivery          | viaBody
-        "query parameter" | false
-        "JSON body"       | true
+        delivery << ["header", "query parameter", "JSON body"]
     }
 
     def "POST /signups/manage/cancel is idempotent when called on an already cancelled signup"() {
@@ -412,13 +637,15 @@ class SignupControllerSpec extends BaseControllerSpec {
         ])
 
         when: "the guest cancels twice with the same token"
-        HttpResponse<ManagedSignupView> first = cancelManagedSignup(created.managementToken())
-        HttpResponse<ManagedSignupView> second = cancelManagedSignup(created.managementToken(), true)
+        HttpResponse<ManagedSignupView> first = cancelManagedSignupByDelivery("header", created.managementToken())
+        HttpResponse<ManagedSignupView> second = cancelManagedSignupByDelivery("JSON body", created.managementToken())
 
         then: "both calls return 200 OK with CANCELLED status and matching cancelledAt timestamp"
         verifyAll {
             first.status == HttpStatus.OK
             second.status == HttpStatus.OK
+            first.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            second.header(HttpHeaders.CACHE_CONTROL) == "no-store"
             first.body().status() == SignupStatus.CANCELLED
             second.body().status() == SignupStatus.CANCELLED
             first.body().cancelledAt() != null
@@ -428,7 +655,7 @@ class SignupControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "POST /signups/manage/cancel rejects #scenario with #expectedStatus"() {
+    def "POST /signups/manage/cancel via #delivery rejects #scenario with #expectedStatus"() {
         given: "a signup or token matching the negative scenario"
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
         String tokenToUse = null
@@ -494,29 +721,32 @@ class SignupControllerSpec extends BaseControllerSpec {
         }
 
         when: "attempting to cancel"
-        cancelManagedSignup(tokenToUse, viaBody)
+        cancelManagedSignupByDelivery(delivery, tokenToUse)
 
-        then: "the expected HTTP error status is returned"
+        then: "the expected HTTP error status is returned with Cache-Control no-store"
         def ex = thrown(HttpClientResponseException)
-        ex.status == expectedStatus
+        verifyAll {
+            ex.status == expectedStatus
+            ex.response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
 
         where:
-        scenario                         | setupMode             | viaBody | fixtureOpts                            | expectedStatus
-        "ATTENDED signup"                | "attended"            | false   | [:]                                    | HttpStatus.CONFLICT
-        "NO_SHOW signup"                 | "noShow"              | true    | [:]                                    | HttpStatus.CONFLICT
-        "past shift endTime"             | "pastShift"           | false   | [:]                                    | HttpStatus.BAD_REQUEST
-        "past shift with future slot"    | "pastShiftFutureSlot" | false   | [:]                                    | HttpStatus.BAD_REQUEST
-        "past slot endTime"              | "pastSlot"            | true    | [:]                                    | HttpStatus.BAD_REQUEST
-        "missing token"                  | "missingToken"        | true    | [:]                                    | HttpStatus.BAD_REQUEST
-        "blank token"                    | "blankToken"          | false   | [:]                                    | HttpStatus.BAD_REQUEST
-        "unknown token"                  | "unknownToken"        | false   | [:]                                    | HttpStatus.NOT_FOUND
-        "soft-deleted project"           | "deletedProject"      | true    | [:]                                    | HttpStatus.NOT_FOUND
-        "DRAFT project"                  | "hidden"              | false   | [projectStatus: ProjectStatus.DRAFT]   | HttpStatus.NOT_FOUND
-        "PENDING project"                | "hidden"              | true    | [projectStatus: ProjectStatus.PENDING] | HttpStatus.NOT_FOUND
-        "private organization"           | "hidden"              | false   | [orgMode: "private"]                   | HttpStatus.NOT_FOUND
-        "unverified organization"        | "hidden"              | true    | [orgMode: "unverified"]                | HttpStatus.NOT_FOUND
-        "suspended organization"         | "hidden"              | false   | [orgMode: "suspended"]                 | HttpStatus.NOT_FOUND
-        "expired organization"           | "hidden"              | true    | [orgMode: "expired"]                   | HttpStatus.NOT_FOUND
+        scenario                      | setupMode             | delivery          | fixtureOpts                            | expectedStatus
+        "ATTENDED signup"             | "attended"            | "query parameter" | [:]                                    | HttpStatus.CONFLICT
+        "NO_SHOW signup"              | "noShow"              | "JSON body"       | [:]                                    | HttpStatus.CONFLICT
+        "past shift endTime"          | "pastShift"           | "header"          | [:]                                    | HttpStatus.BAD_REQUEST
+        "past shift with future slot" | "pastShiftFutureSlot" | "query parameter" | [:]                                    | HttpStatus.BAD_REQUEST
+        "past slot endTime"           | "pastSlot"            | "JSON body"       | [:]                                    | HttpStatus.BAD_REQUEST
+        "missing token"               | "missingToken"        | "header"          | [:]                                    | HttpStatus.BAD_REQUEST
+        "blank token"                 | "blankToken"          | "query parameter" | [:]                                    | HttpStatus.BAD_REQUEST
+        "unknown token"               | "unknownToken"        | "header"          | [:]                                    | HttpStatus.NOT_FOUND
+        "soft-deleted project"        | "deletedProject"      | "JSON body"       | [:]                                    | HttpStatus.NOT_FOUND
+        "DRAFT project"               | "hidden"              | "query parameter" | [projectStatus: ProjectStatus.DRAFT]   | HttpStatus.NOT_FOUND
+        "PENDING project"             | "hidden"              | "JSON body"       | [projectStatus: ProjectStatus.PENDING] | HttpStatus.NOT_FOUND
+        "private organization"        | "hidden"              | "header"          | [orgMode: "private"]                   | HttpStatus.NOT_FOUND
+        "unverified organization"     | "hidden"              | "JSON body"       | [orgMode: "unverified"]                | HttpStatus.NOT_FOUND
+        "suspended organization"      | "hidden"              | "query parameter" | [orgMode: "suspended"]                 | HttpStatus.NOT_FOUND
+        "expired organization"        | "hidden"              | "header"          | [orgMode: "expired"]                   | HttpStatus.NOT_FOUND
     }
 
     def "concurrent cancel requests with the same token all return 200 OK with the same cancelledAt"() {

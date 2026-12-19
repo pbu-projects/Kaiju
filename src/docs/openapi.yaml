@@ -1734,14 +1734,23 @@ paths:
     get:
       summary: Looks up a guest signup and its shift details using its private management
         token.
-      description: Looks up a guest signup and its shift details using its private
-        management token. Throws 400 BAD_REQUEST if the token is missing or blank.
-        Throws 404 NOT_FOUND if no active project signup matches the token.
+      description: "Looks up a guest signup and its shift details using its private\
+        \ management token. Accepts the token from the `X-Signup-Management-Token`\
+        \ header first, or from the `token` query parameter. Throws 400 BAD_REQUEST\
+        \ if the token is missing, blank, or longer than 256 characters. Throws 404\
+        \ NOT_FOUND if no active project signup matches the token."
       operationId: getManagedSignup
       parameters:
+      - name: X-Signup-Management-Token
+        in: header
+        description: optional management token from the `X-Signup-Management-Token`
+          header
+        schema:
+          type: string
+          nullable: true
       - name: token
         in: query
-        description: the private management token
+        description: optional management token from the query string
         explode: false
         schema:
           type: string
@@ -1753,17 +1762,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ManagedSignupView"
+    post:
+      summary: Looks up a guest signup and its shift details without placing the private
+        token in the URL.
+      description: "Looks up a guest signup and its shift details without placing\
+        \ the private token in the URL. Accepts the token from the `X-Signup-Management-Token`\
+        \ header first, or from the JSON request body. Throws 400 BAD_REQUEST if the\
+        \ token is missing, blank, or longer than 256 characters. Throws 404 NOT_FOUND\
+        \ if no active project signup matches the token."
+      operationId: lookupManagedSignup
+      parameters:
+      - name: X-Signup-Management-Token
+        in: header
+        description: optional management token from the `X-Signup-Management-Token`
+          header
+        schema:
+          type: string
+          nullable: true
+      requestBody:
+        description: optional request body holding the management token
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManageSignupRequest"
+      responses:
+        "200":
+          description: the signup and shift details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedSignupView"
   /signups/manage/cancel:
     post:
       summary: Cancels a guest signup using its private management token.
-      description: Cancels a guest signup using its private management token. Accepts
-        the token as a query parameter or in the request body. Calling cancel again
-        on an already cancelled signup returns the cancelled signup without error.
-        Throws 400 BAD_REQUEST if the token is missing or the shift or slot has already
-        ended. Throws 404 NOT_FOUND if no active project signup matches the token.
-        Throws 409 CONFLICT if the signup status cannot be cancelled.
+      description: "Cancels a guest signup using its private management token. Accepts\
+        \ the token from the `X-Signup-Management-Token` header first, then the `token`\
+        \ query parameter, and finally the JSON request body. Calling cancel again\
+        \ on an already cancelled signup returns the cancelled signup without error.\
+        \ Throws 400 BAD_REQUEST if the token is missing, blank, longer than 256 characters,\
+        \ or the shift or slot has already ended. Throws 404 NOT_FOUND if no active\
+        \ project signup matches the token. Throws 409 CONFLICT if the signup status\
+        \ cannot be cancelled."
       operationId: cancelManagedSignup
       parameters:
+      - name: X-Signup-Management-Token
+        in: header
+        description: optional management token from the `X-Signup-Management-Token`
+          header
+        schema:
+          type: string
+          nullable: true
       - name: token
         in: query
         description: optional management token from the query string
@@ -3259,6 +3307,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShiftSlotView"
+    ManageSignupRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          nullable: true
+      description: Request body for looking up a guest signup using its private management
+        token.
     ManagedSignupView:
       required:
       - createdAt

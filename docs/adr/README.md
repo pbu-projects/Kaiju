@@ -18,3 +18,4 @@ We follow the [Architecture Decision Record (ADR)](https://adr.github.io/) forma
 
 - [0001: Package by Feature for New Code](0001-package-by-feature-for-new-code.md) - Superseded by ADR 0002. Kept existing layered packages in place while organizing new features by what they do.
 - [0002: Restructure Existing Packages by Feature](0002-restructure-existing-packages-by-feature.md) - Organize all features by what they do and retire the old layered packages.
+- [0003: In-Memory Signup Rate Limiting](0003-in-memory-signup-rate-limiting.md) - Use a bounded in-memory rate limiter per IP for public signup routes, and move to a shared store before scaling past one replica.

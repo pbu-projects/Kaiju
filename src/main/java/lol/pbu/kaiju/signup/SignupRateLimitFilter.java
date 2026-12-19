@@ -114,7 +114,8 @@ public class SignupRateLimitFilter implements HttpServerFilter {
         if (method == HttpMethod.POST && BOOKING_PATH_PATTERN.matcher(path).matches()) {
             return RateLimitBucket.BOOKING;
         }
-        if (((method == HttpMethod.GET || method == HttpMethod.HEAD) && MANAGE_PATH.equals(path))
+        if (((method == HttpMethod.GET || method == HttpMethod.HEAD || method == HttpMethod.POST)
+                && MANAGE_PATH.equals(path))
                 || (method == HttpMethod.POST && MANAGE_CANCEL_PATH.equals(path))) {
             return RateLimitBucket.MANAGE;
         }
@@ -153,12 +154,12 @@ public class SignupRateLimitFilter implements HttpServerFilter {
 
     @Nullable
     private String resolveForwardedIp(HttpRequest<?> request) {
+        int proxyHops = properties.trustedProxyCount();
         List<@Nullable String> hops = request.getHeaders().getAll(HEADER_X_FORWARDED_FOR).stream()
                 .flatMap(header -> Arrays.stream(header.split(",", -1)))
                 .map(String::trim)
                 .map(SignupRateLimitFilter::parseIpLiteral)
                 .toList();
-        int proxyHops = Math.max(1, properties.trustedProxyCount());
         if (hops.size() < proxyHops) {
             return null;
         }

@@ -10,22 +10,13 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.MutableHttpResponse
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.filter.ServerFilterChain
-import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
-import jakarta.inject.Inject
-import lol.pbu.kaiju.fixtures.BaseControllerSpec
-import lol.pbu.kaiju.organization.Organization
-import lol.pbu.kaiju.project.Project
-import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.shift.Shift
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
 import spock.lang.Unroll
 
-import java.time.OffsetDateTime
-import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -34,116 +25,7 @@ import java.util.function.LongSupplier
 @Property(name = "kaiju.signup.rate-limit.booking-max-requests", value = "2")
 @Property(name = "kaiju.signup.rate-limit.manage-max-requests", value = "2")
 @MicronautTest(transactional = false)
-class SignupRateLimitControllerSpec extends BaseControllerSpec {
-
-    private static final String RATE_LIMIT_MESSAGE = "Too many requests. Please try again later."
-
-    @Inject
-    SignupRateLimitFilter signupRateLimitFilter
-
-    @Inject
-    ShiftSignupRepository shiftSignupRepository
-
-    @Inject
-    ManagementTokenService managementTokenService
-
-    def setup() {
-        signupRateLimitFilter.reset()
-    }
-
-    private Shift createPublicShift() {
-        Organization org = dataBuilder.organization()
-                .withName("Rate Limit Org ${UUID.randomUUID().toString().take(8)}")
-                .asPublic()
-                .verified()
-                .persist()
-        Project project = dataBuilder.project()
-                .forOrg(org)
-                .withTitle("Rate Limit Project ${UUID.randomUUID().toString().take(8)}")
-                .withDescription("Project for signup rate limit tests.")
-                .withStatus(ProjectStatus.ACTIVE)
-                .persist()
-        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
-        return dataBuilder.shift()
-                .forProject(project)
-                .asVirtual()
-                .withTimes(start, start.plusHours(3))
-                .withCapacity(10)
-                .persist()
-    }
-
-    private String insertGuestSignup(Shift shift) {
-        String rawToken = managementTokenService.generateToken()
-        String tokenHash = managementTokenService.hashToken(rawToken)
-        ShiftSignup signup = shiftSignupRepository.save(ShiftSignup.forGuest(
-                shift,
-                null,
-                "Rate Limit Guest",
-                "guest-${UUID.randomUUID().toString().take(6)}@example.com",
-                1,
-                null,
-                tokenHash
-        ))
-        dataBuilder.trackShiftSignup(signup.id())
-        return rawToken
-    }
-
-    private HttpResponse<ShiftSignupView> postGuestSignup(
-            UUID shiftId,
-            String email,
-            String forwardedFor = null,
-            String pathSuffix = ""
-    ) {
-        def request = HttpRequest.POST("/shifts/${shiftId}/signups${pathSuffix}", [
-                guestName : "Guest Volunteer",
-                guestEmail: email,
-                groupSize : 1
-        ])
-        if (forwardedFor != null) {
-            request.header("X-Forwarded-For", forwardedFor)
-        }
-        HttpResponse<ShiftSignupView> response = client.exchange(request, ShiftSignupView)
-        if (response.body()?.id() != null) {
-            dataBuilder.trackShiftSignup(response.body().id())
-        }
-        return response
-    }
-
-    private HttpResponse<ManagedSignupView> getManagedSignup(
-            String token,
-            String forwardedFor = null,
-            String pathSuffix = ""
-    ) {
-        String uri = UriBuilder.of("/signups/manage${pathSuffix}").queryParam("token", token).build().toString()
-        def request = HttpRequest.GET(uri)
-        if (forwardedFor != null) {
-            request.header("X-Forwarded-For", forwardedFor)
-        }
-        return client.exchange(request, ManagedSignupView)
-    }
-
-    private HttpResponse<String> headManagedSignup(String token) {
-        String uri = UriBuilder.of("/signups/manage").queryParam("token", token).build().toString()
-        return client.exchange(HttpRequest.HEAD(uri), String)
-    }
-
-    private HttpResponse<ManagedSignupView> cancelManagedSignup(String token, String pathSuffix = "") {
-        String uri = UriBuilder.of("/signups/manage/cancel${pathSuffix}").queryParam("token", token).build().toString()
-        return client.exchange(HttpRequest.POST(uri, null), ManagedSignupView)
-    }
-
-    private void verifyRateLimitResponse(HttpClientResponseException ex, boolean expectBody = true) {
-        String retryAfter = ex.response.header(HttpHeaders.RETRY_AFTER)
-        RateLimitError errorBody = expectBody ? ex.response.getBody(RateLimitError).orElse(null) : null
-        verifyAll {
-            ex.status == HttpStatus.TOO_MANY_REQUESTS
-            retryAfter != null
-            !retryAfter.isBlank()
-            Integer.parseInt(retryAfter) >= 1
-            !expectBody || errorBody != null
-            !expectBody || errorBody?.message() == RATE_LIMIT_MESSAGE
-        }
-    }
+class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
 
     private static MutableHttpResponse<?> awaitFilterResponse(Publisher<MutableHttpResponse<?>> publisher) {
         CompletableFuture<MutableHttpResponse<?>> future = new CompletableFuture<>()
@@ -485,10 +367,14 @@ class SignupRateLimitControllerSpec extends BaseControllerSpec {
             getManagedSignup(token)
             getManagedSignup(token)
             getManagedSignup(token, null, "/")
+        } else if (action == "postSlash") {
+            postManagedSignup(token)
+            postManagedSignup(token)
+            postManagedSignup(token, null, "/")
         } else if (action == "cancelSlash") {
             getManagedSignup(token)
             getManagedSignup(token)
-            cancelManagedSignup(token, "/")
+            cancelManagedSignup(token, null, "/")
         } else {
             headManagedSignup(token)
             headManagedSignup(token)
@@ -501,8 +387,9 @@ class SignupRateLimitControllerSpec extends BaseControllerSpec {
 
         where:
         label                          | bucket    | action
-        "POST /shifts/{id}/signups/"   | "booking" | "postSlash"
+        "POST /shifts/{id}/signups/"   | "booking" | "postBookingSlash"
         "GET /signups/manage/"         | "manage"  | "getSlash"
+        "POST /signups/manage/"        | "manage"  | "postSlash"
         "POST /signups/manage/cancel/" | "manage"  | "cancelSlash"
         "HEAD /signups/manage"         | "manage"  | "head"
     }

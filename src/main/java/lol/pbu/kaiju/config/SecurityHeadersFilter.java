@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.config;
 
 import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.http.HttpHeaders;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MutableHttpHeaders;
 import io.micronaut.http.MutableHttpResponse;
@@ -16,7 +17,8 @@ import org.reactivestreams.Publisher;
  * <p>Sets {@code X-Content-Type-Options}, {@code X-Frame-Options}, {@code Referrer-Policy}, and a
  * <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">Content-Security-Policy</a>
  * that only allows scripts, styles, fonts, images, and API calls from our own
- * site and the trusted map and font hosts we use.
+ * site and the trusted map and font hosts we use. Also sets {@code Cache-Control: no-store} on
+ * guest signup management routes so proxies do not store personal details.
  */
 @Filter(Filter.MATCH_ALL_PATTERN)
 public class SecurityHeadersFilter implements HttpServerFilter {
@@ -29,6 +31,9 @@ public class SecurityHeadersFilter implements HttpServerFilter {
     private static final String VALUE_NOSNIFF = "nosniff";
     private static final String VALUE_DENY = "DENY";
     private static final String VALUE_REFERRER_POLICY = "strict-origin-when-cross-origin";
+    private static final String VALUE_NO_STORE = "no-store";
+    private static final String SIGNUPS_MANAGE_PATH = "/signups/manage";
+    private static final String SIGNUPS_MANAGE_PREFIX = "/signups/manage/";
     private static final String VALUE_CSP = "default-src 'self'; "
             + "script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js; "
             + "style-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css https://fonts.googleapis.com; "
@@ -46,12 +51,17 @@ public class SecurityHeadersFilter implements HttpServerFilter {
 
     @Override
     public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+        String path = request.getPath();
+        boolean isGuestManagePath = SIGNUPS_MANAGE_PATH.equals(path) || path.startsWith(SIGNUPS_MANAGE_PREFIX);
         return Publishers.map(chain.proceed(request), response -> {
             MutableHttpHeaders headers = response.getHeaders();
             headers.set(HEADER_X_CONTENT_TYPE_OPTIONS, VALUE_NOSNIFF);
             headers.set(HEADER_X_FRAME_OPTIONS, VALUE_DENY);
             headers.set(HEADER_REFERRER_POLICY, VALUE_REFERRER_POLICY);
             headers.set(HEADER_CONTENT_SECURITY_POLICY, VALUE_CSP);
+            if (isGuestManagePath) {
+                headers.set(HttpHeaders.CACHE_CONTROL, VALUE_NO_STORE);
+            }
             return response;
         });
     }

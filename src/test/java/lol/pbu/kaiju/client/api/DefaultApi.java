@@ -52,6 +52,7 @@ import lol.pbu.kaiju.client.model.IngestBoundaryRequest;
 import lol.pbu.kaiju.client.model.IngestBoundaryResponse;
 import java.time.LocalDate;
 import lol.pbu.kaiju.client.model.Location;
+import lol.pbu.kaiju.client.model.ManageSignupRequest;
 import lol.pbu.kaiju.client.model.ManagedSignupView;
 import lol.pbu.kaiju.client.model.Organization;
 import lol.pbu.kaiju.client.model.OrganizationAuditLog;
@@ -256,8 +257,9 @@ public interface DefaultApi {
 
     /**
      * {@summary Cancels a guest signup using its private management token.}
-     * Cancels a guest signup using its private management token. Accepts the token as a query parameter or in the request body. Calling cancel again on an already cancelled signup returns the cancelled signup without error. Throws 400 BAD_REQUEST if the token is missing or the shift or slot has already ended. Throws 404 NOT_FOUND if no active project signup matches the token. Throws 409 CONFLICT if the signup status cannot be cancelled.
+     * Cancels a guest signup using its private management token. Accepts the token from the `X-Signup-Management-Token` header first, then the `token` query parameter, and finally the JSON request body. Calling cancel again on an already cancelled signup returns the cancelled signup without error. Throws 400 BAD_REQUEST if the token is missing, blank, longer than 256 characters, or the shift or slot has already ended. Throws 404 NOT_FOUND if no active project signup matches the token. Throws 409 CONFLICT if the signup status cannot be cancelled.
      *
+     * @param xsignupManagementToken optional management token from the `X-Signup-Management-Token` header (optional)
      * @param token optional management token from the query string (optional)
      * @param cancelSignupRequest optional request body holding the management token (optional)
      *
@@ -265,6 +267,7 @@ public interface DefaultApi {
      */
     @Post("/signups/manage/cancel")
     ManagedSignupView cancelManagedSignup(
+        @Header("X-Signup-Management-Token") @Nullable String xsignupManagementToken,
         @QueryValue("token") @Nullable String token,
         @Body @Nullable @Valid CancelSignupRequest cancelSignupRequest
     );
@@ -548,14 +551,16 @@ public interface DefaultApi {
 
     /**
      * {@summary Looks up a guest signup and its shift details using its private management token.}
-     * Looks up a guest signup and its shift details using its private management token. Throws 400 BAD_REQUEST if the token is missing or blank. Throws 404 NOT_FOUND if no active project signup matches the token.
+     * Looks up a guest signup and its shift details using its private management token. Accepts the token from the `X-Signup-Management-Token` header first, or from the `token` query parameter. Throws 400 BAD_REQUEST if the token is missing, blank, or longer than 256 characters. Throws 404 NOT_FOUND if no active project signup matches the token.
      *
-     * @param token the private management token (optional)
+     * @param xsignupManagementToken optional management token from the `X-Signup-Management-Token` header (optional)
+     * @param token optional management token from the query string (optional)
      *
      * @return the signup and shift details (status code 200)
      */
     @Get("/signups/manage")
     ManagedSignupView getManagedSignup(
+        @Header("X-Signup-Management-Token") @Nullable String xsignupManagementToken,
         @QueryValue("token") @Nullable String token
     );
 
@@ -886,6 +891,21 @@ public interface DefaultApi {
     IngestBoundaryResponse ingestBoundary(
         @PathVariable("id") @NotNull UUID id,
         @Body @NotNull @Valid IngestBoundaryRequest ingestBoundaryRequest
+    );
+
+    /**
+     * {@summary Looks up a guest signup and its shift details without placing the private token in the URL.}
+     * Looks up a guest signup and its shift details without placing the private token in the URL. Accepts the token from the `X-Signup-Management-Token` header first, or from the JSON request body. Throws 400 BAD_REQUEST if the token is missing, blank, or longer than 256 characters. Throws 404 NOT_FOUND if no active project signup matches the token.
+     *
+     * @param xsignupManagementToken optional management token from the `X-Signup-Management-Token` header (optional)
+     * @param manageSignupRequest optional request body holding the management token (optional)
+     *
+     * @return the signup and shift details (status code 200)
+     */
+    @Post("/signups/manage")
+    ManagedSignupView lookupManagedSignup(
+        @Header("X-Signup-Management-Token") @Nullable String xsignupManagementToken,
+        @Body @Nullable @Valid ManageSignupRequest manageSignupRequest
     );
 
     /**
