@@ -7,7 +7,7 @@ import spock.lang.Unroll
 
 class PublicUrlsSpec extends Specification {
 
-    private static final String ERROR_MESSAGE = "URL must be a valid public http or https URL"
+    private static final String ERROR_MESSAGE = "URL must be a valid public https URL"
 
     @Unroll
     def "normalizes valid public URLs for #scenario"() {
@@ -21,12 +21,11 @@ class PublicUrlsSpec extends Specification {
         scenario                     | rawUrl                                                    || expected
         "null value"                 | null                                                      || null
         "blank spaces"               | "   "                                                     || null
-        "plain http URL"             | "http://example.org/logo.png"                             || "http://example.org/logo.png"
         "https with port and query"  | "https://cdn.example.org:8443/path/Logo.png?size=lg&v=2"  || "https://cdn.example.org:8443/path/Logo.png?size=lg&v=2"
         "punycode domain"            | "https://xn--mnchen-3ya.de/logo.png"                      || "https://xn--mnchen-3ya.de/logo.png"
         "trailing dot FQDN"          | "https://example.org./logo.png"                           || "https://example.org./logo.png"
         "uppercase scheme and path"  | "HTTPS://Example.org/Logo.PNG"                            || "https://Example.org/Logo.PNG"
-        "padded whitespace"          | "  HTTP://Example.org/Logo.PNG  "                         || "http://Example.org/Logo.PNG"
+        "padded uppercase https"     | "  HTTPS://Example.org/Logo.PNG  "                        || "https://Example.org/Logo.PNG"
     }
 
     @Unroll
@@ -84,26 +83,28 @@ class PublicUrlsSpec extends Specification {
                         [label: "logoUrl", maxLength: 500]
                 ],
                 [
+                        [label: "plain http scheme", url: "http://example.org/logo.png"],
+                        [label: "uppercase http scheme", url: "HTTP://Example.org/Logo.PNG"],
                         [label: "relative path", url: "/logo.png"],
                         [label: "javascript scheme", url: "javascript:alert(1)"],
                         [label: "data scheme", url: "data:image/png;base64,AAAA"],
                         [label: "ftp scheme", url: "ftp://example.org/logo.png"],
                         [label: "userinfo credentials", url: "https://user:pass@example.org/logo.png"],
-                        [label: "localhost", url: "http://localhost/logo.png"],
-                        [label: "localhost trailing dot", url: "http://localhost./logo.png"],
-                        [label: "subdomain localhost", url: "http://sub.localhost/logo.png"],
+                        [label: "localhost", url: "https://localhost/logo.png"],
+                        [label: "localhost trailing dot", url: "https://localhost./logo.png"],
+                        [label: "subdomain localhost", url: "https://sub.localhost/logo.png"],
                         [label: "local domain", url: "https://foo.local/logo.png"],
                         [label: "internal domain", url: "https://app.internal/logo.png"],
                         [label: "single-label host", url: "https://intranet/logo.png"],
-                        [label: "loopback IPv4", url: "http://127.0.0.1/logo.png"],
-                        [label: "private 10/8 IPv4", url: "http://10.0.0.1/logo.png"],
-                        [label: "private 172.16/12 IPv4", url: "http://172.16.0.1/logo.png"],
-                        [label: "private 192.168/16 IPv4", url: "http://192.168.1.1/logo.png"],
-                        [label: "link-local metadata IPv4", url: "http://169.254.169.254/latest/meta-data/"],
-                        [label: "CGNAT IPv4", url: "http://100.64.0.1/logo.png"],
-                        [label: "loopback IPv6", url: "http://[::1]/logo.png"],
-                        [label: "IPv4-mapped loopback IPv6", url: "http://[::ffff:127.0.0.1]/logo.png"],
-                        [label: "ULA IPv6", url: "http://[fc00::1]/logo.png"],
+                        [label: "loopback IPv4", url: "https://127.0.0.1/logo.png"],
+                        [label: "private 10/8 IPv4", url: "https://10.0.0.1/logo.png"],
+                        [label: "private 172.16/12 IPv4", url: "https://172.16.0.1/logo.png"],
+                        [label: "private 192.168/16 IPv4", url: "https://192.168.1.1/logo.png"],
+                        [label: "link-local metadata IPv4", url: "https://169.254.169.254/latest/meta-data/"],
+                        [label: "CGNAT IPv4", url: "https://100.64.0.1/logo.png"],
+                        [label: "loopback IPv6", url: "https://[::1]/logo.png"],
+                        [label: "IPv4-mapped loopback IPv6", url: "https://[::ffff:127.0.0.1]/logo.png"],
+                        [label: "ULA IPv6", url: "https://[fc00::1]/logo.png"],
                         [label: "malformed URI", url: "https://bad host.org/logo.png"]
                 ]
         ].combinations()

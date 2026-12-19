@@ -18,12 +18,12 @@ public record UpdateOrganizationRequest(
 
         @Nullable
         @Size(min = 1, max = 255, message = "Organization website URL must be between 1 and 255 characters.")
-        @Pattern(regexp = "(?i)^https?://.+", message = "Organization website URL must start with http:// or https://.")
+        @Pattern(regexp = "(?i)^https://.+", message = "Organization website URL must start with https://.")
         String websiteUrl,
 
         @Nullable
         @Size(max = 500, message = "Logo URL must be at most 500 characters.")
-        @Pattern(regexp = "(?i)^https?://.+", message = "Logo URL must start with http:// or https://.")
+        @Pattern(regexp = "(?i)^https://.+", message = "Logo URL must start with https://.")
         String logoUrl,
 
         @Nullable

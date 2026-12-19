@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Validates and normalizes public HTTP and HTTPS URLs.
+ * Validates and normalizes public HTTPS URLs.
  */
 public final class PublicUrls {
 
@@ -41,7 +41,7 @@ public final class PublicUrls {
         }
         String scheme = parsed.getScheme();
         if (scheme == null
-                || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
+                || !scheme.equalsIgnoreCase("https")
                 || parsed.getRawUserInfo() != null
                 || !isAllowedPublicHost(parsed.getHost())) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, errorMessage);

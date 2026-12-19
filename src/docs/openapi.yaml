@@ -2428,17 +2428,17 @@ components:
         websiteUrl:
           maxLength: 255
           minLength: 1
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Organization website URL must start with http:// or https://.
+          x-pattern-message: Organization website URL must start with https://.
           x-size-message: Organization website URL must be between 1 and 255 characters.
         logoUrl:
           maxLength: 500
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Logo URL must start with http:// or https://.
+          x-pattern-message: Logo URL must start with https://.
           x-size-message: Logo URL must be at most 500 characters.
         parentId:
           type: string
@@ -2514,10 +2514,10 @@ components:
           x-not-null-message: Project boundaries are required.
         imageUrl:
           maxLength: 500
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Project image URL must start with http:// or https://.
+          x-pattern-message: Project image URL must start with https://.
           x-size-message: Project image URL must be at most 500 characters.
         slug:
           maxLength: 200
@@ -3972,10 +3972,10 @@ components:
             $ref: "#/components/schemas/Boundary"
         imageUrl:
           maxLength: 500
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Project image URL must start with http:// or https://.
+          x-pattern-message: Project image URL must start with https://.
           x-size-message: Project image URL must be at most 500 characters.
         slug:
           maxLength: 200
@@ -5215,17 +5215,17 @@ components:
         websiteUrl:
           maxLength: 255
           minLength: 1
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Organization website URL must start with http:// or https://.
+          x-pattern-message: Organization website URL must start with https://.
           x-size-message: Organization website URL must be between 1 and 255 characters.
         logoUrl:
           maxLength: 500
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Logo URL must start with http:// or https://.
+          x-pattern-message: Logo URL must start with https://.
           x-size-message: Logo URL must be at most 500 characters.
         parentId:
           type: string
@@ -5286,10 +5286,10 @@ components:
           x-not-null-message: Project boundaries are required.
         imageUrl:
           maxLength: 500
-          pattern: (?i)^https?://.+
+          pattern: (?i)^https://.+
           type: string
           nullable: true
-          x-pattern-message: Project image URL must start with http:// or https://.
+          x-pattern-message: Project image URL must start with https://.
           x-size-message: Project image URL must be at most 500 characters.
         slug:
           maxLength: 200

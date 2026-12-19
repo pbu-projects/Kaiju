@@ -54,14 +54,14 @@ public class UpdateOrganizationRequest {
     private Boolean isPublic;
 
     @Nullable
-    @Pattern(regexp = "(?i)^https?://.+", message = "Organization website URL must start with http:// or https://.")
+    @Pattern(regexp = "(?i)^https://.+", message = "Organization website URL must start with https://.")
     @Size(min = 1, max = 255, message = "Organization website URL must be between 1 and 255 characters.")
     @JsonProperty(JSON_PROPERTY_WEBSITE_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String websiteUrl;
 
     @Nullable
-    @Pattern(regexp = "(?i)^https?://.+", message = "Logo URL must start with http:// or https://.")
+    @Pattern(regexp = "(?i)^https://.+", message = "Logo URL must start with https://.")
     @Size(max = 500, message = "Logo URL must be at most 500 characters.")
     @JsonProperty(JSON_PROPERTY_LOGO_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)

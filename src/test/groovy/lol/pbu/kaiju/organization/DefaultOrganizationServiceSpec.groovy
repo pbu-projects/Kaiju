@@ -161,7 +161,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 Organization.forUpdate(
                         created.id(),
                         "Normalized URLs Org",
-                        "  HTTP://Updated.Example.Org  ",
+                        "  HTTPS://Updated.Example.Org  ",
                         "   ",
                         null,
                         true
@@ -171,7 +171,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         then: "websiteUrl is normalized and logoUrl is cleared to null"
         verifyAll(updated) {
-            websiteUrl() == "http://Updated.Example.Org"
+            websiteUrl() == "https://Updated.Example.Org"
             logoUrl() == null
         }
     }
@@ -217,14 +217,16 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 ["create", "update"],
                 ["logoUrl", "websiteUrl"],
                 [
+                        [label: "plain http scheme", url: "http://example.org/logo.png"],
+                        [label: "uppercase http scheme", url: "HTTP://Example.org/logo.png"],
                         [label: "relative path", url: "/logo.png"],
                         [label: "javascript scheme", url: "javascript:alert(1)"],
                         [label: "ftp scheme", url: "ftp://example.org/logo.png"],
                         [label: "userinfo", url: "https://user:pass@example.org/logo.png"],
-                        [label: "localhost", url: "http://localhost/logo.png"],
+                        [label: "localhost", url: "https://localhost/logo.png"],
                         [label: ".local host", url: "https://printer.local/logo.png"],
-                        [label: "private IPv4", url: "http://10.0.0.1/logo.png"],
-                        [label: "loopback IPv6", url: "http://[::1]/logo.png"],
+                        [label: "private IPv4", url: "https://10.0.0.1/logo.png"],
+                        [label: "loopback IPv6", url: "https://[::1]/logo.png"],
                         [label: "over max length", url: null]
                 ]
         ].combinations()

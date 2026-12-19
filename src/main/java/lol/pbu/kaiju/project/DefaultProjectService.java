@@ -43,7 +43,7 @@ import java.util.stream.IntStream;
 public class DefaultProjectService implements ProjectService {
 
     private static final String SLUG_ALREADY_IN_USE = "Project slug is already in use";
-    private static final String INVALID_IMAGE_URL_MESSAGE = "Project image URL must be a valid public http or https URL";
+    private static final String INVALID_IMAGE_URL_MESSAGE = "Project image URL must be a valid public https URL";
     private static final String SQL_STATE_UNIQUE_VIOLATION = PSQLState.UNIQUE_VIOLATION.getState();
     private static final String SLUG_UNIQUE_INDEX = "uq_projects_slug_active";
     private static final int MAX_SLUG_LENGTH = 200;

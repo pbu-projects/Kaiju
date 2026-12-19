@@ -50,7 +50,7 @@ public record UpdateProjectRequest(
 
         @Nullable
         @Size(max = 500, message = "Project image URL must be at most 500 characters.")
-        @Pattern(regexp = "(?i)^https?://.+", message = "Project image URL must start with http:// or https://.")
+        @Pattern(regexp = "(?i)^https://.+", message = "Project image URL must start with https://.")
         String imageUrl,
 
         @Nullable

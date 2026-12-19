@@ -113,7 +113,7 @@ public class CreateProjectRequest {
     private List<@Valid ProjectLocationRequest> locations;
 
     @Nullable
-    @Pattern(regexp = "(?i)^https?://.+", message = "Project image URL must start with http:// or https://.")
+    @Pattern(regexp = "(?i)^https://.+", message = "Project image URL must start with https://.")
     @Size(max = 500, message = "Project image URL must be at most 500 characters.")
     @JsonProperty(JSON_PROPERTY_IMAGE_URL)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)

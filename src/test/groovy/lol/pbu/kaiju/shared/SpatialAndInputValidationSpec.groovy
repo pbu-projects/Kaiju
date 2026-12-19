@@ -617,7 +617,7 @@ class SpatialAndInputValidationSpec extends Specification {
         [requestType, field, badUrl] << [
                 ["CreateOrganizationRequest", "UpdateOrganizationRequest"],
                 ["websiteUrl", "logoUrl"],
-                ["javascript:alert(1)", "ftp://example.org/logo.png", "/relative/path"]
+                ["http://example.org/logo.png", "HTTP://cdn.example.org/Logo.png", "javascript:alert(1)", "ftp://example.org/logo.png", "/relative/path"]
         ].combinations()
     }
 
@@ -628,8 +628,8 @@ class SpatialAndInputValidationSpec extends Specification {
                 ? new CreateOrganizationRequest("Mutual Aid Group", "   ", "   ", null, true)
                 : new UpdateOrganizationRequest("Mutual Aid Group", "   ", "   ", null, true)
         def uppercaseRequest = requestType == "CreateOrganizationRequest"
-                ? new CreateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTP://cdn.example.org/Logo.png  ", null, true)
-                : new UpdateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTP://cdn.example.org/Logo.png  ", null, true)
+                ? new CreateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTPS://cdn.example.org/Logo.png  ", null, true)
+                : new UpdateOrganizationRequest("Mutual Aid Group", "  HTTPS://Example.org  ", "  HTTPS://cdn.example.org/Logo.png  ", null, true)
 
         when:
         def blankViolations = validator.validate(blankRequest)
@@ -642,7 +642,7 @@ class SpatialAndInputValidationSpec extends Specification {
             blankRequest.logoUrl() == null
             uppercaseViolations.isEmpty()
             uppercaseRequest.websiteUrl() == "HTTPS://Example.org"
-            uppercaseRequest.logoUrl() == "HTTP://cdn.example.org/Logo.png"
+            uppercaseRequest.logoUrl() == "HTTPS://cdn.example.org/Logo.png"
         }
 
         where:

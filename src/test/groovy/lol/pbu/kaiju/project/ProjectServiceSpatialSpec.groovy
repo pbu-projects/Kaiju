@@ -653,16 +653,18 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         scenario                         | minAge | maxGroupSize | imageUrl                                       | contributions
         "minAge below zero"              | -1     | 5            | null                                           | null
         "maxGroupSize below one"         | 10     | 0            | null                                           | null
+        "plain http imageUrl"            | null   | null         | "http://example.org/banner.png"                | null
+        "uppercase http imageUrl"        | null   | null         | "HTTP://example.org/banner.png"                | null
         "non-http imageUrl"              | null   | null         | "javascript:alert(1)"                          | null
         "imageUrl without host"          | null   | null         | "https://"                                     | null
         "imageUrl with userinfo"         | null   | null         | "https://user:pass@example.org/banner.png"     | null
-        "imageUrl targeting localhost"   | null   | null         | "http://localhost/banner.png"                  | null
-        "imageUrl targeting 127.0.0.1"   | null   | null         | "http://127.0.0.1/banner.png"                  | null
-        "imageUrl targeting metadata IP" | null   | null         | "http://169.254.169.254/latest/meta-data/"     | null
-        "imageUrl targeting [::1]"       | null   | null         | "http://[::1]/banner.png"                      | null
-        "imageUrl targeting 10.0.0.1"    | null   | null         | "http://10.0.0.1/banner.png"                   | null
-        "imageUrl targeting 172.16.0.1"  | null   | null         | "http://172.16.0.1/banner.png"                 | null
-        "imageUrl targeting 192.168.1.1" | null   | null         | "http://192.168.1.1/banner.png"                | null
+        "imageUrl targeting localhost"   | null   | null         | "https://localhost/banner.png"                 | null
+        "imageUrl targeting 127.0.0.1"   | null   | null         | "https://127.0.0.1/banner.png"                 | null
+        "imageUrl targeting metadata IP" | null   | null         | "https://169.254.169.254/latest/meta-data/"    | null
+        "imageUrl targeting [::1]"       | null   | null         | "https://[::1]/banner.png"                     | null
+        "imageUrl targeting 10.0.0.1"    | null   | null         | "https://10.0.0.1/banner.png"                  | null
+        "imageUrl targeting 172.16.0.1"  | null   | null         | "https://172.16.0.1/banner.png"                | null
+        "imageUrl targeting 192.168.1.1" | null   | null         | "https://192.168.1.1/banner.png"               | null
         "duplicate named contributions"  | null   | null         | null                                           | [
                 ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.ITEM, "Gloves", null),
                 ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.SPOT, "Gloves", null)

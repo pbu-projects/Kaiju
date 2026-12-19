@@ -239,8 +239,8 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         def nonExistentId = UUID.randomUUID()
         def updateRequest = new UpdateOrganizationRequest(
                 "Test Org",
-                "http://localhost/home",
-                "http://127.0.0.1/logo.png",
+                "https://localhost/home",
+                "https://127.0.0.1/logo.png",
                 null,
                 true
         )
@@ -309,14 +309,16 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
                 ["create", "update"],
                 ["logoUrl", "websiteUrl"],
                 [
+                        [label: "plain http scheme", url: "http://example.org/logo.png"],
+                        [label: "uppercase http scheme", url: "HTTP://Example.org/logo.png"],
                         [label: "relative path", url: "/logo.png"],
                         [label: "javascript scheme", url: "javascript:alert(1)"],
                         [label: "ftp scheme", url: "ftp://example.org/logo.png"],
                         [label: "userinfo", url: "https://user:pass@example.org/logo.png"],
-                        [label: "localhost", url: "http://localhost/logo.png"],
+                        [label: "localhost", url: "https://localhost/logo.png"],
                         [label: ".local host", url: "https://printer.local/logo.png"],
-                        [label: "private IPv4", url: "http://10.0.0.1/logo.png"],
-                        [label: "loopback IPv6", url: "http://[::1]/logo.png"],
+                        [label: "private IPv4", url: "https://10.0.0.1/logo.png"],
+                        [label: "loopback IPv6", url: "https://[::1]/logo.png"],
                         [label: "over max length", url: null]
                 ]
         ].combinations()
@@ -501,7 +503,7 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
     def "SECURITY | should return 403 FORBIDDEN when standard user without org admin authority updates organization"() {
         given: "an organization and a standard unauthorized user"
         def org = dataBuilder.organization().withName("Auth Org ${faker.company().name()}").withWebsiteUrl("https://example.com").unverified().persist()
-        def updated = new UpdateOrganizationRequest("Hacked Name", "http://localhost/hacked", "http://127.0.0.1/logo.png", null, true)
+        def updated = new UpdateOrganizationRequest("Hacked Name", "https://localhost/hacked", "https://127.0.0.1/logo.png", null, true)
 
         when: "unauthorized user attempts to update the organization"
         client.exchange(asVolunteer(HttpRequest.PUT("/organizations/${org.id()}", updated), TestPersonas.VICTOR_VOLUNTEER), Organization)

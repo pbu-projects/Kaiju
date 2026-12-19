@@ -25,8 +25,8 @@ import java.util.UUID;
 public class DefaultOrganizationService implements OrganizationService {
 
     private static final String ORGANIZATION_NOT_FOUND = "Organization not found";
-    private static final String INVALID_WEBSITE_URL_MESSAGE = "Organization website URL must be a valid public http or https URL";
-    private static final String INVALID_LOGO_URL_MESSAGE = "Organization logo URL must be a valid public http or https URL";
+    private static final String INVALID_WEBSITE_URL_MESSAGE = "Organization website URL must be a valid public https URL";
+    private static final String INVALID_LOGO_URL_MESSAGE = "Organization logo URL must be a valid public https URL";
     private static final int MAX_WEBSITE_URL_LENGTH = 255;
     private static final int MAX_LOGO_URL_LENGTH = 500;
 
