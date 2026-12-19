@@ -1486,6 +1486,8 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                     exactBoundary.project.id().toString(),
                     slottedSplit.project.id().toString()
             ] as Set
+            !((group3Resp.body().content as List)*.projectId).contains(oneShort.project.id().toString())
+            !((group3Resp.body().content as List)*.projectId).contains(slottedShiftCapTight.project.id().toString())
             (group4Resp.body().content as List)*.projectId.isEmpty()
             !((unfilteredResp.body().content as List)*.projectId).contains(allSlotsEnded.project.id().toString())
             !((day2NoGroupResp.body().content as List)*.projectId).contains(multiDayOtherSlots.project.id().toString())
@@ -1567,6 +1569,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         then: "only the project where the same venue and same shift satisfy all criteria matches"
         verifyAll {
             (locResp.body().content as List)*.projectId == [validSame.project.id().toString()]
+            !((locResp.body().content as List)*.projectId).contains(venueMismatch.project.id().toString())
             (remoteResp.body().content as List)*.projectId == [validSame.project.id().toString()]
             (locOtherDay.body().content as List)*.projectId == [shiftMismatch.project.id().toString()]
         }

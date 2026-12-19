@@ -266,6 +266,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
             """, countQuery = VALID_TIMEZONES_CTE + """
                 SELECT COUNT(DISTINCT p.id)
                 """ + LOCATION_MATCH_FROM_WHERE)
+    @SuppressWarnings("java:S107")
     Page<ProjectSearchCardRow> searchByLocation(
             @TypeDef(type = DataType.OBJECT, converter = JtsPointConverter.class) Point point,
             double radiusMeters,
@@ -324,6 +325,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                 WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE
                 + REMOTE_MATCH_WHERE
                 + SEARCH_FILTERS_WHERE)
+    @SuppressWarnings("java:S107")
     Page<ProjectSearchCardRow> searchRemote(
             @Nullable ContributionType contributionType,
             @Nullable Integer minAge,
