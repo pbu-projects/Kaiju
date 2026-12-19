@@ -37,9 +37,12 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
         ProjectType projectType = (opts.projectType ?: ProjectType.STANDARD) as ProjectType
         boolean withLocation = opts.containsKey("withLocation") ? opts.withLocation as boolean : true
         boolean withUpcomingShift = opts.containsKey("withUpcomingShift") ? opts.withUpcomingShift as boolean : false
+        boolean withOngoingShift = opts.containsKey("withOngoingShift") ? opts.withOngoingShift as boolean : false
         boolean withPastShift = opts.containsKey("withPastShift") ? opts.withPastShift as boolean : false
         boolean isVirtual = opts.containsKey("isVirtual") ? opts.isVirtual as boolean : false
         Integer shiftCapacity = opts.containsKey("shiftCapacity") ? opts.shiftCapacity as Integer : 10
+        String city = (opts.city ?: "Denver") as String
+        String timezone = opts.containsKey("timezone") ? opts.timezone as String : "America/Denver"
 
         def orgBuilder = dataBuilder.organization()
                 .withName("Saved Org ${suffix}")
@@ -53,8 +56,8 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
 
         Location location = withLocation ? dataBuilder.location()
                 .withName(opts.locationName ?: "Saved Site ${suffix}")
-                .withAddress("100 Civic Way", "Denver", "CO", "80202", "US")
-                .withTimezone("America/Denver")
+                .withAddress("100 Civic Way", city, "CO", "80202", "US")
+                .withTimezone(timezone)
                 .persist() : null
 
         def projectBuilder = dataBuilder.project()
@@ -76,11 +79,22 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
 
         Shift shift = null
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
-        if (withUpcomingShift || withPastShift) {
-            OffsetDateTime start = withPastShift ? now.minusDays(2) : now.plusDays(2)
+        if (withUpcomingShift || withOngoingShift || withPastShift) {
+            OffsetDateTime start
+            OffsetDateTime end
+            if (withPastShift) {
+                start = now.minusDays(2)
+                end = start.plusHours(3)
+            } else if (withOngoingShift) {
+                start = now.minusHours(1)
+                end = now.plusHours(2)
+            } else {
+                start = now.plusDays(2)
+                end = start.plusHours(3)
+            }
             def shiftBuilder = dataBuilder.shift()
                     .forProject(project)
-                    .withTimes(start, start.plusHours(3))
+                    .withTimes(start, end)
                     .withCapacity(shiftCapacity)
             if (isVirtual || location == null) {
                 shiftBuilder.asVirtual()
@@ -419,9 +433,15 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
             projectTitle == project.title()
             locationId == (location != null ? location.id().toString() : null)
             locationName == (location != null ? location.name() : null)
+            locationCity == (location != null ? location.city() : null)
+            locationTimezone == (location != null ? location.timezone() : null)
+            nextShiftId == null
             nextShiftStart == null
+            nextShiftEnd == null
             nextShiftCapacity == null
             remainingSpots == null
+            totalLocationCount == (location != null ? 1 : 0)
+            upcomingShiftCount == 0
         }
 
         where:
@@ -442,7 +462,16 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
                 shiftCapacity: 12
         )
         Project project = ctx.project as Project
-        assert ctx.location != null
+        Location location = ctx.location as Location
+        Shift shift = ctx.shift as Shift
+        assert location != null
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(now.plusDays(4), now.plusDays(4).plusHours(2))
+                .withCapacity(8)
+                .persist()
         putSave(project.id(), volunteer)
 
         when: "listing saved projects"
@@ -456,9 +485,59 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
             projectId == project.id().toString()
             locationId == null
             locationName == null
+            locationCity == null
+            locationTimezone == null
+            nextShiftId == shift.id().toString()
             nextShiftStart != null
+            OffsetDateTime.parse(nextShiftEnd as String).toInstant() == shift.endTime().toInstant()
             nextShiftCapacity == 12
             remainingSpots == 12
+            totalLocationCount == 1
+            upcomingShiftCount == 1
+        }
+    }
+
+    def "GET keeps ongoing shift visible on saved project card and excludes ended shift"() {
+        given: "a volunteer who saved a project with an ended shift and an ongoing shift"
+        User volunteer = dataBuilder.user().asVolunteer().persist()
+        Map ctx = createSavedProjectFixture(
+                city: "Aurora",
+                timezone: "America/Denver",
+                withOngoingShift: true,
+                shiftCapacity: 9
+        )
+        Project project = ctx.project as Project
+        Location location = ctx.location as Location
+        Shift ongoingShift = ctx.shift as Shift
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2))
+                .withCapacity(5)
+                .persist()
+        putSave(project.id(), volunteer)
+
+        when: "listing saved projects"
+        HttpResponse<Map> listResponse = getSaved([:], volunteer)
+        Map card = listResponse.body().content[0] as Map
+
+        then: "the ongoing shift is selected and ended shift is not counted"
+        verifyAll(card) {
+            listResponse.status == HttpStatus.OK
+            listResponse.body().totalSize == 1
+            projectId == project.id().toString()
+            locationId == location.id().toString()
+            locationName == location.name()
+            locationCity == "Aurora"
+            locationTimezone == "America/Denver"
+            nextShiftId == ongoingShift.id().toString()
+            nextShiftStart != null
+            OffsetDateTime.parse(nextShiftEnd as String).toInstant() == ongoingShift.endTime().toInstant()
+            nextShiftCapacity == 9
+            remainingSpots == 9
+            totalLocationCount == 1
+            upcomingShiftCount == 1
         }
     }
 
@@ -476,10 +555,12 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
         Location locA = dataBuilder.location()
                 .withName("Alpha Center ${suffix}")
                 .withAddress("100 First St", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
                 .persist()
         Location locB = dataBuilder.location()
                 .withName("Beta Center ${suffix}")
-                .withAddress("200 Second St", "Denver", "CO", "80203", "US")
+                .withAddress("200 Second St", "Chicago", "IL", "60601", "US")
+                .withTimezone("America/Chicago")
                 .persist()
         Project project = dataBuilder.project()
                 .forOrg(org)
@@ -497,11 +578,23 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
                 .persist()
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(locB)
+                .withTimes(now.minusDays(2), now.minusDays(2).plusHours(2))
+                .withCapacity(6)
+                .persist()
         Shift earlierShift = dataBuilder.shift()
                 .forProject(project)
                 .atLocation(locB)
                 .withTimes(now.plusDays(1), now.plusDays(1).plusHours(2))
                 .withCapacity(10)
+                .persist()
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(locB)
+                .withTimes(now.plusDays(2), now.plusDays(2).plusHours(2))
+                .withCapacity(15)
                 .persist()
         dataBuilder.shift()
                 .forProject(project)
@@ -538,9 +631,15 @@ class SavedProjectControllerSpec extends BaseControllerSpec {
             organization.name == org.name()
             locationId == locB.id().toString()
             locationName == locB.name()
+            locationCity == "Chicago"
+            locationTimezone == "America/Chicago"
+            nextShiftId == earlierShift.id().toString()
             nextShiftStart != null
+            OffsetDateTime.parse(nextShiftEnd as String).toInstant() == earlierShift.endTime().toInstant()
             nextShiftCapacity == 10
             remainingSpots == 7
+            totalLocationCount == 2
+            upcomingShiftCount == 2
             minAge == 14
             maxGroupSize == 5
             physicalDemand == "LOW"

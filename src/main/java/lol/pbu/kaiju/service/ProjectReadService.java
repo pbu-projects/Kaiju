@@ -18,11 +18,13 @@ import lol.pbu.kaiju.model.OrganizationSummary;
 import lol.pbu.kaiju.model.ProjectContributionRow;
 import lol.pbu.kaiju.model.ProjectContributionView;
 import lol.pbu.kaiju.model.ProjectDetailView;
+import lol.pbu.kaiju.model.ProjectLocationCount;
 import lol.pbu.kaiju.model.ProjectLocationsView;
 import lol.pbu.kaiju.model.ProjectPageRow;
 import lol.pbu.kaiju.model.ProjectSearchCard;
 import lol.pbu.kaiju.model.ProjectSearchCardRow;
 import lol.pbu.kaiju.model.ProjectSearchFilters;
+import lol.pbu.kaiju.model.ProjectShiftCount;
 import lol.pbu.kaiju.model.ProjectStatus;
 import lol.pbu.kaiju.model.ShiftView;
 import lol.pbu.kaiju.repository.ProjectContributionRepository;
@@ -43,7 +45,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -279,16 +283,61 @@ public class ProjectReadService {
                 .map(ProjectSearchCardRow::nextShiftId)
                 .distinct()
                 .toList();
+        List<UUID> shiftProjectIds = content.stream()
+                .filter(row -> row.nextShiftId() != null)
+                .map(ProjectSearchCardRow::projectId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
 
         Map<UUID, Long> bookedCountsByShiftId = shiftService.getBookedCountsByShiftIds(capacityShiftIds);
         Map<UUID, List<ProjectContributionView>> contributionsByProjectId = fetchContributionsByProjectId(projectIds);
+        Map<UUID, Integer> locationCountsByProjectId = fetchCountMap(
+                projectIds,
+                projectRepository::countLocationsByProjectIds,
+                row -> row.projectId() != null,
+                ProjectLocationCount::projectId,
+                ProjectLocationCount::count
+        );
+        Map<ShiftCountKey, Integer> upcomingShiftCounts = fetchCountMap(
+                shiftProjectIds,
+                projectRepository::countUpcomingShiftsByProjectIds,
+                row -> row.projectId() != null,
+                row -> new ShiftCountKey(row.projectId(), row.locationId()),
+                ProjectShiftCount::count
+        );
 
         return rows.map(row -> buildSearchCard(
                 row,
                 bookedCountsByShiftId,
                 contributionsByProjectId,
+                locationCountsByProjectId,
+                upcomingShiftCounts,
                 includeCoordinates
         ));
+    }
+
+    private <R, K> Map<K, Integer> fetchCountMap(
+            List<UUID> projectIds,
+            Function<List<UUID>, List<R>> query,
+            Predicate<R> filter,
+            Function<R, K> keyMapper,
+            ToLongFunction<R> countExtractor
+    ) {
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        List<R> counts = query.apply(projectIds);
+        if (counts == null || counts.isEmpty()) {
+            return Map.of();
+        }
+        return counts.stream()
+                .filter(filter)
+                .collect(Collectors.toMap(
+                        keyMapper,
+                        row -> Math.toIntExact(countExtractor.applyAsLong(row)),
+                        Integer::sum
+                ));
     }
 
     private Map<UUID, List<ProjectContributionView>> fetchContributionsByProjectId(List<UUID> projectIds) {
@@ -312,6 +361,8 @@ public class ProjectReadService {
             ProjectSearchCardRow row,
             Map<UUID, Long> bookedCountsByShiftId,
             Map<UUID, List<ProjectContributionView>> contributionsByProjectId,
+            Map<UUID, Integer> locationCountsByProjectId,
+            Map<ShiftCountKey, Integer> upcomingShiftCounts,
             boolean includeCoordinates
     ) {
         Integer remainingSpots = row.nextShiftId() != null
@@ -323,6 +374,10 @@ public class ProjectReadService {
                 row.organizationWebsiteUrl()
         );
         List<ProjectContributionView> contributions = contributionsByProjectId.getOrDefault(row.projectId(), List.of());
+        int totalLocationCount = locationCountsByProjectId.getOrDefault(row.projectId(), 0);
+        int upcomingShiftCount = row.nextShiftId() != null
+                ? upcomingShiftCounts.getOrDefault(new ShiftCountKey(row.projectId(), row.locationId()), 0)
+                : 0;
         ProjectSearchCard card = new ProjectSearchCard(
                 row.projectId(),
                 row.projectTitle(),
@@ -331,17 +386,26 @@ public class ProjectReadService {
                 organization,
                 row.locationId(),
                 row.locationName(),
+                row.locationCity(),
+                row.locationTimezone(),
+                row.nextShiftId(),
                 row.nextShiftStart(),
+                row.nextShiftEnd(),
                 row.nextShiftCapacity(),
                 remainingSpots,
                 row.minAge(),
                 row.maxGroupSize(),
                 row.physicalDemand(),
                 contributions,
+                totalLocationCount,
+                upcomingShiftCount,
                 row.distanceMeters(),
                 row.latitude(),
                 row.longitude()
         );
         return includeCoordinates ? card : card.withoutCoordinates();
+    }
+
+    private record ShiftCountKey(UUID projectId, @Nullable UUID locationId) {
     }
 }

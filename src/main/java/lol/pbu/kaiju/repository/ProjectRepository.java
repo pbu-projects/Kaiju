@@ -16,8 +16,10 @@ import lol.pbu.kaiju.converter.JtsPointConverter;
 import lol.pbu.kaiju.domain.Project;
 import lol.pbu.kaiju.model.ContributionType;
 import lol.pbu.kaiju.model.PhysicalDemand;
+import lol.pbu.kaiju.model.ProjectLocationCount;
 import lol.pbu.kaiju.model.ProjectPageRow;
 import lol.pbu.kaiju.model.ProjectSearchCardRow;
+import lol.pbu.kaiju.model.ProjectShiftCount;
 import lol.pbu.kaiju.model.ProjectStatus;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
@@ -56,7 +58,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
 
     String REMOTE_MATCH_WHERE =
             " AND (EXISTS (SELECT 1 FROM project_contributions pc WHERE pc.project_id = p.id AND pc.contribution_type = 'REMOTE') "
-                    + "OR EXISTS (SELECT 1 FROM shifts sv WHERE sv.project_id = p.id AND sv.is_virtual = TRUE AND sv.start_time >= NOW())) ";
+                    + "OR EXISTS (SELECT 1 FROM shifts sv WHERE sv.project_id = p.id AND sv.is_virtual = TRUE AND sv.end_time >= NOW())) ";
 
     @Override
     @Join("organization")
@@ -131,8 +133,11 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                        project_.organization_website_url,
                        project_.location_id,
                        project_.location_name,
+                       project_.location_city,
+                       project_.location_timezone,
                        project_.next_shift_id,
                        project_.next_shift_start,
+                       project_.next_shift_end,
                        project_.next_shift_capacity,
                        project_.min_age,
                        project_.max_group_size,
@@ -151,8 +156,11 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                         o.website_url AS organization_website_url,
                         l.id AS location_id,
                         l.name AS location_name,
+                        l.city AS location_city,
+                        l.timezone AS location_timezone,
                         s.id AS next_shift_id,
                         s.start_time AS next_shift_start,
+                        s.end_time AS next_shift_end,
                         s.capacity AS next_shift_capacity,
                         p.min_age AS min_age,
                         p.max_group_size AS max_group_size,
@@ -164,7 +172,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                     INNER JOIN organizations o ON p.organization_id = o.id
                     INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id)
                     WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                      AND s.start_time >= NOW()
+                      AND s.end_time >= NOW()
                       AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
                       """ + SEARCH_FILTERS_WHERE + """
                     ORDER BY p.id, ST_Distance(l.geom, CAST(:point AS geography)) ASC, s.start_time ASC, s.id ASC
@@ -178,7 +186,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                 INNER JOIN organizations o ON p.organization_id = o.id
                 INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id)
                 WHERE """ + PUBLIC_SEARCH_VISIBILITY_WHERE + """
-                  AND s.start_time >= NOW()
+                  AND s.end_time >= NOW()
                   AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
                   """ + SEARCH_FILTERS_WHERE)
     Page<ProjectSearchCardRow> searchByLocation(
@@ -201,8 +209,11 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                        o.website_url AS organization_website_url,
                        CAST(NULL AS UUID) AS location_id,
                        CAST(NULL AS VARCHAR) AS location_name,
+                       CAST(NULL AS VARCHAR) AS location_city,
+                       CAST(NULL AS VARCHAR) AS location_timezone,
                        ns.id AS next_shift_id,
                        ns.start_time AS next_shift_start,
+                       ns.end_time AS next_shift_end,
                        ns.capacity AS next_shift_capacity,
                        p.min_age,
                        p.max_group_size,
@@ -213,11 +224,11 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                 FROM projects p
                 INNER JOIN organizations o ON p.organization_id = o.id
                 LEFT JOIN LATERAL (
-                    SELECT s.id, s.start_time, s.capacity
+                    SELECT s.id, s.start_time, s.end_time, s.capacity
                     FROM shifts s
                     WHERE s.project_id = p.id
                       AND s.is_virtual = TRUE
-                      AND s.start_time >= NOW()
+                      AND s.end_time >= NOW()
                     ORDER BY s.start_time ASC, s.id ASC
                     LIMIT 1
                 ) ns ON TRUE
@@ -257,6 +268,23 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
 
     @Query("INSERT INTO project_boundaries (project_id, boundary_id) VALUES (:projectId, :boundaryId) ON CONFLICT DO NOTHING")
     void addProjectBoundary(@NonNull UUID projectId, @NonNull UUID boundaryId);
+
+    @Query("""
+            SELECT pl.project_id AS project_id, COUNT(DISTINCT pl.location_id) AS count
+            FROM project_locations pl
+            WHERE pl.project_id IN (:projectIds)
+            GROUP BY pl.project_id
+            """)
+    List<ProjectLocationCount> countLocationsByProjectIds(@NonNull List<UUID> projectIds);
+
+    @Query("""
+            SELECT s.project_id AS project_id, s.location_id AS location_id, COUNT(*) AS count
+            FROM shifts s
+            WHERE s.project_id IN (:projectIds)
+              AND s.end_time >= NOW()
+            GROUP BY s.project_id, s.location_id
+            """)
+    List<ProjectShiftCount> countUpcomingShiftsByProjectIds(@NonNull List<UUID> projectIds);
 
     long removeById(@NonNull UUID id);
 }

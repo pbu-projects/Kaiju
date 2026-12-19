@@ -26,6 +26,7 @@ import spock.lang.Unroll
 
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 import static lol.pbu.kaiju.model.ProjectStatus.ACTIVE
@@ -85,27 +86,48 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         }
         Project project = builder.persist()
         List sites = spec.sites ?: []
-        List locations = sites.collect { Map site -> createSearchSite(project, now, site) }
-        (spec.virtualShifts as List<Map> ?: []).each { Map vs ->
+        List locations = []
+        List physicalShifts = []
+        sites.each { Map site ->
+            Map siteResult = createSearchSite(project, now, site)
+            locations << siteResult.location
+            physicalShifts.addAll(siteResult.shifts as List)
+        }
+        List virtualShifts = (spec.virtualShifts as List<Map> ?: []).collect { Map vs ->
             createSearchShift(project, null, vs, now)
         }
-        [project: project, org: (spec.org ?: defaultOrg), locations: locations, sites: sites]
+        [project: project, org: (spec.org ?: defaultOrg), locations: locations, sites: sites, shifts: physicalShifts, virtualShifts: virtualShifts]
     }
 
-    private Location createSearchSite(Project project, OffsetDateTime now, Map site) {
-        Location loc = dataBuilder.location()
+    private Map createSearchSite(Project project, OffsetDateTime now, Map site) {
+        def locBuilder = dataBuilder.location()
                 .withName((site.name ?: "Site") as String)
                 .atPoint(site.lon as double, site.lat as double)
-                .persist()
+        if (site.containsKey("city")) {
+            locBuilder.withCity(site.city as String)
+        }
+        if (site.containsKey("timezone")) {
+            locBuilder.withTimezone(site.timezone as String)
+        }
+        Location loc = locBuilder.persist()
         dataBuilder.addProjectLocation(project, loc)
-        createSearchShift(project, loc, site, now)
-        loc
+        List<Map> shiftSpecs = site.containsKey("shifts") ? (site.shifts as List<Map>) : [site]
+        List shifts = shiftSpecs.collect { Map shiftSpec -> createSearchShift(project, loc, shiftSpec, now) }
+        [location: loc, shifts: shifts]
     }
 
-    private void createSearchShift(Project project, Location loc, Map shiftSpec, OffsetDateTime now) {
+    private def createSearchShift(Project project, Location loc, Map shiftSpec, OffsetDateTime now) {
         boolean activeShift = shiftSpec.active != null ? shiftSpec.active : true
-        OffsetDateTime start = activeShift ? now.plusDays((shiftSpec.plusDays ?: 1) as long) : now.minusDays(1)
-        OffsetDateTime end = start.plusHours(2)
+        OffsetDateTime start
+        OffsetDateTime end
+        if (shiftSpec.ongoing) {
+            start = now.minusHours(1).truncatedTo(ChronoUnit.SECONDS)
+            end = now.plusHours(2).truncatedTo(ChronoUnit.SECONDS)
+        } else {
+            start = (activeShift ? now.plusDays((shiftSpec.plusDays ?: 1) as long) : now.minusDays(1))
+                    .truncatedTo(ChronoUnit.SECONDS)
+            end = start.plusHours(2)
+        }
         def shiftBuilder = dataBuilder.shift()
                 .forProject(project)
                 .withTimes(start, end)
@@ -119,6 +141,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         }
         def shift = shiftBuilder.persist()
         createSearchSignups(shift.id(), (shiftSpec.signups as List<Map>) ?: [], now)
+        shift
     }
 
     private void createSearchSignups(UUID shiftId, List<Map> signups, OffsetDateTime now) {
@@ -513,18 +536,37 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         contributions : [
                                 [type: ContributionType.IN_PERSON, unit: AvailabilityUnit.SPOT, title: "Food Sorter", description: "Sort pantry items"]
                         ],
-                        sites         : [[
-                                name    : "Capped Hub",
-                                lon     : lon,
-                                lat     : lat,
-                                capacity: 5,
-                                signups : [
-                                        [status: "REGISTERED"],
-                                        [status: "ATTENDED"],
-                                        [status: "CANCELLED"],
-                                        [status: "REGISTERED", deletedUser: true]
+                        sites         : [
+                                [
+                                        name    : "Capped Hub",
+                                        city    : "Aurora",
+                                        timezone: "America/Denver",
+                                        lon     : lon,
+                                        lat     : lat,
+                                        shifts  : [
+                                                [active: false, capacity: 9],
+                                                [
+                                                        plusDays: 1,
+                                                        capacity: 5,
+                                                        signups : [
+                                                                [status: "REGISTERED"],
+                                                                [status: "ATTENDED"],
+                                                                [status: "CANCELLED"],
+                                                                [status: "REGISTERED", deletedUser: true]
+                                                        ]
+                                                ],
+                                                [plusDays: 3, capacity: 8]
+                                        ]
+                                ],
+                                [
+                                        name    : "Capped Secondary Hub",
+                                        city    : "Lakewood",
+                                        timezone: "America/Chicago",
+                                        lon     : lon + 0.005d,
+                                        lat     : lat + 0.005d,
+                                        shifts  : [[plusDays: 2, capacity: 12]]
                                 ]
-                        ]]
+                        ]
                 ],
                 [
                         title        : "Full Enriched ${suffix}",
@@ -572,9 +614,15 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             cappedCard.organization?.websiteUrl == org.websiteUrl()
             cappedCard.locationId == cappedProj.locations[0].id().toString()
             cappedCard.locationName == "Capped Hub"
+            cappedCard.locationCity == "Aurora"
+            cappedCard.locationTimezone == "America/Denver"
+            cappedCard.nextShiftId == cappedProj.shifts[1].id().toString()
             cappedCard.nextShiftStart != null
+            OffsetDateTime.parse(cappedCard.nextShiftEnd as String).toInstant() == cappedProj.shifts[1].endTime().toInstant()
             cappedCard.nextShiftCapacity == 5
             cappedCard.remainingSpots == 3
+            cappedCard.totalLocationCount == 2
+            cappedCard.upcomingShiftCount == 2
             cappedCard.minAge == 14
             cappedCard.maxGroupSize == 8
             cappedCard.physicalDemand == "MODERATE"
@@ -586,14 +634,26 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             cappedCard.contributions[0].description == "Sort pantry items"
 
             fullCard != null
+            fullCard.locationCity == "Denver"
+            fullCard.locationTimezone == "America/Denver"
+            fullCard.nextShiftId == fullProj.shifts[0].id().toString()
+            OffsetDateTime.parse(fullCard.nextShiftEnd as String).toInstant() == fullProj.shifts[0].endTime().toInstant()
             fullCard.nextShiftCapacity == 1
             fullCard.remainingSpots == 0
+            fullCard.totalLocationCount == 1
+            fullCard.upcomingShiftCount == 1
             fullCard.containsKey("contributions")
             (fullCard.contributions as List).isEmpty()
 
             unlimitedCard != null
+            unlimitedCard.locationCity == "Denver"
+            unlimitedCard.locationTimezone == "America/Denver"
+            unlimitedCard.nextShiftId == unlimitedProj.shifts[0].id().toString()
+            OffsetDateTime.parse(unlimitedCard.nextShiftEnd as String).toInstant() == unlimitedProj.shifts[0].endTime().toInstant()
             unlimitedCard.nextShiftCapacity == null
             unlimitedCard.remainingSpots == null
+            unlimitedCard.totalLocationCount == 1
+            unlimitedCard.upcomingShiftCount == 1
         }
     }
 
@@ -725,7 +785,11 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                         maxGroupSize  : 4,
                         physicalDemand: PhysicalDemand.MODERATE,
                         contributions : [[type: ContributionType.SKILL_BASED, unit: AvailabilityUnit.HOURS, title: "Mentoring"]],
-                        virtualShifts : [[plusDays: 2, capacity: 6, signups: [[status: "REGISTERED"]]]]
+                        virtualShifts : [
+                                [active: false, capacity: 4],
+                                [plusDays: 2, capacity: 6, signups: [[status: "REGISTERED"]]],
+                                [plusDays: 4, capacity: 8]
+                        ]
                 ],
                 [
                         title         : "Hybrid Project",
@@ -797,28 +861,53 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             remoteOnlyCard != null
             remoteOnlyCard.locationId == null
             remoteOnlyCard.locationName == null
+            remoteOnlyCard.locationCity == null
+            remoteOnlyCard.locationTimezone == null
+            remoteOnlyCard.nextShiftId == null
             remoteOnlyCard.nextShiftStart == null
+            remoteOnlyCard.nextShiftEnd == null
             remoteOnlyCard.nextShiftCapacity == null
             remoteOnlyCard.remainingSpots == null
+            remoteOnlyCard.totalLocationCount == 0
+            remoteOnlyCard.upcomingShiftCount == 0
             !remoteOnlyCard.containsKey("distanceMeters")
             !remoteOnlyCard.containsKey("latitude")
             !remoteOnlyCard.containsKey("longitude")
 
             virtualCard != null
+            virtualCard.locationCity == null
+            virtualCard.locationTimezone == null
+            virtualCard.nextShiftId == virtualShiftOnly.virtualShifts[1].id().toString()
             virtualCard.nextShiftStart != null
+            OffsetDateTime.parse(virtualCard.nextShiftEnd as String).toInstant() == virtualShiftOnly.virtualShifts[1].endTime().toInstant()
             virtualCard.nextShiftCapacity == 6
             virtualCard.remainingSpots == 5
+            virtualCard.totalLocationCount == 0
+            virtualCard.upcomingShiftCount == 2
 
             hybridRemoteCard != null
+            hybridRemoteCard.locationId == null
+            hybridRemoteCard.locationCity == null
+            hybridRemoteCard.locationTimezone == null
+            hybridRemoteCard.nextShiftId == hybridProj.virtualShifts[0].id().toString()
+            OffsetDateTime.parse(hybridRemoteCard.nextShiftEnd as String).toInstant() == hybridProj.virtualShifts[0].endTime().toInstant()
             hybridRemoteCard.nextShiftCapacity == 4
             hybridRemoteCard.remainingSpots == 4
+            hybridRemoteCard.totalLocationCount == 1
+            hybridRemoteCard.upcomingShiftCount == 1
 
             hybridPhysicalOnlyCard != null
             hybridPhysicalOnlyCard.locationId == null
             hybridPhysicalOnlyCard.locationName == null
+            hybridPhysicalOnlyCard.locationCity == null
+            hybridPhysicalOnlyCard.locationTimezone == null
+            hybridPhysicalOnlyCard.nextShiftId == null
             hybridPhysicalOnlyCard.nextShiftStart == null
+            hybridPhysicalOnlyCard.nextShiftEnd == null
             hybridPhysicalOnlyCard.nextShiftCapacity == null
             hybridPhysicalOnlyCard.remainingSpots == null
+            hybridPhysicalOnlyCard.totalLocationCount == 1
+            hybridPhysicalOnlyCard.upcomingShiftCount == 0
 
             (remoteLowFiltered.body().content as List).findAll { (it.projectId as String) in seededIds }
                     .collect { it.projectId as String } as Set == [
@@ -920,5 +1009,61 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
 
         where:
         orgMode << RESTRICTED_ORG_MODES
+    }
+
+    @Unroll
+    def "SEARCH | #endpoint keeps ongoing shifts visible while excluding ended shifts"(String endpoint) {
+        given: "one active project with an ongoing shift plus an ended shift, and one project with only an ended shift"
+        double lon = -106.8175d
+        double lat = 39.1911d
+        boolean isLocationSearch = endpoint == "/projects/search-by-location"
+        def (ongoingProj, endedProj) = createSearchProjects([
+                [
+                        title        : "Ongoing Search Project",
+                        sites        : isLocationSearch
+                                ? [[name: "Ongoing Site", lon: lon, lat: lat, shifts: [[active: false], [ongoing: true, capacity: 7]]]]
+                                : [],
+                        virtualShifts: isLocationSearch
+                                ? []
+                                : [[active: false], [ongoing: true, capacity: 7]]
+                ],
+                [
+                        title        : "Ended Search Project",
+                        sites        : isLocationSearch
+                                ? [[name: "Ended Site", lon: lon, lat: lat, shifts: [[active: false]]]]
+                                : [],
+                        virtualShifts: isLocationSearch
+                                ? []
+                                : [[active: false]]
+                ]
+        ])
+
+        when: "querying #endpoint"
+        def response = isLocationSearch
+                ? searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 1000.0d, size: 100)
+                : searchRemoteProjects(size: 100)
+        List cards = response.body().content as List
+        Map ongoingCard = cards.find { it.projectId == ongoingProj.project.id().toString() }
+        Map endedCard = cards.find { it.projectId == endedProj.project.id().toString() }
+        def expectedShift = isLocationSearch
+                ? ongoingProj.shifts[1]
+                : ongoingProj.virtualShifts[1]
+
+        then: "ongoing shift project is returned with ongoing shift details and ended-only project is excluded"
+        verifyAll {
+            response.status == HttpStatus.OK
+            ongoingCard != null
+            ongoingCard.nextShiftId == expectedShift.id().toString()
+            OffsetDateTime.parse(ongoingCard.nextShiftStart as String).toInstant() == expectedShift.startTime().toInstant()
+            OffsetDateTime.parse(ongoingCard.nextShiftEnd as String).toInstant() == expectedShift.endTime().toInstant()
+            ongoingCard.nextShiftCapacity == 7
+            ongoingCard.remainingSpots == 7
+            ongoingCard.totalLocationCount == (isLocationSearch ? 1 : 0)
+            ongoingCard.upcomingShiftCount == 1
+            endedCard == null
+        }
+
+        where:
+        endpoint << ["/projects/search-by-location", "/projects/remote"]
     }
 }

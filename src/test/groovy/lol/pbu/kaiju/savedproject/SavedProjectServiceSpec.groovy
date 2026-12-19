@@ -7,7 +7,10 @@ import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import lol.pbu.kaiju.domain.User
+import lol.pbu.kaiju.model.ProjectLocationCount
 import lol.pbu.kaiju.model.ProjectSearchCard
+import lol.pbu.kaiju.model.ProjectSearchCardRow
+import lol.pbu.kaiju.model.ProjectShiftCount
 import lol.pbu.kaiju.model.UserRole
 import lol.pbu.kaiju.repository.BoundaryRepository
 import lol.pbu.kaiju.repository.LocationRepository
@@ -38,10 +41,13 @@ class SavedProjectServiceSpec extends Specification {
             Mock(BoundaryRepository),
             new GeometryFactory()
     )
+    ProjectRepository projectRepository = Mock(ProjectRepository)
+    ProjectContributionRepository projectContributionRepository = Mock(ProjectContributionRepository)
+    ShiftService shiftService = Mock(ShiftService)
     ProjectReadService projectReadService = new ProjectReadService(
-            Mock(ProjectRepository),
-            Mock(ProjectContributionRepository),
-            Mock(ShiftService),
+            projectRepository,
+            projectContributionRepository,
+            shiftService,
             authorizationService
     )
     SavedProjectService service = new SavedProjectService(
@@ -200,5 +206,66 @@ class SavedProjectServiceSpec extends Specification {
 
         then: "deleteSavedProject is invoked once"
         1 * savedProjectRepository.deleteSavedProject(actorId, projectId)
+    }
+
+    @Unroll
+    def "listSavedProjects hydrates search card counts when count query returns #scenario"() {
+        given: "an active actor and one saved project row with a next shift"
+        UUID actorId = UUID.randomUUID()
+        UUID projectId = UUID.randomUUID()
+        UUID orgId = UUID.randomUUID()
+        UUID locationId = UUID.randomUUID()
+        UUID shiftId = UUID.randomUUID()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        OffsetDateTime end = start.plusHours(2)
+        ProjectSearchCardRow row = new ProjectSearchCardRow(
+                projectId,
+                "Saved Project",
+                "saved-project",
+                null,
+                orgId,
+                "Org",
+                null,
+                locationId,
+                "Main Hall",
+                "Denver",
+                "America/Denver",
+                shiftId,
+                start,
+                end,
+                10,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        )
+        userRepository.findById(actorId) >> Optional.of(activeUser(actorId))
+        savedProjectRepository.findSavedProjectCards(actorId, _ as Pageable) >> { UUID id, Pageable p -> Page.of([row], p, 1L) }
+        shiftService.getBookedCountsByShiftIds([shiftId]) >> [:]
+        shiftService.computeRemainingSpots(10, shiftId, [:]) >> 10
+        projectContributionRepository.findByProjectIdIn([projectId]) >> []
+        projectRepository.countLocationsByProjectIds([projectId]) >> (populateCounts ? [new ProjectLocationCount(projectId, 3L)] : null)
+        projectRepository.countUpcomingShiftsByProjectIds([projectId]) >> (populateCounts ? [new ProjectShiftCount(projectId, locationId, 2L)] : [])
+
+        when: "listing saved projects"
+        Page<ProjectSearchCard> result = service.listSavedProjects(actorId, Pageable.from(0, 20))
+
+        then: "the card is hydrated with expected fields and fallback zero counts"
+        ProjectSearchCard card = result.content[0]
+        verifyAll(card) {
+            nextShiftId == shiftId
+            nextShiftEnd == end
+            locationCity == "Denver"
+            locationTimezone == "America/Denver"
+            totalLocationCount == expectedLocations
+            upcomingShiftCount == expectedShifts
+        }
+
+        where:
+        scenario          | populateCounts | expectedLocations | expectedShifts
+        "populated rows"  | true           | 3                 | 2
+        "null/empty rows" | false          | 0                 | 0
     }
 }

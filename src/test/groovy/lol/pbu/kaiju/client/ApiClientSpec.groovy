@@ -723,9 +723,15 @@ class ApiClientSpec extends BaseControllerSpec {
             card.physicalDemand == PhysicalDemand.MODERATE
             card.locationId == loc.id()
             card.locationName == loc.name()
+            card.locationCity == loc.city()
+            card.locationTimezone == loc.timezone()
+            card.nextShiftId == shift.id()
             card.nextShiftStart != null
+            card.nextShiftEnd.toInstant() == shift.endTime().toInstant()
             card.nextShiftCapacity == 5
             card.remainingSpots == 4
+            card.totalLocationCount == 1
+            card.upcomingShiftCount == 1
             card.distanceMeters != null
             card.latitude != null
             card.longitude != null
@@ -806,6 +812,8 @@ class ApiClientSpec extends BaseControllerSpec {
             card.imageUrl == remoteImage
             card.locationId == null
             card.locationName == null
+            card.locationCity == null
+            card.locationTimezone == null
             card.organization.id == org.id()
             card.organization.name == org.name()
             card.contributions.size() == 1
@@ -813,8 +821,13 @@ class ApiClientSpec extends BaseControllerSpec {
             card.minAge == 16
             card.maxGroupSize == 8
             card.physicalDemand == PhysicalDemand.LOW
+            card.nextShiftId == virtualShift.id()
+            card.nextShiftStart != null
+            card.nextShiftEnd.toInstant() == virtualShift.endTime().toInstant()
             card.nextShiftCapacity == 6
             card.remainingSpots == 5
+            card.totalLocationCount == 0
+            card.upcomingShiftCount == 1
         }
     }
 
@@ -932,7 +945,7 @@ class ApiClientSpec extends BaseControllerSpec {
                 .atLocation(loc)
                 .persist()
         OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).withNano(0)
-        dataBuilder.shift()
+        def shift = dataBuilder.shift()
                 .forProject(project)
                 .atLocation(loc)
                 .withTimes(start, start.plusHours(2))
@@ -953,7 +966,13 @@ class ApiClientSpec extends BaseControllerSpec {
             savedPage.content.size() == 1
             savedPage.content[0].projectId == project.id()
             savedPage.content[0].projectTitle == project.title()
+            savedPage.content[0].locationCity == loc.city()
+            savedPage.content[0].locationTimezone == loc.timezone()
+            savedPage.content[0].nextShiftId == shift.id()
+            savedPage.content[0].nextShiftEnd.toInstant() == shift.endTime().toInstant()
             savedPage.content[0].nextShiftCapacity == 6
+            savedPage.content[0].totalLocationCount == 1
+            savedPage.content[0].upcomingShiftCount == 1
         }
 
         when: "removing the saved project and listing again"

@@ -26,8 +26,11 @@ public interface SavedProjectRepository extends GenericRepository<Project, UUID>
                        o.website_url AS organization_website_url,
                        COALESCE(nl.id, CASE WHEN ns.id IS NULL THEN fl.id END) AS location_id,
                        COALESCE(nl.name, CASE WHEN ns.id IS NULL THEN fl.name END) AS location_name,
+                       COALESCE(nl.city, CASE WHEN ns.id IS NULL THEN fl.city END) AS location_city,
+                       COALESCE(nl.timezone, CASE WHEN ns.id IS NULL THEN fl.timezone END) AS location_timezone,
                        ns.id AS next_shift_id,
                        ns.start_time AS next_shift_start,
+                       ns.end_time AS next_shift_end,
                        ns.capacity AS next_shift_capacity,
                        p.min_age,
                        p.max_group_size,
@@ -39,16 +42,16 @@ public interface SavedProjectRepository extends GenericRepository<Project, UUID>
                 INNER JOIN projects p ON p.id = sp.project_id
                 INNER JOIN organizations o ON o.id = p.organization_id
                 LEFT JOIN LATERAL (
-                    SELECT s.id, s.location_id, s.start_time, s.capacity
+                    SELECT s.id, s.location_id, s.start_time, s.end_time, s.capacity
                     FROM shifts s
                     WHERE s.project_id = p.id
-                      AND s.start_time >= NOW()
+                      AND s.end_time >= NOW()
                     ORDER BY s.start_time ASC, s.id ASC
                     LIMIT 1
                 ) ns ON TRUE
                 LEFT JOIN locations nl ON nl.id = ns.location_id
                 LEFT JOIN LATERAL (
-                    SELECT l.id, l.name
+                    SELECT l.id, l.name, l.city, l.timezone
                     FROM project_locations pl
                     INNER JOIN locations l ON l.id = pl.location_id
                     WHERE pl.project_id = p.id

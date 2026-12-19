@@ -4167,6 +4167,8 @@ components:
       - organization
       - projectId
       - projectTitle
+      - totalLocationCount
+      - upcomingShiftCount
       type: object
       properties:
         projectId:
@@ -4189,7 +4191,21 @@ components:
         locationName:
           type: string
           nullable: true
+        locationCity:
+          type: string
+          nullable: true
+        locationTimezone:
+          type: string
+          nullable: true
+        nextShiftId:
+          type: string
+          format: uuid
+          nullable: true
         nextShiftStart:
+          type: string
+          format: date-time
+          nullable: true
+        nextShiftEnd:
           type: string
           format: date-time
           nullable: true
@@ -4217,6 +4233,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectContributionView"
+        totalLocationCount:
+          type: integer
+          format: int32
+        upcomingShiftCount:
+          type: integer
+          format: int32
         distanceMeters:
           type: number
           format: double
