@@ -12,7 +12,7 @@ This is the backend service for Volunteer Monster. It helps connect volunteers w
 <dl>
 <dd>
 
-Save this as `compose.yml` in the Kaiju repo root (so `./database/authentik-blueprints.yaml` exists, or use [`database/compose.yml`](database/compose.yml) for the database and Authentik services alone) and run `docker compose up`. If `ghcr.io/pbu-projects/kaiju:latest` is private, you can either run `docker login ghcr.io` or build the image locally first with `./gradlew dockerBuildNative -x internalStartTestResourcesService -x verifyAuthentikAvailable` and run `docker tag kaiju:latest ghcr.io/pbu-projects/kaiju:latest` (or change `image:` in `compose.yml` to `kaiju:latest`):
+Save this as `compose.yml` in the Kaiju repo root (so `./database/authentik-blueprints.yaml` exists, or use [`database/compose.yml`](database/compose.yml) for the database and Authentik services alone) and run `docker compose up` to pull `ghcr.io/pbu-projects/kaiju:latest` and start the services. If pulling from the registry does not work, you can download `kaiju-docker-native-linux-amd64-<tag>.tar.gz` from a GitHub Release and run `docker load -i kaiju-docker-native-linux-amd64-<tag>.tar.gz`, or build the image locally with `./gradlew dockerBuildNative -x internalStartTestResourcesService -x verifyAuthentikAvailable`. Then run `docker tag kaiju:latest ghcr.io/pbu-projects/kaiju:latest` (or change `image:` in `compose.yml` to `kaiju:latest`):
 
 ```yaml
 services:
