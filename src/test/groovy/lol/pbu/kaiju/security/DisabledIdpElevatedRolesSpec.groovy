@@ -21,17 +21,12 @@ import jakarta.inject.Inject
 import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
 import lol.pbu.kaiju.user.UserRole
-import org.reactivestreams.Publisher
-import org.reactivestreams.Subscriber
-import org.reactivestreams.Subscription
 import spock.lang.Specification
 import spock.lang.Unroll
 
 import java.nio.charset.StandardCharsets
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.oauth2.enabled", value = "false")
@@ -93,34 +88,6 @@ class DisabledIdpElevatedRolesSpec extends Specification {
         ] as OpenIdClaims
     }
 
-    private static <T> T await(Publisher<T> publisher) {
-        CompletableFuture<T> future = new CompletableFuture<>()
-        publisher.subscribe(new Subscriber<T>() {
-            @Override
-            void onSubscribe(Subscription s) {
-                s.request(1)
-            }
-
-            @Override
-            void onNext(T t) {
-                future.complete(t)
-            }
-
-            @Override
-            void onError(Throwable t) {
-                future.completeExceptionally(t)
-            }
-
-            @Override
-            void onComplete() {
-                if (!future.isDone()) {
-                    future.complete(null)
-                }
-            }
-        })
-        return future.get(5, TimeUnit.SECONDS)
-    }
-
     @Unroll
     def "new user signing in via #loginPath with groups=#groups is provisioned as STANDARD_USER and denied admin routes"() {
         given: "an unseeded user with a UUID-scoped email"
@@ -138,7 +105,7 @@ class DisabledIdpElevatedRolesSpec extends Specification {
                     User
             )
         } else {
-            authResponse = await(
+            authResponse = AuthentikAuthenticationMapperSpec.await(
                     authentikAuthenticationMapper.createAuthenticationResponse(
                             "authentik",
                             new OpenIdTokenResponse(),
@@ -222,7 +189,7 @@ class DisabledIdpElevatedRolesSpec extends Specification {
                     User
             )
         } else {
-            authResponse = await(
+            authResponse = AuthentikAuthenticationMapperSpec.await(
                     authentikAuthenticationMapper.createAuthenticationResponse(
                             "authentik",
                             new OpenIdTokenResponse(),
