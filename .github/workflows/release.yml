@@ -142,7 +142,6 @@ jobs:
           docker save "kaiju:${TAG_NAME}" "kaiju:latest" | gzip > "build/docker-release/kaiju-docker-native-linux-amd64-${TAG_NAME}.tar.gz"
 
       - name: Push Native Docker Image to GHCR
-        continue-on-error: true
         env:
           KAIJU_VERSION: ${{ needs.prepare-release.outputs.version }}
           TAG_NAME: ${{ needs.prepare-release.outputs.tag_name }}
@@ -151,15 +150,10 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
-          push_images() {
-            printf '%s\n' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_ACTOR}" --password-stdin || return 1
-            docker push "${IMAGE_REPO}:${KAIJU_VERSION}" || return 1
-            if [[ "${TAG_NAME}" != *-* ]]; then
-              docker push "${IMAGE_REPO}:latest" || return 1
-            fi
-          }
-          if ! push_images; then
-            echo "::warning::Skipping GHCR push because login or push failed."
+          printf '%s\n' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_ACTOR}" --password-stdin
+          docker push "${IMAGE_REPO}:${KAIJU_VERSION}"
+          if [[ "${TAG_NAME}" != *-* ]]; then
+            docker push "${IMAGE_REPO}:latest"
           fi
 
       - name: Upload Docker native image artifact
