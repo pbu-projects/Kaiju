@@ -22,8 +22,11 @@ import lol.pbu.kaiju.user.User
 import spock.util.concurrent.PollingConditions
 
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 @Property(name = "kaiju.notifications.enabled", value = "true")
@@ -232,6 +235,66 @@ class SignupNotificationSpec extends BaseControllerSpec {
             outboxRows*.eventType() == [NotificationEventType.BOOKING_CONFIRMED, NotificationEventType.BOOKING_CANCELLED]
             outboxRows.count { it.eventType() == NotificationEventType.BOOKING_CANCELLED } == 1
             outboxRows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
+        }
+    }
+
+    def "virtual shift booking confirmation and cancellation emails format times in shift timezone"() {
+        given: "a public virtual shift with America/Denver timezone and a signed-in volunteer"
+        Organization org = dataBuilder.organization()
+                .withName("Virtual Notify Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Virtual Phone Bank ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Help call volunteers remotely.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(18).withMinute(0).truncatedTo(ChronoUnit.MINUTES)
+        OffsetDateTime end = start.plusHours(2)
+        def denverZone = ZoneId.of("America/Denver")
+        def timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        def zoneFmt = DateTimeFormatter.ofPattern("z", Locale.US)
+        def localStart = start.atZoneSameInstant(denverZone)
+        def localEnd = end.atZoneSameInstant(denverZone)
+        String expectedRange = "${timeFmt.format(localStart)} - ${timeFmt.format(localEnd)} ${zoneFmt.format(localStart)}"
+
+        Shift virtualShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimezone("America/Denver")
+                .withTimes(start, end)
+                .withCapacity(10)
+                .persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "the volunteer books and then cancels the virtual shift"
+        MutableHttpRequest<Object> bookReq = HttpRequest.POST("/shifts/${virtualShift.id()}/signups", [groupSize: 1])
+        asStandardUser(bookReq, volunteer.id().toString())
+        ShiftSignupView booking = client.exchange(bookReq, ShiftSignupView).body()
+        dataBuilder.trackShiftSignup(booking.id())
+
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+
+        MutableHttpRequest<Object> cancelReq = HttpRequest.POST("/users/me/plans/${booking.id()}/cancel", null)
+        asStandardUser(cancelReq, volunteer.id().toString())
+        client.exchange(cancelReq, PersonalPlanView)
+
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 2
+        }
+
+        then: "both emails show local Denver time instead of UTC"
+        def sentToUser = recordingSender.sent.findAll { it.recipientEmail() == volunteer.email() }
+        verifyAll {
+            sentToUser.size() == 2
+            sentToUser[0].bodyText().contains("Where: Virtual / Remote")
+            sentToUser[0].bodyText().contains(expectedRange)
+            sentToUser[1].bodyText().contains(expectedRange)
         }
     }
 

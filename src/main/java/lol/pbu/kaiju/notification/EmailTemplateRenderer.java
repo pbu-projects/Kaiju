@@ -296,7 +296,7 @@ public class EmailTemplateRenderer {
                 location != null ? location.stateProvince() : null,
                 location != null ? location.postalCode() : null,
                 location != null ? location.countryCode() : null,
-                location != null ? location.timezone() : null,
+                shift.effectiveTimezone(),
                 location != null ? location.accessibilityNotes() : null,
                 signup.groupSize(),
                 project.preparationNotes(),
@@ -346,7 +346,7 @@ public class EmailTemplateRenderer {
 
         OffsetDateTime startTime = slot != null ? slot.startTime() : shift.startTime();
         OffsetDateTime endTime = slot != null ? slot.endTime() : shift.endTime();
-        ScheduleLabels schedule = formatSchedule(startTime, endTime, location != null ? location.timezone() : null);
+        ScheduleLabels schedule = formatSchedule(startTime, endTime, shift.effectiveTimezone());
 
         boolean virtualShift = shift.isVirtual() || location == null;
         String locationName = virtualShift

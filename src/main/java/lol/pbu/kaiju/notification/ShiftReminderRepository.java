@@ -40,7 +40,7 @@ public class ShiftReminderRepository {
                    l.state_province,
                    l.postal_code,
                    l.country_code,
-                   l.timezone,
+                   CASE WHEN s.is_virtual THEN COALESCE(s.timezone, 'UTC') ELSE l.timezone END AS timezone,
                    l.accessibility_notes
             """;
 

@@ -58,7 +58,7 @@ Connects a project to rows in `boundaries` when there is no single street addres
 
 Holds the dates, times, volunteer spots, and sign-ups for a project.
 
-- **Remote work**: Uses `is_virtual` together with `location_id`. Virtual shifts have `is_virtual = TRUE` and `location_id IS NULL`; in-person shifts have `is_virtual = FALSE` and a `location_id`.
+- **Remote work**: Uses `is_virtual` together with `location_id`. Virtual shifts have `is_virtual = TRUE`, `location_id IS NULL`, and an optional IANA `timezone` (defaulting to UTC when left blank); in-person shifts have `is_virtual = FALSE`, a `location_id`, and a null shift `timezone` (they use the venue's time zone).
 - **Fast paging**: Indexed on `start_time` and `id` for keyset paging instead of `OFFSET`.
 - **Reading**: [Why OFFSET is Bad (Keyset Pagination)]
 

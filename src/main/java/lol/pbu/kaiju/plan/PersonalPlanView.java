@@ -49,6 +49,7 @@ public record PersonalPlanView(
         @Nullable String venuePostalCode,
         @Nullable String venueCountryCode,
         @Nullable String venueTimezone,
+        @Nullable String timezone,
         @Nullable String accessibilityNotes,
         @Nullable String preparationNotes
 ) {
@@ -89,6 +90,7 @@ public record PersonalPlanView(
                 mapField(location, Location::postalCode),
                 mapField(location, Location::countryCode),
                 mapField(location, Location::timezone),
+                mapField(shift, Shift::effectiveTimezone),
                 mapField(location, Location::accessibilityNotes),
                 mapField(project, Project::preparationNotes)
         );

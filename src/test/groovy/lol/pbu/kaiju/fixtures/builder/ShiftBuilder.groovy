@@ -33,6 +33,7 @@ class ShiftBuilder {
     private OffsetDateTime startTime
     private OffsetDateTime endTime
     private Integer capacity = 10
+    private String timezone
     private final List<Tag> tags = []
 
     ShiftBuilder(
@@ -74,6 +75,8 @@ class ShiftBuilder {
         if (isVirtual) {
             this.location = null
             this.locationId = null
+        } else {
+            this.timezone = null
         }
         return this
     }
@@ -82,6 +85,7 @@ class ShiftBuilder {
         this.location = location
         this.locationId = location?.id()
         this.isVirtual = false
+        this.timezone = null
         return this
     }
 
@@ -89,11 +93,17 @@ class ShiftBuilder {
         this.locationId = locationId
         this.location = null
         this.isVirtual = false
+        this.timezone = null
         return this
     }
 
     ShiftBuilder withCapacity(Integer capacity) {
         this.capacity = capacity
+        return this
+    }
+
+    ShiftBuilder withTimezone(String timezone) {
+        this.timezone = timezone
         return this
     }
 
@@ -145,6 +155,7 @@ class ShiftBuilder {
                 start,
                 end,
                 capacity,
+                timezone,
                 new ArrayList<>(tags)
         )
     }
@@ -164,6 +175,7 @@ class ShiftBuilder {
                 start,
                 end,
                 capacity,
+                timezone,
                 []
         )
         Shift saved = shiftRepository.save(toSave)
@@ -183,6 +195,7 @@ class ShiftBuilder {
                 saved.startTime(),
                 saved.endTime(),
                 saved.capacity(),
+                saved.timezone(),
                 new ArrayList<>(tags)
         )
     }
@@ -216,6 +229,7 @@ class ShiftBuilder {
                 start,
                 end,
                 capacity,
+                timezone,
                 tagIds
         )
     }
@@ -241,6 +255,7 @@ class ShiftBuilder {
                 start,
                 end,
                 capacity,
+                timezone,
                 tagIds
         )
     }

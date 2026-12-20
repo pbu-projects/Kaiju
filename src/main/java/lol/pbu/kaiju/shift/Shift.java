@@ -10,12 +10,15 @@ import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.ValidationException;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.project.Project;
+import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.tag.Tag;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import static io.micronaut.data.annotation.Relation.Kind.MANY_TO_MANY;
@@ -47,6 +50,10 @@ public record Shift(
         @Min(value = 1, message = "Shift capacity must be at least 1.")
         Integer capacity,
 
+        @Nullable
+        @Size(max = 64, message = "Shift timezone must be at most 64 characters.")
+        String timezone,
+
         @Relation(MANY_TO_MANY)
         @JoinTable(name = "shift_tags")
         List<Tag> tags
@@ -57,6 +64,10 @@ public record Shift(
         }
         if (capacity != null && capacity < 1) {
             throw new ValidationException("Shift capacity must be at least 1.");
+        }
+        timezone = Text.normalize(timezone);
+        if (!isVirtual && timezone != null) {
+            throw new ValidationException("Timezone can only be set for virtual shifts.");
         }
     }
 
@@ -69,7 +80,20 @@ public record Shift(
             OffsetDateTime endTime,
             List<Tag> tags
     ) {
-        this(id, project, isVirtual, location, startTime, endTime, null, tags);
+        this(id, project, isVirtual, location, startTime, endTime, null, null, tags);
+    }
+
+    public Shift(
+            UUID id,
+            Project project,
+            boolean isVirtual,
+            @Nullable Location location,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            @Nullable Integer capacity,
+            List<Tag> tags
+    ) {
+        this(id, project, isVirtual, location, startTime, endTime, capacity, null, tags);
     }
 
     public static Shift forSubmission(
@@ -81,7 +105,7 @@ public record Shift(
             @NotNull OffsetDateTime endTime,
             @Nullable List<Tag> tags
     ) {
-        return forSubmission(id, project, isVirtual, location, startTime, endTime, null, tags);
+        return forSubmission(id, project, isVirtual, location, startTime, endTime, null, null, tags);
     }
 
     public static Shift forSubmission(
@@ -94,7 +118,29 @@ public record Shift(
             @Nullable Integer capacity,
             @Nullable List<Tag> tags
     ) {
-        return new Shift(id, project, isVirtual, location, startTime, endTime, capacity, tags);
+        return forSubmission(id, project, isVirtual, location, startTime, endTime, capacity, null, tags);
+    }
+
+    public static Shift forSubmission(
+            @Nullable UUID id,
+            @Nullable Project project,
+            boolean isVirtual,
+            @Nullable Location location,
+            @NotNull OffsetDateTime startTime,
+            @NotNull OffsetDateTime endTime,
+            @Nullable Integer capacity,
+            @Nullable String timezone,
+            @Nullable List<Tag> tags
+    ) {
+        return new Shift(id, project, isVirtual, location, startTime, endTime, capacity, timezone, tags);
+    }
+
+    @Nullable
+    public String effectiveTimezone() {
+        if (isVirtual) {
+            return Objects.requireNonNullElse(timezone, "UTC");
+        }
+        return location != null ? Text.normalize(location.timezone()) : null;
     }
 
     /**
@@ -113,6 +159,7 @@ public record Shift(
                 this.startTime(),
                 this.endTime(),
                 this.capacity(),
+                this.timezone(),
                 this.tags()
         );
     }
@@ -130,6 +177,7 @@ public record Shift(
                 this.startTime(),
                 this.endTime(),
                 this.capacity(),
+                this.timezone(),
                 newTags
         );
     }
@@ -147,6 +195,7 @@ public record Shift(
                 source.startTime(),
                 source.endTime(),
                 source.capacity(),
+                source.timezone(),
                 newTags
         );
     }

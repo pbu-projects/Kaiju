@@ -111,6 +111,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             timezone() == "America/Denver"
             shifts().size() == 2
             shifts()[0].id() == earlierShift.id()
+            shifts()[0].timezone() == "America/Denver"
             shifts()[0].capacity() == 4
             shifts()[0].remainingSpots() == 2
             shifts()[0].tags()*.id() == [tag.id()]
@@ -195,6 +196,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         def pastShift = dataBuilder.shift()
                 .forProject(virtualProject)
                 .asVirtual()
+                .withTimezone("America/Denver")
                 .withTimes(pastStart, pastStart.plusHours(2))
                 .withCapacity(10)
                 .persist()
@@ -214,9 +216,11 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             allResp.status == HttpStatus.OK
             allResp.body().locations().isEmpty()
             allResp.body().virtualShifts()*.id() == [pastShift.id(), futureShift.id()]
+            allResp.body().virtualShifts()*.timezone() == ["America/Denver", "UTC"]
             upcomingResp.status == HttpStatus.OK
             upcomingResp.body().locations().isEmpty()
             upcomingResp.body().virtualShifts()*.id() == [futureShift.id()]
+            upcomingResp.body().virtualShifts()*.timezone() == ["UTC"]
         }
     }
 
@@ -540,6 +544,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         def location = dataBuilder.location()
                 .withName("River Trailhead")
                 .withAddress("400 River Rd", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
                 .atPoint(-104.9903d, 39.7392d)
                 .persist()
         def project = dataBuilder.project()
@@ -565,8 +570,22 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
                 .withTimes(now.plusDays(2), now.plusDays(2).plusHours(2))
                 .withCapacity(5)
                 .persist()
+        def virtualDenverShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimezone("America/Denver")
+                .withTimes(now.plusDays(3), now.plusDays(3).plusHours(2))
+                .withCapacity(5)
+                .persist()
+        def virtualUtcShift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimes(now.plusDays(4), now.plusDays(4).plusHours(2))
+                .withCapacity(5)
+                .persist()
 
-        when: "requesting by exact slug, uppercase slug, and upcomingOnly=true"
+        when: "requesting by id detail, exact slug, uppercase slug, and upcomingOnly=true"
+        def detailResp = client.exchange(HttpRequest.GET("/projects/${project.id()}/detail"), ProjectDetailView)
         def exactResp = client.exchange(HttpRequest.GET("/projects/slug/${expectedSlug}"), ProjectDetailView)
         def upperResp = client.exchange(HttpRequest.GET("/projects/slug/${expectedSlug.toUpperCase(Locale.ROOT)}"), ProjectDetailView)
         def upcomingResp = client.exchange(
@@ -574,7 +593,14 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
                 ProjectDetailView
         )
 
-        then: "all requests resolve to the same project with case-insensitive matching and upcoming filtering"
+        then: "all requests resolve to the same project with case-insensitive matching, timezones, and upcoming filtering"
+        verifyAll(detailResp.body()) {
+            detailResp.status == HttpStatus.OK
+            id() == project.id()
+            locations()[0].shifts()*.timezone() == ["America/Denver", "America/Denver"]
+            virtualShifts()*.id() == [virtualDenverShift.id(), virtualUtcShift.id()]
+            virtualShifts()*.timezone() == ["America/Denver", "UTC"]
+        }
         verifyAll(exactResp.body()) {
             exactResp.status == HttpStatus.OK
             id() == project.id()
@@ -587,6 +613,9 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             contributions().size() == 1
             locations().size() == 1
             locations()[0].shifts()*.id() == [pastShift.id(), futureShift.id()]
+            locations()[0].shifts()*.timezone() == ["America/Denver", "America/Denver"]
+            virtualShifts()*.id() == [virtualDenverShift.id(), virtualUtcShift.id()]
+            virtualShifts()*.timezone() == ["America/Denver", "UTC"]
         }
         verifyAll(upperResp.body()) {
             upperResp.status == HttpStatus.OK
@@ -598,6 +627,9 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
             upcomingResp.status == HttpStatus.OK
             id() == project.id()
             locations()[0].shifts()*.id() == [futureShift.id()]
+            locations()[0].shifts()*.timezone() == ["America/Denver"]
+            virtualShifts()*.id() == [virtualDenverShift.id(), virtualUtcShift.id()]
+            virtualShifts()*.timezone() == ["America/Denver", "UTC"]
         }
     }
 

@@ -44,6 +44,7 @@ public record ManagedSignupView(
         @Nullable String venuePostalCode,
         @Nullable String venueCountryCode,
         @Nullable String venueTimezone,
+        @Nullable String timezone,
         @Nullable String preparationNotes
 ) {
     public static ManagedSignupView from(ShiftSignup signup) {
@@ -81,6 +82,7 @@ public record ManagedSignupView(
                 mapField(location, Location::postalCode),
                 mapField(location, Location::countryCode),
                 mapField(location, Location::timezone),
+                mapField(shift, Shift::effectiveTimezone),
                 mapField(project, Project::preparationNotes)
         );
     }

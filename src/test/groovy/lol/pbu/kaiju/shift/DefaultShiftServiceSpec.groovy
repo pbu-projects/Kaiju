@@ -977,4 +977,72 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         HttpStatusException deleteEx = thrown()
         deleteEx.status == HttpStatus.BAD_REQUEST
     }
+
+    @Unroll
+    def "#operation rejects invalid virtual shift timezone '#badTimezone' with BAD_REQUEST"() {
+        given: "an active virtual project and an existing shift for updates"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def existing = operation == "updateShift"
+                ? track(shiftService.createShift(Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, "America/Denver", []), ctx.admin.id()))
+                : null
+        def payload = Shift.forSubmission(
+                existing?.id(),
+                existing == null ? ctx.virtualProject : null,
+                true,
+                null,
+                start,
+                end,
+                5,
+                badTimezone,
+                []
+        )
+
+        when: "submitting the invalid timezone"
+        if (operation == "updateShift") {
+            shiftService.updateShift(existing.id(), payload, ctx.admin.id())
+        } else {
+            shiftService.createShift(payload, ctx.admin.id())
+        }
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [operation, badTimezone] << [
+                ["createShift", "updateShift"],
+                ["Mars/Olympus", "Not/A_Zone", "+05:00", "Z", "EST", "America/Not_Real", "A" * 65]
+        ].combinations()
+    }
+
+    def "toShiftView and toShiftViews return effective timezone for virtual and physical shifts"() {
+        given: "virtual shifts with and without timezone and a physical shift at a Denver location"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def virtualDenver = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, "America/Denver", []),
+                ctx.admin.id()
+        ))
+        def virtualUtc = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, null, []),
+                ctx.admin.id()
+        ))
+        def physicalShift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.activeProject, false, ctx.allowedLoc, start, end, 5, null, []),
+                ctx.admin.id()
+        ))
+
+        when: "converting single and batch shifts to ShiftView"
+        def singleView = shiftService.toShiftView(virtualDenver)
+        def batchViews = shiftService.toShiftViews([virtualDenver, virtualUtc, physicalShift])
+
+        then: "ShiftView.timezone reflects effectiveTimezone()"
+        verifyAll {
+            singleView.timezone() == "America/Denver"
+            batchViews*.timezone() == ["America/Denver", "UTC", ctx.allowedLoc.timezone()]
+        }
+    }
 }

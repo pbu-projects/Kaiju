@@ -59,6 +59,7 @@ import jakarta.annotation.Generated;
     PersonalPlanView.JSON_PROPERTY_VENUE_POSTAL_CODE,
     PersonalPlanView.JSON_PROPERTY_VENUE_COUNTRY_CODE,
     PersonalPlanView.JSON_PROPERTY_VENUE_TIMEZONE,
+    PersonalPlanView.JSON_PROPERTY_TIMEZONE,
     PersonalPlanView.JSON_PROPERTY_ACCESSIBILITY_NOTES,
     PersonalPlanView.JSON_PROPERTY_PREPARATION_NOTES,
 })
@@ -94,6 +95,7 @@ public class PersonalPlanView {
     public static final String JSON_PROPERTY_VENUE_POSTAL_CODE = "venuePostalCode";
     public static final String JSON_PROPERTY_VENUE_COUNTRY_CODE = "venueCountryCode";
     public static final String JSON_PROPERTY_VENUE_TIMEZONE = "venueTimezone";
+    public static final String JSON_PROPERTY_TIMEZONE = "timezone";
     public static final String JSON_PROPERTY_ACCESSIBILITY_NOTES = "accessibilityNotes";
     public static final String JSON_PROPERTY_PREPARATION_NOTES = "preparationNotes";
 
@@ -223,6 +225,11 @@ public class PersonalPlanView {
     @JsonProperty(JSON_PROPERTY_VENUE_TIMEZONE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String venueTimezone;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_TIMEZONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String timezone;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_ACCESSIBILITY_NOTES)
@@ -982,6 +989,32 @@ public class PersonalPlanView {
     }
 
     /**
+     * @return the timezone property value
+     */
+    public String getTimezone() {
+        return timezone;
+    }
+
+    /**
+     * Set the timezone property value
+     *
+     * @param timezone property value to set
+     */
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    /**
+     * Set timezone in a chainable fashion.
+     *
+     * @return The same instance of PersonalPlanView for chaining.
+     */
+    public PersonalPlanView timezone(String timezone) {
+        this.timezone = timezone;
+        return this;
+    }
+
+    /**
      * @return the accessibilityNotes property value
      */
     public String getAccessibilityNotes() {
@@ -1070,13 +1103,14 @@ public class PersonalPlanView {
             && Objects.equals(this.venuePostalCode, personalPlanView.venuePostalCode)
             && Objects.equals(this.venueCountryCode, personalPlanView.venueCountryCode)
             && Objects.equals(this.venueTimezone, personalPlanView.venueTimezone)
+            && Objects.equals(this.timezone, personalPlanView.timezone)
             && Objects.equals(this.accessibilityNotes, personalPlanView.accessibilityNotes)
             && Objects.equals(this.preparationNotes, personalPlanView.preparationNotes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, status, groupSize, createdAt, projectId, projectTitle, projectStatus, organizationId, organizationName, shiftId, shiftStartTime, shiftEndTime, isVirtual, cancelledAt, projectSlug, projectImageUrl, slotId, slotTitle, slotStartTime, slotEndTime, locationId, venueName, venueAddressLine, venueCity, venueStateProvince, venuePostalCode, venueCountryCode, venueTimezone, accessibilityNotes, preparationNotes);
+        return Objects.hash(id, status, groupSize, createdAt, projectId, projectTitle, projectStatus, organizationId, organizationName, shiftId, shiftStartTime, shiftEndTime, isVirtual, cancelledAt, projectSlug, projectImageUrl, slotId, slotTitle, slotStartTime, slotEndTime, locationId, venueName, venueAddressLine, venueCity, venueStateProvince, venuePostalCode, venueCountryCode, venueTimezone, timezone, accessibilityNotes, preparationNotes);
     }
 
     @Override
@@ -1110,6 +1144,7 @@ public class PersonalPlanView {
             + "venuePostalCode: " + getVenuePostalCode() + ", "
             + "venueCountryCode: " + getVenueCountryCode() + ", "
             + "venueTimezone: " + getVenueTimezone() + ", "
+            + "timezone: " + getTimezone() + ", "
             + "accessibilityNotes: " + getAccessibilityNotes() + ", "
             + "preparationNotes: " + getPreparationNotes()
             + ")";

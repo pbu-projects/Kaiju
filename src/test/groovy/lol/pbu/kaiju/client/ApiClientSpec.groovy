@@ -323,6 +323,7 @@ class ApiClientSpec extends BaseControllerSpec {
                 .withName("Client Location")
                 .withAddress("123 Client St", "Denver", "CO", "80202", "US")
                 .atPoint(-104.9903d, 39.7392d)
+                .withTimezone("America/Denver")
                 .withAccessibilityNotes("Ramp access")
                 .persist()
         def activeProj = dataBuilder.project()
@@ -332,12 +333,15 @@ class ApiClientSpec extends BaseControllerSpec {
                 .withStatus(DomainProjectStatus.ACTIVE)
                 .atLocation(loc)
                 .persist()
-        dataBuilder.shift().forProject(activeProj).atLocation(loc).withCapacity(6).persist()
+        def physicalShift = dataBuilder.shift().forProject(activeProj).atLocation(loc).withCapacity(6).persist()
+        def virtualShift = dataBuilder.shift().forProject(activeProj).asVirtual().withTimezone("America/Denver").withCapacity(4).persist()
 
-        when: "fetching project locations anonymously via generated client"
+        when: "fetching project locations and shift view anonymously via generated client"
         ProjectLocationsView locationsView = defaultApi.getProjectLocations(activeProj.id(), false)
+        def physicalShiftView = defaultApi.getShift(physicalShift.id())
+        def virtualShiftView = defaultApi.getShift(virtualShift.id())
 
-        then: "location details and shift remainingSpots are populated"
+        then: "location details, shift remainingSpots, and shift timezones are populated"
         verifyAll(locationsView) {
             it != null
             projectId == activeProj.id()
@@ -347,6 +351,12 @@ class ApiClientSpec extends BaseControllerSpec {
             locations[0].shifts.size() == 1
             locations[0].shifts[0].capacity == 6
             locations[0].shifts[0].remainingSpots == 6
+            locations[0].shifts[0].timezone == "America/Denver"
+            virtualShifts.size() == 1
+            virtualShifts[0].id == virtualShift.id()
+            virtualShifts[0].timezone == "America/Denver"
+            physicalShiftView.timezone == "America/Denver"
+            virtualShiftView.timezone == "America/Denver"
         }
     }
 
@@ -1084,6 +1094,7 @@ class ApiClientSpec extends BaseControllerSpec {
             upcoming.content[0].projectId == project.id()
             upcoming.content[0].shiftId == shift.id()
             upcoming.content[0].venueName == loc.name()
+            upcoming.content[0].timezone == loc.timezone()
         }
 
         when: "cancelling the personal plan and listing UPCOMING and PAST plans"

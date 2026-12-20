@@ -43,6 +43,7 @@ import jakarta.annotation.Generated;
     Shift.JSON_PROPERTY_TAGS,
     Shift.JSON_PROPERTY_LOCATION,
     Shift.JSON_PROPERTY_CAPACITY,
+    Shift.JSON_PROPERTY_TIMEZONE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -56,6 +57,7 @@ public class Shift {
     public static final String JSON_PROPERTY_TAGS = "tags";
     public static final String JSON_PROPERTY_LOCATION = "location";
     public static final String JSON_PROPERTY_CAPACITY = "capacity";
+    public static final String JSON_PROPERTY_TIMEZONE = "timezone";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -93,6 +95,12 @@ public class Shift {
     @JsonProperty(JSON_PROPERTY_CAPACITY)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Integer capacity;
+
+    @Nullable
+    @Size(max = 64, message = "Shift timezone must be at most 64 characters.")
+    @JsonProperty(JSON_PROPERTY_TIMEZONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String timezone;
 
     public Shift() {
     }
@@ -324,6 +332,32 @@ public class Shift {
         return this;
     }
 
+    /**
+     * @return the timezone property value
+     */
+    public String getTimezone() {
+        return timezone;
+    }
+
+    /**
+     * Set the timezone property value
+     *
+     * @param timezone property value to set
+     */
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    /**
+     * Set timezone in a chainable fashion.
+     *
+     * @return The same instance of Shift for chaining.
+     */
+    public Shift timezone(String timezone) {
+        this.timezone = timezone;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -340,12 +374,13 @@ public class Shift {
             && Objects.equals(this.endTime, shift.endTime)
             && Objects.equals(this.tags, shift.tags)
             && Objects.equals(this.location, shift.location)
-            && Objects.equals(this.capacity, shift.capacity);
+            && Objects.equals(this.capacity, shift.capacity)
+            && Objects.equals(this.timezone, shift.timezone);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, location, capacity);
+        return Objects.hash(id, project, isVirtual, startTime, endTime, tags, location, capacity, timezone);
     }
 
     @Override
@@ -358,7 +393,8 @@ public class Shift {
             + "endTime: " + getEndTime() + ", "
             + "tags: " + getTags() + ", "
             + "location: " + getLocation() + ", "
-            + "capacity: " + getCapacity()
+            + "capacity: " + getCapacity() + ", "
+            + "timezone: " + getTimezone()
             + ")";
     }
 

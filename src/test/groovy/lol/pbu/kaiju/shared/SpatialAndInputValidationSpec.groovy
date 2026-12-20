@@ -736,11 +736,111 @@ class SpatialAndInputValidationSpec extends Specification {
         "range with missing end time"   | ([startTime: { OffsetDateTime.of(2026, 6, 15, 10, 0, 0, 0, ZoneOffset.UTC) }, endTime: { null }] as ShiftTimeRange)
     }
 
-    def "ValidShiftLocationValidator accepts null ShiftLocation"() {
+    def "ValidShiftLocationValidator accepts null ShiftLocation and checks context-null timezone rules"() {
         given:
         ValidShiftLocationValidator locationValidator = new ValidShiftLocationValidator()
+        OffsetDateTime start = OffsetDateTime.of(2026, 6, 15, 10, 0, 0, 0, ZoneOffset.UTC)
+        def virtualWithZone = new CreateShiftRequest(UUID.randomUUID(), true, null, start, start.plusHours(2), null, "America/Denver", null)
+        def physicalWithZone = new CreateShiftRequest(UUID.randomUUID(), false, UUID.randomUUID(), start, start.plusHours(2), null, "America/Denver", null)
 
         expect:
-        locationValidator.isValid(null, null)
+        verifyAll {
+            locationValidator.isValid(null, null)
+            locationValidator.isValid(virtualWithZone, null)
+            !locationValidator.isValid(physicalWithZone, null)
+        }
+    }
+
+    @Unroll
+    def "#requestType accepts and normalizes valid virtual shift timezone '#rawTimezone'"() {
+        given:
+        OffsetDateTime start = OffsetDateTime.of(2026, 6, 15, 10, 0, 0, 0, ZoneOffset.UTC)
+        OffsetDateTime end = start.plusHours(2)
+        def request = requestType == "CreateShiftRequest"
+                ? new CreateShiftRequest(UUID.randomUUID(), true, null, start, end, null, rawTimezone, null)
+                : new UpdateShiftRequest(true, null, start, end, null, rawTimezone, null)
+
+        when:
+        def violations = validator.validate(request)
+
+        then:
+        verifyAll {
+            violations.isEmpty()
+            request.timezone() == expectedTimezone
+        }
+
+        where:
+        [requestType, tzCase] << [
+                ["CreateShiftRequest", "UpdateShiftRequest"],
+                [
+                        [raw: "America/Denver", expected: "America/Denver"],
+                        [raw: "  America/New_York  ", expected: "America/New_York"],
+                        [raw: "UTC", expected: "UTC"],
+                        [raw: "Etc/UTC", expected: "Etc/UTC"],
+                        [raw: "   ", expected: null],
+                        [raw: null, expected: null]
+                ]
+        ].combinations()
+        rawTimezone = tzCase.raw
+        expectedTimezone = tzCase.expected
+    }
+
+    @Unroll
+    def "#requestType rejects invalid virtual shift timezone '#badTimezone'"() {
+        given:
+        OffsetDateTime start = OffsetDateTime.of(2026, 6, 15, 10, 0, 0, 0, ZoneOffset.UTC)
+        OffsetDateTime end = start.plusHours(2)
+        def request = requestType == "CreateShiftRequest"
+                ? new CreateShiftRequest(UUID.randomUUID(), true, null, start, end, null, badTimezone, null)
+                : new UpdateShiftRequest(true, null, start, end, null, badTimezone, null)
+
+        when:
+        def violations = validator.validate(request)
+
+        then:
+        verifyAll {
+            !violations.isEmpty()
+            violations.every { it.propertyPath.toString() == "timezone" }
+        }
+
+        where:
+        [requestType, badTimezone] << [
+                ["CreateShiftRequest", "UpdateShiftRequest"],
+                ["Mars/Olympus", "Not/A_Zone", "+05:00", "Z", "EST", "America/Not_Real", "A" * 65]
+        ].combinations()
+    }
+
+    @Unroll
+    def "#requestType rejects timezone '#timezoneValue' on physical shift without masking location errors"() {
+        given:
+        OffsetDateTime start = OffsetDateTime.of(2026, 6, 15, 10, 0, 0, 0, ZoneOffset.UTC)
+        OffsetDateTime end = start.plusHours(2)
+        def requestWithLoc = requestType == "CreateShiftRequest"
+                ? new CreateShiftRequest(UUID.randomUUID(), false, UUID.randomUUID(), start, end, null, timezoneValue, null)
+                : new UpdateShiftRequest(false, UUID.randomUUID(), start, end, null, timezoneValue, null)
+        def requestMissingLoc = requestType == "CreateShiftRequest"
+                ? new CreateShiftRequest(UUID.randomUUID(), false, null, start, end, null, timezoneValue, null)
+                : new UpdateShiftRequest(false, null, start, end, null, timezoneValue, null)
+
+        when:
+        def withLocViolations = validator.validate(requestWithLoc)
+        def missingLocViolations = validator.validate(requestMissingLoc)
+
+        then:
+        verifyAll {
+            withLocViolations.any {
+                it.propertyPath.toString() == "timezone" &&
+                        it.message == "Timezone can only be set for virtual shifts."
+            }
+            missingLocViolations.any {
+                it.message == "A shift must have a location if it is not virtual, and must not have a location if it is virtual."
+            }
+        }
+
+        where:
+        [requestType, timezoneValue] << [
+                ["CreateShiftRequest", "UpdateShiftRequest"],
+                ["America/Denver", "Mars/Olympus"]
+        ].combinations()
     }
 }

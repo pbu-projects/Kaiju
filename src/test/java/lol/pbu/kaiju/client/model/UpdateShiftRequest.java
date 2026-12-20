@@ -37,6 +37,7 @@ import jakarta.annotation.Generated;
     UpdateShiftRequest.JSON_PROPERTY_END_TIME,
     UpdateShiftRequest.JSON_PROPERTY_LOCATION_ID,
     UpdateShiftRequest.JSON_PROPERTY_CAPACITY,
+    UpdateShiftRequest.JSON_PROPERTY_TIMEZONE,
     UpdateShiftRequest.JSON_PROPERTY_TAG_IDS,
 })
 @Serdeable
@@ -48,6 +49,7 @@ public class UpdateShiftRequest {
     public static final String JSON_PROPERTY_END_TIME = "endTime";
     public static final String JSON_PROPERTY_LOCATION_ID = "locationId";
     public static final String JSON_PROPERTY_CAPACITY = "capacity";
+    public static final String JSON_PROPERTY_TIMEZONE = "timezone";
     public static final String JSON_PROPERTY_TAG_IDS = "tagIds";
 
     @NotNull
@@ -72,6 +74,12 @@ public class UpdateShiftRequest {
     @JsonProperty(JSON_PROPERTY_CAPACITY)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private Integer capacity;
+
+    @Nullable
+    @Size(max = 64, message = "Shift timezone must be at most 64 characters.")
+    @JsonProperty(JSON_PROPERTY_TIMEZONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String timezone;
 
     @Nullable
     @Size(max = 50, message = "A shift cannot have more than 50 tags.")
@@ -219,6 +227,32 @@ public class UpdateShiftRequest {
     }
 
     /**
+     * @return the timezone property value
+     */
+    public String getTimezone() {
+        return timezone;
+    }
+
+    /**
+     * Set the timezone property value
+     *
+     * @param timezone property value to set
+     */
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    /**
+     * Set timezone in a chainable fashion.
+     *
+     * @return The same instance of UpdateShiftRequest for chaining.
+     */
+    public UpdateShiftRequest timezone(String timezone) {
+        this.timezone = timezone;
+        return this;
+    }
+
+    /**
      * @return the tagIds property value
      */
     public List<@NotNull UUID> getTagIds() {
@@ -271,12 +305,13 @@ public class UpdateShiftRequest {
             && Objects.equals(this.endTime, updateShiftRequest.endTime)
             && Objects.equals(this.locationId, updateShiftRequest.locationId)
             && Objects.equals(this.capacity, updateShiftRequest.capacity)
+            && Objects.equals(this.timezone, updateShiftRequest.timezone)
             && Objects.equals(this.tagIds, updateShiftRequest.tagIds);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(isVirtual, startTime, endTime, locationId, capacity, tagIds);
+        return Objects.hash(isVirtual, startTime, endTime, locationId, capacity, timezone, tagIds);
     }
 
     @Override
@@ -287,6 +322,7 @@ public class UpdateShiftRequest {
             + "endTime: " + getEndTime() + ", "
             + "locationId: " + getLocationId() + ", "
             + "capacity: " + getCapacity() + ", "
+            + "timezone: " + getTimezone() + ", "
             + "tagIds: " + getTagIds()
             + ")";
     }

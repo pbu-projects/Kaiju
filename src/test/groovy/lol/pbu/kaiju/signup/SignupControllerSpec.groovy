@@ -91,6 +91,9 @@ class SignupControllerSpec extends BaseControllerSpec {
                 .withCapacity(shiftCapacity)
         if (isVirtual) {
             shiftBuilder.asVirtual()
+            if (opts.containsKey("timezone")) {
+                shiftBuilder.withTimezone(opts.timezone as String)
+            }
         } else {
             shiftBuilder.atLocation(location)
         }
@@ -287,6 +290,7 @@ class SignupControllerSpec extends BaseControllerSpec {
             venuePostalCode() == loc.postalCode()
             venueCountryCode() == loc.countryCode()
             venueTimezone() == "America/Denver"
+            timezone() == "America/Denver"
             preparationNotes() == project.preparationNotes()
         }
 
@@ -294,9 +298,10 @@ class SignupControllerSpec extends BaseControllerSpec {
         delivery << ["GET + header", "GET + query", "POST + header", "POST + body"]
     }
 
-    def "GET /signups/manage returns isVirtual true and null venue fields for a virtual shift"() {
+    @Unroll
+    def "GET and POST /signups/manage return venueTimezone null and effective timezone '#expectedTimezone' for virtual shift with timezone='#configuredTimezone'"() {
         given: "a virtual shift with a guest signup"
-        Map ctx = createManageFixture(isVirtual: true, withSlot: false)
+        Map ctx = createManageFixture(isVirtual: true, timezone: configuredTimezone, withSlot: false)
         Project project = ctx.project as Project
         Shift shift = ctx.shift as Shift
 
@@ -306,14 +311,14 @@ class SignupControllerSpec extends BaseControllerSpec {
                 groupSize : 1
         ])
 
-        when: "the guest fetches their virtual shift booking"
-        HttpResponse<ManagedSignupView> response = getManagedSignup(created.managementToken())
-        ManagedSignupView view = response.body()
+        when: "the guest fetches and then cancels their virtual shift booking"
+        HttpResponse<ManagedSignupView> getResp = getManagedSignup(created.managementToken())
+        HttpResponse<ManagedSignupView> cancelResp = cancelManagedSignup(created.managementToken())
 
-        then: "200 OK is returned with Cache-Control no-store, isVirtual true, and null venue and slot fields"
-        verifyAll(view) {
-            response.status == HttpStatus.OK
-            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        then: "200 OK is returned with Cache-Control no-store, isVirtual true, null venue fields, and expected effective timezone"
+        verifyAll(getResp.body()) {
+            getResp.status == HttpStatus.OK
+            getResp.header(HttpHeaders.CACHE_CONTROL) == "no-store"
             id() == created.id()
             projectId() == project.id()
             shiftId() == shift.id()
@@ -329,7 +334,20 @@ class SignupControllerSpec extends BaseControllerSpec {
             venuePostalCode() == null
             venueCountryCode() == null
             venueTimezone() == null
+            timezone() == expectedTimezone
         }
+        verifyAll(cancelResp.body()) {
+            cancelResp.status == HttpStatus.OK
+            cancelResp.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            status() == SignupStatus.CANCELLED
+            venueTimezone() == null
+            timezone() == expectedTimezone
+        }
+
+        where:
+        configuredTimezone | expectedTimezone
+        null               | "UTC"
+        "America/Denver"   | "America/Denver"
     }
 
     @Unroll
