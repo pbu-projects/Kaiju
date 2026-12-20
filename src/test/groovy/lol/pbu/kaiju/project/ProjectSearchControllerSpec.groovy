@@ -1540,16 +1540,19 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         double lon = -111.8910d
         double lat = 40.7608d
         String token = UUID.randomUUID().toString().take(8)
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
-        LocalDate targetDay = now.plusDays(2).toLocalDate()
-        LocalDate otherDay = now.plusDays(5).toLocalDate()
+        LocalDate targetDay = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).toLocalDate()
+        LocalDate otherDay = targetDay.plusDays(3)
+        OffsetDateTime targetStart = targetDay.atTime(18, 0).atOffset(ZoneOffset.UTC)
+        OffsetDateTime targetEnd = targetStart.plusHours(2)
+        OffsetDateTime otherStart = otherDay.atTime(18, 0).atOffset(ZoneOffset.UTC)
+        OffsetDateTime otherEnd = otherStart.plusHours(2)
 
         def (venueMismatch, shiftMismatch, validSame) = createSearchProjects([
                 [
                         title: "VenueMismatch ${token}",
                         sites: [
-                                [name: "NearFull", lon: lon, lat: lat, plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
-                                [name: "FarOpen", lon: lon + 0.5d, lat: lat + 0.5d, plusDays: 2, capacity: 10]
+                                [name: "NearFull", lon: lon, lat: lat, startTime: targetStart, endTime: targetEnd, capacity: 2, signups: [[groupSize: 2]]],
+                                [name: "FarOpen", lon: lon + 0.5d, lat: lat + 0.5d, startTime: targetStart, endTime: targetEnd, capacity: 10]
                         ]
                 ],
                 [
@@ -1559,19 +1562,19 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                                 lon   : lon,
                                 lat   : lat,
                                 shifts: [
-                                        [plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
-                                        [plusDays: 5, capacity: 10]
+                                        [startTime: targetStart, endTime: targetEnd, capacity: 2, signups: [[groupSize: 2]]],
+                                        [startTime: otherStart, endTime: otherEnd, capacity: 10]
                                 ]
                         ]],
                         virtualShifts: [
-                                [plusDays: 2, capacity: 2, signups: [[groupSize: 2]]],
-                                [plusDays: 5, capacity: 10]
+                                [startTime: targetStart, endTime: targetEnd, capacity: 2, signups: [[groupSize: 2]]],
+                                [startTime: otherStart, endTime: otherEnd, capacity: 10]
                         ]
                 ],
                 [
                         title        : "ValidMatch ${token}",
-                        sites        : [[name: "ValidSite", lon: lon, lat: lat, plusDays: 2, capacity: 5, signups: [[groupSize: 2]]]],
-                        virtualShifts: [[plusDays: 2, capacity: 5, signups: [[groupSize: 2]]]]
+                        sites        : [[name: "ValidSite", lon: lon, lat: lat, startTime: targetStart, endTime: targetEnd, capacity: 5, signups: [[groupSize: 2]]]],
+                        virtualShifts: [[startTime: targetStart, endTime: targetEnd, capacity: 5, signups: [[groupSize: 2]]]]
                 ]
         ])
 
