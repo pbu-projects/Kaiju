@@ -82,6 +82,39 @@ public class NotificationService {
         this.sendSemaphore = new Semaphore(Math.max(1, properties.maxConcurrentSends()));
     }
 
+    public boolean isEnabled() {
+        return properties.enabled();
+    }
+
+    public void acquireEmailResendLock(String normalizedEmail) {
+        outboxRepository.acquireEmailResendLock(normalizedEmail);
+    }
+
+    public boolean existsRecentResendForShiftAndEmail(
+            UUID shiftId,
+            String normalizedEmail,
+            OffsetDateTime since
+    ) {
+        return outboxRepository.existsRecentResendForShiftAndEmail(shiftId, normalizedEmail, since);
+    }
+
+    public int countRecentResendsForEmail(String normalizedEmail, OffsetDateTime since) {
+        return outboxRepository.countRecentResendsForEmail(normalizedEmail, since);
+    }
+
+    public void queueManagementLinkResend(
+            List<ShiftSignup> signups,
+            Map<UUID, String> rawTokensBySignupId,
+            OffsetDateTime expiresAt
+    ) {
+        if (!properties.enabled() || signups.isEmpty()) {
+            return;
+        }
+        Shift primaryShift = Objects.requireNonNull(signups.getFirst().shift(), "Signup shift is required.");
+        EmailMessage message = templateRenderer.renderManagementLinkResend(signups, rawTokensBySignupId, expiresAt);
+        queueEmail(NotificationEventType.MANAGEMENT_LINK_RESEND, null, primaryShift.id(), null, message);
+    }
+
     public void queueBookingConfirmation(ShiftSignup signup, @Nullable String rawManagementToken) {
         if (!properties.enabled()) {
             return;
@@ -275,12 +308,23 @@ public class NotificationService {
             @Nullable String dedupeKey,
             EmailMessage message
     ) {
+        return queueEmail(eventType, signupId, null, dedupeKey, message);
+    }
+
+    private Optional<UUID> queueEmail(
+            NotificationEventType eventType,
+            @Nullable UUID signupId,
+            @Nullable UUID shiftId,
+            @Nullable String dedupeKey,
+            EmailMessage message
+    ) {
         if (!properties.enabled()) {
             return Optional.empty();
         }
         Optional<UUID> insertedId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
                 eventType,
                 signupId,
+                shiftId,
                 dedupeKey,
                 message,
                 nowUtc()
@@ -376,13 +420,15 @@ public class NotificationService {
 
     @Nullable
     private EmailMessage resolveMessageForDelivery(NotificationOutbox item, OffsetDateTime now) {
+        if (item.eventType() == NotificationEventType.MANAGEMENT_LINK_RESEND) {
+            if (!outboxRepository.isResendShiftEmailEligible(item.shiftId(), item.recipientEmail(), now)) {
+                skipIneligibleResend(item, now);
+                return null;
+            }
+            return buildStoredEmailMessage(item);
+        }
         if (item.eventType() != NotificationEventType.SHIFT_REMINDER) {
-            return new EmailMessage(
-                    item.recipientEmail(),
-                    item.subject(),
-                    Objects.requireNonNullElse(item.bodyText(), ""),
-                    item.bodyHtml()
-            );
+            return buildStoredEmailMessage(item);
         }
         if (item.signupId() == null) {
             skipIneligibleReminder(item, now);
@@ -398,6 +444,15 @@ public class NotificationService {
             return null;
         }
         return templateRenderer.renderShiftReminder(freshReminder.get());
+    }
+
+    private static EmailMessage buildStoredEmailMessage(NotificationOutbox item) {
+        return new EmailMessage(
+                item.recipientEmail(),
+                item.subject(),
+                Objects.requireNonNullElse(item.bodyText(), ""),
+                item.bodyHtml()
+        );
     }
 
     private static boolean isSupersededReminderKey(@Nullable String dedupeKey, UpcomingShiftReminder reminder) {
@@ -420,7 +475,13 @@ public class NotificationService {
     private void skipIneligibleReminder(NotificationOutbox item, OffsetDateTime now) {
         LOG.info("Skipping shift reminder outbox item {} for signup {} because it is no longer eligible.",
                 item.id(), item.signupId());
-        markSkippedIneligibleInNewTx(item, now);
+        markSkippedIneligibleInNewTx(item, now, "Skipped: signup is no longer eligible for reminder");
+    }
+
+    private void skipIneligibleResend(NotificationOutbox item, OffsetDateTime now) {
+        LOG.info("Skipping management link resend outbox item {} for shift {} because it is no longer eligible.",
+                item.id(), item.shiftId());
+        markSkippedIneligibleInNewTx(item, now, "Skipped: signup is no longer eligible for management link resend");
     }
 
     private void markSentInNewTx(NotificationOutbox item) {
@@ -430,7 +491,7 @@ public class NotificationService {
         );
     }
 
-    private void markSkippedIneligibleInNewTx(NotificationOutbox item, OffsetDateTime now) {
+    private void markSkippedIneligibleInNewTx(NotificationOutbox item, OffsetDateTime now, String reason) {
         transactionOperations.execute(
                 TransactionDefinition.of(Propagation.REQUIRES_NEW),
                 status -> outboxRepository.markFailed(
@@ -438,7 +499,7 @@ public class NotificationService {
                         item.lockedUntil(),
                         item.attemptCount(),
                         now,
-                        "Skipped: signup is no longer eligible for reminder",
+                        reason,
                         true
                 )
         );

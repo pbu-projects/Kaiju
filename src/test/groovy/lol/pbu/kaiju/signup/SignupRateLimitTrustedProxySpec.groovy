@@ -7,8 +7,11 @@ import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.notification.EmailSender
+import lol.pbu.kaiju.notification.NoopEmailSender
 import lol.pbu.kaiju.shift.Shift
 import spock.lang.Unroll
 
@@ -16,19 +19,39 @@ import spock.lang.Unroll
 @Property(name = "kaiju.signup.rate-limit.trusted-proxy-count", value = "1")
 @Property(name = "kaiju.signup.rate-limit.booking-max-requests", value = "2")
 @Property(name = "kaiju.signup.rate-limit.manage-max-requests", value = "2")
+@Property(name = "kaiju.signup.rate-limit.resend-max-requests", value = "2")
+@Property(name = "kaiju.notifications.enabled", value = "true")
+@Property(name = "kaiju.notifications.retry-poll-interval", value = "1h")
+@Property(name = "kaiju.notifications.cleanup-interval", value = "24h")
 @MicronautTest(transactional = false)
 class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
 
     @Inject
     SignupRateLimitProperties rateLimitProperties
 
+    @MockBean(EmailSender)
+    EmailSender emailSender() {
+        return new NoopEmailSender()
+    }
+
+    private static boolean expectsNoStore(String endpoint) {
+        return !endpoint.startsWith("POST /shifts") || endpoint.contains("/resend-link")
+    }
+
+    private static HttpStatus expectedSuccessStatus(String endpoint) {
+        if (endpoint.contains("/resend-link")) {
+            return HttpStatus.ACCEPTED
+        }
+        return endpoint.startsWith("POST /shifts") ? HttpStatus.CREATED : HttpStatus.OK
+    }
+
     @Unroll
     def "visitors behind trusted proxy get independent rate-limit buckets on #endpoint"() {
         given: "a public shift and a guest signup"
         Shift shift = createPublicShift()
         String token = insertGuestSignup(shift)
-        boolean isManage = !endpoint.startsWith("POST /shifts")
-        HttpStatus expectedOk = isManage ? HttpStatus.OK : HttpStatus.CREATED
+        boolean isNoStore = expectsNoStore(endpoint)
+        HttpStatus expectedOk = expectedSuccessStatus(endpoint)
 
         when: "visitor A sends two requests through the proxy"
         HttpResponse<?> a1 = sendRateLimitedEndpoint(endpoint, shift.id(), token, "203.0.113.10")
@@ -40,8 +63,8 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
             rateLimitProperties.trustedProxyCount() == 1
             a1.status == expectedOk
             a2.status == expectedOk
-            !isManage || a1.header(HttpHeaders.CACHE_CONTROL) == "no-store"
-            !isManage || a2.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            !isNoStore || a1.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            !isNoStore || a2.header(HttpHeaders.CACHE_CONTROL) == "no-store"
         }
 
         when: "visitor A sends a third request"
@@ -49,7 +72,7 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
 
         then: "visitor A is throttled with 429 and Retry-After"
         def ex = thrown(HttpClientResponseException)
-        verifyRateLimitResponse(ex, true, isManage)
+        verifyRateLimitResponse(ex, true, isNoStore)
 
         when: "visitor B sends a request through the same proxy"
         HttpResponse<?> b1 = sendRateLimitedEndpoint(endpoint, shift.id(), token, "203.0.113.11")
@@ -57,12 +80,14 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
         then: "visitor B succeeds in their own bucket"
         verifyAll {
             b1.status == expectedOk
-            !isManage || b1.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            !isNoStore || b1.header(HttpHeaders.CACHE_CONTROL) == "no-store"
         }
 
         where:
         endpoint << [
                 "POST /shifts/{id}/signups",
+                "POST /shifts/{id}/signups/resend-link",
+                "POST /shifts/{id}/signups/resend-link/",
                 "GET /signups/manage",
                 "POST /signups/manage",
                 "POST /signups/manage/",
@@ -75,8 +100,8 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
         given: "a public shift and a guest signup"
         Shift shift = createPublicShift()
         String token = insertGuestSignup(shift)
-        boolean isManage = !endpoint.startsWith("POST /shifts")
-        HttpStatus expectedOk = isManage ? HttpStatus.OK : HttpStatus.CREATED
+        boolean isNoStore = expectsNoStore(endpoint)
+        HttpStatus expectedOk = expectedSuccessStatus(endpoint)
         def h1 = headerStyle == "single header" ? "198.51.100.1, 203.0.113.10" : ["198.51.100.1", "203.0.113.10"]
         def h2 = headerStyle == "single header" ? "198.51.100.2, 203.0.113.10" : ["198.51.100.2", "203.0.113.10"]
         def h3 = headerStyle == "single header" ? "198.51.100.3, 203.0.113.10" : ["198.51.100.3", "203.0.113.10"]
@@ -96,11 +121,11 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
 
         then: "the third request is throttled in the 203.0.113.10 bucket"
         def ex = thrown(HttpClientResponseException)
-        verifyRateLimitResponse(ex, true, isManage)
+        verifyRateLimitResponse(ex, true, isNoStore)
 
         where:
         [endpoint, headerStyle] << [
-                ["POST /shifts/{id}/signups", "POST /signups/manage"],
+                ["POST /shifts/{id}/signups", "POST /shifts/{id}/signups/resend-link", "POST /signups/manage"],
                 ["single header", "multiple headers"]
         ].combinations()
     }
@@ -110,8 +135,8 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
         given: "a public shift and a guest signup"
         Shift shift = createPublicShift()
         String token = insertGuestSignup(shift)
-        boolean isManage = !endpoint.startsWith("POST /shifts")
-        HttpStatus expectedOk = isManage ? HttpStatus.OK : HttpStatus.CREATED
+        boolean isNoStore = expectsNoStore(endpoint)
+        HttpStatus expectedOk = expectedSuccessStatus(endpoint)
 
         when: "two requests arrive with invalid or trailing-empty rightmost hops"
         HttpResponse<?> malformed1 = sendRateLimitedEndpoint(endpoint, shift.id(), token, "203.0.113.10, not-an-ip")
@@ -128,7 +153,7 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
 
         then: "it shares the remoteAddress fallback bucket and gets 429"
         def ex = thrown(HttpClientResponseException)
-        verifyRateLimitResponse(ex, true, isManage)
+        verifyRateLimitResponse(ex, true, isNoStore)
 
         when: "a valid forwarded request for 203.0.113.10 arrives"
         HttpResponse<?> validVisitor = sendRateLimitedEndpoint(endpoint, shift.id(), token, "203.0.113.10")
@@ -137,7 +162,7 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
         validVisitor.status == expectedOk
 
         where:
-        endpoint << ["POST /shifts/{id}/signups", "POST /signups/manage"]
+        endpoint << ["POST /shifts/{id}/signups", "POST /shifts/{id}/signups/resend-link", "POST /signups/manage"]
     }
 
     @Unroll
@@ -209,7 +234,7 @@ class SignupRateLimitTrustedProxySpec extends BaseSignupRateLimitSpec {
 
     def "SignupRateLimitProperties allows trustedProxyCount=0 when trustForwardedHeaders is false"() {
         when: "constructing properties with trustForwardedHeaders=false and proxy count 0"
-        SignupRateLimitProperties props = new SignupRateLimitProperties(true, 2, 2, 60, false, 0)
+        SignupRateLimitProperties props = new SignupRateLimitProperties(true, 2, 2, 10, 60, false, 0)
 
         then: "construction succeeds"
         verifyAll(props) {

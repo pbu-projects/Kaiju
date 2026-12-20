@@ -99,12 +99,14 @@ When a frontend server such as https://nextjs.org/[Next.js] calls Kaiju on a vis
 
 * **Lookup (`POST /signups/manage` or `GET /signups/manage`)**: Send the token in the `X-Signup-Management-Token` header or in the JSON body of `POST /signups/manage` (`{"token": "..."}`). Kaiju checks the header first, then the query parameter on `GET`, or the JSON body on `POST`. `POST /signups/manage` ignores `?token=` in the URL.
 * **Cancel (`POST /signups/manage/cancel`)**: Send the token in the `X-Signup-Management-Token` header or in the JSON body (`{"token": "..."}`). Kaiju checks the header first, then the query parameter, then the JSON body.
-* **Email Links**: Confirmation emails (`booking-confirmed.jte`) still send volunteers a clickable `?token=` link to the frontend URL. When Next.js handles that page visit, strip or redact `?token=` from frontend logs and forward the token to Kaiju in the `X-Signup-Management-Token` header or `POST` body.
-* **No Proxy Caching**: Kaiju sets the https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control[Cache-Control] header (`Cache-Control: no-store`) on all `/signups/manage` and `/signups/manage/cancel` responses (including error responses) so proxies never store guest names or emails.
+* **Resending Lost Links (`POST /shifts/{id}/signups/resend-link`)**: Guests who lost their management link can ask for a fresh one by email. Kaiju always returns `202 Accepted` with the same message when email is turned on, sends recovery emails in the background, and keeps any working links valid until a user account claims those signups.
+  ** Recovery cooldown and token lifetime can be tuned with `KAIJU_SIGNUP_RESEND_COOLDOWN` (default `15m` per shift and email), `KAIJU_SIGNUP_RESEND_DAILY_CAP_PER_EMAIL` (default `5` per 24 hours per email across shifts), and `KAIJU_SIGNUP_RESEND_RECOVERY_TOKEN_TTL` (default `24h`).
+* **Email Links**: Confirmation and resend emails (`booking-confirmed.jte`, `management-link-resend.jte`) send volunteers a clickable `?token=` link to the frontend URL. When Next.js handles that page visit, strip or redact `?token=` from frontend logs and forward the token to Kaiju in the `X-Signup-Management-Token` header or `POST` body.
+* **No Proxy Caching**: Kaiju sets the https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control[Cache-Control] header (`Cache-Control: no-store`) on all `/signups/manage`, `/signups/manage/cancel`, and `/shifts/{id}/signups/resend-link` responses (including error responses) so proxies never store guest names or emails.
 
 === Proxy-Safe Signup Rate Limiting
 
-Kaiju limits how fast each IP address can call public booking (`POST /shifts/{id}/signups`) and guest management (`GET`, `HEAD`, `POST /signups/manage`, and `POST /signups/manage/cancel`) endpoints.
+Kaiju limits how fast each IP address can call public booking (`POST /shifts/{id}/signups`), link resend (`POST /shifts/{id}/signups/resend-link`), and guest management (`GET`, `HEAD`, `POST /signups/manage`, and `POST /signups/manage/cancel`) endpoints. Set `KAIJU_SIGNUP_RATE_LIMIT_RESEND_MAX_REQUESTS` (default `10`) to tune the per-IP limit for link resend requests.
 
 By default, `KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS` is `false`, so Kaiju reads the direct socket address. If Next.js proxies all visitor traffic to Kaiju from one server IP, every visitor shares one limit unless trusted proxy headers are enabled:
 

@@ -14,6 +14,7 @@ import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
 import io.micronaut.http.annotation.QueryValue;
+import io.micronaut.http.annotation.Status;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
@@ -25,6 +26,8 @@ import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.signup.BookingResult;
 import lol.pbu.kaiju.signup.CreateShiftSignupRequest;
+import lol.pbu.kaiju.signup.ResendManagementLinkRequest;
+import lol.pbu.kaiju.signup.ResendManagementLinkResponse;
 import lol.pbu.kaiju.signup.ShiftSignupView;
 import lol.pbu.kaiju.signup.SignupService;
 import lol.pbu.kaiju.tag.Tag;
@@ -108,6 +111,26 @@ public class ShiftController {
         UUID actorUserId = principal != null ? UUID.fromString(principal.getName()) : null;
         BookingResult result = signupService.createSignup(id, request, actorUserId, idempotencyKey);
         return result.replayed() ? HttpResponse.ok(result.signup()) : HttpResponse.created(result.signup());
+    }
+
+    /**
+     * Requests a new private management link email for active guest signups on a shift.
+     * Always returns 202 ACCEPTED with the same message when notifications are enabled so callers cannot tell whether an email has a signup.
+     * Throws 400 BAD_REQUEST if the email address is missing or invalid.
+     * Throws 503 SERVICE_UNAVAILABLE if email notifications are disabled.
+     *
+     * @param id      the shift ID
+     * @param request the guest email address
+     * @return a generic confirmation message
+     */
+    @Secured(IS_ANONYMOUS)
+    @Status(HttpStatus.ACCEPTED)
+    @Post("/{id}/signups/resend-link")
+    public HttpResponse<ResendManagementLinkResponse> resendManagementLink(
+            @PathVariable UUID id,
+            @Valid @Body ResendManagementLinkRequest request
+    ) {
+        return HttpResponse.accepted().body(signupService.resendManagementLink(id, request));
     }
 
     /**

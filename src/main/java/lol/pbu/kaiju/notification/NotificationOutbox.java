@@ -17,6 +17,7 @@ public record NotificationOutbox(
         UUID id,
         NotificationEventType eventType,
         @Nullable UUID signupId,
+        @Nullable UUID shiftId,
         @Nullable String dedupeKey,
         String recipientEmail,
         String subject,

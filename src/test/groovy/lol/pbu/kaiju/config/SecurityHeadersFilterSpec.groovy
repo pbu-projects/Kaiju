@@ -73,6 +73,31 @@ class SecurityHeadersFilterSpec extends BaseControllerSpec {
         HttpMethod.POST | "/signups/manage/cancel"
     }
 
+    @Unroll
+    def "resend link route #path sets Cache-Control no-store on #expectedStatus"() {
+        given: "a resend link request with #label"
+        HttpRequest<?> request = HttpRequest.POST(path, payload)
+
+        when: "sending the request"
+        client.exchange(request, String)
+
+        then: "expected error status includes Cache-Control no-store and browser security headers"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll(ex.response) {
+            status == expectedStatus
+            header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            header("X-Content-Type-Options") == "nosniff"
+            header("X-Frame-Options") == "DENY"
+        }
+
+        where:
+        label                    | path                                                   | payload                        | expectedStatus
+        "invalid email"          | "/shifts/${UUID.randomUUID()}/signups/resend-link"     | [email: "not-an-email"]        | HttpStatus.BAD_REQUEST
+        "invalid email slash"    | "/shifts/${UUID.randomUUID()}/signups/resend-link/"    | [email: "   "]                 | HttpStatus.BAD_REQUEST
+        "notifications disabled" | "/shifts/${UUID.randomUUID()}/signups/resend-link"     | [email: "guest@example.com"]   | HttpStatus.SERVICE_UNAVAILABLE
+        "disabled with slash"    | "/shifts/${UUID.randomUUID()}/signups/resend-link/"    | [email: "guest@example.com"]   | HttpStatus.SERVICE_UNAVAILABLE
+    }
+
     private static Map<String, String> cspDirectives(String csp) {
         if (!csp) {
             return [:]

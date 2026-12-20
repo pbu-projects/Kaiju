@@ -2,6 +2,7 @@ package lol.pbu.kaiju.notification;
 
 import gg.jte.generated.precompiled.emails.JtebookingcancelledGenerated;
 import gg.jte.generated.precompiled.emails.JtebookingconfirmedGenerated;
+import gg.jte.generated.precompiled.emails.JtemanagementlinkresendGenerated;
 import gg.jte.generated.precompiled.emails.JteorganizersignupalertGenerated;
 import gg.jte.generated.precompiled.emails.JteorgendorsementupdatedGenerated;
 import gg.jte.generated.precompiled.emails.JteprojectcancelledGenerated;
@@ -32,7 +33,9 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -54,6 +57,12 @@ public class EmailTemplateRenderer {
     private static final String VIEW_DIRECTORY_PREFIX = "\nView project directory: ";
     private static final String DEFAULT_LOCATION_NAME = "Site location";
     private static final String WITH_SEPARATOR = " with ";
+    private static final String ORG_WEBSITE_PREFIX = "Organization website: ";
+    private static final String DATE_PREFIX = "Date: ";
+    private static final String TIME_PREFIX = "Time: ";
+    private static final String BROWSE_OPPORTUNITIES_PREFIX = "\nBrowse more opportunities: ";
+    private static final String SIGNUP_SHIFT_REQUIRED = "Signup shift is required.";
+    private static final String SHIFT_PROJECT_REQUIRED = "Shift project is required.";
 
     private final NotificationProperties properties;
 
@@ -84,6 +93,33 @@ public class EmailTemplateRenderer {
                 subject,
                 bodyText,
                 output -> JtebookingcancelledGenerated.render(output, null, view)
+        );
+    }
+
+    public EmailMessage renderManagementLinkResend(
+            List<ShiftSignup> signups,
+            Map<UUID, String> rawTokensBySignupId,
+            OffsetDateTime expiresAt
+    ) {
+        Objects.requireNonNull(signups, "Signups are required.");
+        Objects.requireNonNull(rawTokensBySignupId, "Recovery tokens are required.");
+        Objects.requireNonNull(expiresAt, "Recovery token expiry is required.");
+        if (signups.isEmpty()) {
+            throw new IllegalArgumentException("At least one signup is required to render resend email.");
+        }
+        ShiftSignup primary = signups.getFirst();
+        String recipientEmail = resolveRecipientEmail(primary);
+        ResendLinksEmailView view = buildResendLinksView(primary, signups, rawTokensBySignupId, expiresAt);
+        String prefix = view.links().size() == 1
+                ? "Your signup management link: "
+                : "Your signup management links: ";
+        String subject = buildSubject(prefix, view.projectTitle());
+        String bodyText = buildManagementLinkResendText(view);
+        return renderHtmlMessage(
+                recipientEmail,
+                subject,
+                bodyText,
+                output -> JtemanagementlinkresendGenerated.render(output, null, view)
         );
     }
 
@@ -275,9 +311,9 @@ public class EmailTemplateRenderer {
             @Nullable String manageUrl,
             @Nullable OffsetDateTime cancelledAt
     ) {
-        Shift shift = Objects.requireNonNull(signup.shift(), "Signup shift is required.");
+        Shift shift = Objects.requireNonNull(signup.shift(), SIGNUP_SHIFT_REQUIRED);
         ShiftSlot slot = signup.slot();
-        Project project = Objects.requireNonNull(shift.project(), "Shift project is required.");
+        Project project = Objects.requireNonNull(shift.project(), SHIFT_PROJECT_REQUIRED);
         Organization organization = project.organization();
         Location location = shift.location();
 
@@ -331,9 +367,9 @@ public class EmailTemplateRenderer {
     }
 
     private OrganizerSignupAlertView buildOrganizerSignupAlertView(ShiftSignup signup) {
-        Shift shift = Objects.requireNonNull(signup.shift(), "Signup shift is required.");
+        Shift shift = Objects.requireNonNull(signup.shift(), SIGNUP_SHIFT_REQUIRED);
         ShiftSlot slot = signup.slot();
-        Project project = Objects.requireNonNull(shift.project(), "Shift project is required.");
+        Project project = Objects.requireNonNull(shift.project(), SHIFT_PROJECT_REQUIRED);
         Organization organization = project.organization();
         Location location = shift.location();
 
@@ -432,6 +468,87 @@ public class EmailTemplateRenderer {
                 safeManageUrl,
                 cancelledAtLabel,
                 properties.directoryUrl()
+        );
+    }
+
+    private ResendLinksEmailView buildResendLinksView(
+            ShiftSignup primary,
+            List<ShiftSignup> signups,
+            Map<UUID, String> rawTokensBySignupId,
+            OffsetDateTime expiresAt
+    ) {
+        Shift shift = Objects.requireNonNull(primary.shift(), SIGNUP_SHIFT_REQUIRED);
+        Project project = Objects.requireNonNull(shift.project(), SHIFT_PROJECT_REQUIRED);
+        Organization organization = project.organization();
+        Location location = shift.location();
+
+        String recipientName = primary.user() != null ? null : sanitizeHeaderText(primary.guestName());
+        String greeting = recipientName != null ? "Hello " + recipientName + "," : "Hello,";
+
+        ScheduleLabels shiftSchedule = formatSchedule(shift.startTime(), shift.endTime(), shift.effectiveTimezone());
+        boolean virtualShift = shift.isVirtual() || location == null;
+        String locationName = virtualShift
+                ? null
+                : Objects.requireNonNullElse(Text.normalize(location.name()), DEFAULT_LOCATION_NAME);
+        String locationAddress = virtualShift
+                ? null
+                : formatLocationAddress(
+                        location.addressLine(),
+                        location.city(),
+                        location.stateProvince(),
+                        location.postalCode(),
+                        location.countryCode()
+                );
+
+        ZonedDateTime localExpires = expiresAt.atZoneSameInstant(shiftSchedule.zoneId());
+        String expiresAtLabel = DATE_TIME_FORMAT.format(localExpires)
+                + " "
+                + formatZoneLabel(shiftSchedule.zoneId(), localExpires);
+
+        List<ResendLinksEmailView.BookingLinkItem> links = signups.stream()
+                .map(signup -> buildBookingLinkItem(signup, shift, shiftSchedule, rawTokensBySignupId))
+                .toList();
+
+        return new ResendLinksEmailView(
+                greeting,
+                safeProjectTitle(project.title()),
+                safeOrganizationName(organization != null ? organization.name() : null),
+                sanitizeHttpUrl(organization != null ? organization.websiteUrl() : null),
+                shiftSchedule.dateRangeLabel(),
+                shiftSchedule.timeRangeLabel(),
+                virtualShift,
+                locationName,
+                locationAddress,
+                expiresAtLabel,
+                links,
+                properties.directoryUrl()
+        );
+    }
+
+    private ResendLinksEmailView.BookingLinkItem buildBookingLinkItem(
+            ShiftSignup signup,
+            Shift shift,
+            ScheduleLabels shiftSchedule,
+            Map<UUID, String> rawTokensBySignupId
+    ) {
+        String rawToken = rawTokensBySignupId.get(signup.id());
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new IllegalArgumentException("Missing recovery token for signup " + signup.id());
+        }
+        String manageUrl = sanitizeHttpUrl(properties.buildManageUrl(rawToken));
+        if (manageUrl == null) {
+            throw new IllegalArgumentException("Invalid management URL for signup " + signup.id());
+        }
+        ShiftSlot slot = signup.slot();
+        ScheduleLabels itemSchedule = slot != null
+                ? formatSchedule(slot.startTime(), slot.endTime(), shift.effectiveTimezone())
+                : shiftSchedule;
+        return new ResendLinksEmailView.BookingLinkItem(
+                sanitizeHeaderText(slot != null ? slot.title() : null),
+                itemSchedule.dateRangeLabel(),
+                itemSchedule.timeRangeLabel(),
+                signup.groupSize(),
+                manageUrl
         );
     }
 
@@ -563,14 +680,14 @@ public class EmailTemplateRenderer {
         if (view.manageUrl() != null) {
             sb.append("\nManage or cancel your signup:\n").append(view.manageUrl()).append("\n");
         }
-        sb.append("\nBrowse more opportunities: ").append(view.directoryUrl()).append("\n");
+        sb.append(BROWSE_OPPORTUNITIES_PREFIX).append(view.directoryUrl()).append("\n");
         return sb.toString();
     }
 
     private static String buildShiftReminderText(BookingEmailView view) {
         StringBuilder sb = new StringBuilder();
         appendIntroAndDetailsText(sb, view, "Just a friendly reminder that you are signed up for ");
-        sb.append("\nBrowse more opportunities: ").append(view.directoryUrl()).append("\n");
+        sb.append(BROWSE_OPPORTUNITIES_PREFIX).append(view.directoryUrl()).append("\n");
         return sb.toString();
     }
 
@@ -582,7 +699,7 @@ public class EmailTemplateRenderer {
                 .append(view.organizationName())
                 .append(".\n");
         if (view.organizationWebsiteUrl() != null) {
-            sb.append("Organization website: ").append(view.organizationWebsiteUrl()).append("\n");
+            sb.append(ORG_WEBSITE_PREFIX).append(view.organizationWebsiteUrl()).append("\n");
         }
         sb.append("\n");
         appendShiftSummaryText(sb, ShiftSummary.from(view));
@@ -607,6 +724,44 @@ public class EmailTemplateRenderer {
             sb.append("Cancelled at: ").append(view.cancelledAtLabel()).append("\n");
         }
         sb.append("\nFind another opportunity: ").append(view.directoryUrl()).append("\n");
+        return sb.toString();
+    }
+
+    private static String buildManagementLinkResendText(ResendLinksEmailView view) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(view.greeting()).append("\n\n");
+        boolean single = view.links().size() == 1;
+        sb.append(single
+                        ? "Here is your requested link to view or cancel your volunteer signup for "
+                        : "Here are your requested links to view or cancel your volunteer signups for ")
+                .append(view.projectTitle())
+                .append(WITH_SEPARATOR)
+                .append(view.organizationName())
+                .append(".\n");
+        if (view.organizationWebsiteUrl() != null) {
+            sb.append(ORG_WEBSITE_PREFIX).append(view.organizationWebsiteUrl()).append("\n");
+        }
+        sb.append("\n");
+        sb.append(DATE_PREFIX).append(view.dateRangeLabel()).append("\n");
+        sb.append(TIME_PREFIX).append(view.timeRangeLabel()).append("\n");
+        appendLocationText(sb, view.virtualShift(), view.locationName(), view.locationAddress());
+        view.links().forEach(item -> {
+            sb.append("\n");
+            if (item.slotTitle() != null) {
+                sb.append("Slot: ").append(item.slotTitle()).append("\n");
+                sb.append(DATE_PREFIX).append(item.dateRangeLabel()).append("\n");
+                sb.append(TIME_PREFIX).append(item.timeRangeLabel()).append("\n");
+            }
+            sb.append("Group size: ")
+                    .append(item.groupSize())
+                    .append(item.groupSize() == 1 ? " volunteer\n" : " volunteers\n");
+            sb.append("Manage or cancel signup:\n").append(item.manageUrl()).append("\n");
+        });
+        sb.append("\n")
+                .append(single ? "This recovery link expires at " : "These recovery links expire at ")
+                .append(view.expiresAtLabel())
+                .append(". Any earlier management links you still have will keep working.\n");
+        sb.append(BROWSE_OPPORTUNITIES_PREFIX).append(view.directoryUrl()).append("\n");
         return sb.toString();
     }
 
@@ -640,7 +795,7 @@ public class EmailTemplateRenderer {
                 .append(view.organizationName())
                 .append(" has been cancelled.\n");
         if (view.organizationWebsiteUrl() != null) {
-            sb.append("Organization website: ").append(view.organizationWebsiteUrl()).append("\n");
+            sb.append(ORG_WEBSITE_PREFIX).append(view.organizationWebsiteUrl()).append("\n");
         }
         if (view.customMessage() != null) {
             sb.append("\nMessage from the organizer:\n").append(view.customMessage()).append("\n");
@@ -687,20 +842,29 @@ public class EmailTemplateRenderer {
         if (summary.slotTitle() != null) {
             sb.append("Slot: ").append(summary.slotTitle()).append("\n");
         }
-        sb.append("Date: ").append(summary.dateRangeLabel()).append("\n");
-        sb.append("Time: ").append(summary.timeRangeLabel()).append("\n");
-        if (summary.virtualShift()) {
-            sb.append("Where: Virtual / Remote\n");
-        } else {
-            sb.append("Where: ").append(Objects.requireNonNullElse(summary.locationName(), DEFAULT_LOCATION_NAME));
-            if (summary.locationAddress() != null) {
-                sb.append(" - ").append(summary.locationAddress());
-            }
-            sb.append("\n");
-        }
+        sb.append(DATE_PREFIX).append(summary.dateRangeLabel()).append("\n");
+        sb.append(TIME_PREFIX).append(summary.timeRangeLabel()).append("\n");
+        appendLocationText(sb, summary.virtualShift(), summary.locationName(), summary.locationAddress());
         sb.append("Group size: ")
                 .append(summary.groupSize())
                 .append(summary.groupSize() == 1 ? " volunteer\n" : " volunteers\n");
+    }
+
+    private static void appendLocationText(
+            StringBuilder sb,
+            boolean virtualShift,
+            @Nullable String locationName,
+            @Nullable String locationAddress
+    ) {
+        if (virtualShift) {
+            sb.append("Where: Virtual / Remote\n");
+            return;
+        }
+        sb.append("Where: ").append(Objects.requireNonNullElse(locationName, DEFAULT_LOCATION_NAME));
+        if (locationAddress != null) {
+            sb.append(" - ").append(locationAddress);
+        }
+        sb.append("\n");
     }
 
     private record ShiftSummary(

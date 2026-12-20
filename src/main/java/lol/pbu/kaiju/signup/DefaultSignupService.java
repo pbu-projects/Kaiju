@@ -41,6 +41,7 @@ public class DefaultSignupService implements SignupService {
     private final AuthorizationService authorizationService;
     private final ManagementTokenService managementTokenService;
     private final NotificationService notificationService;
+    private final SignupResendService signupResendService;
 
     public DefaultSignupService(
             ShiftRepository shiftRepository,
@@ -48,7 +49,8 @@ public class DefaultSignupService implements SignupService {
             ShiftSignupRepository shiftSignupRepository,
             AuthorizationService authorizationService,
             ManagementTokenService managementTokenService,
-            NotificationService notificationService
+            NotificationService notificationService,
+            SignupResendService signupResendService
     ) {
         this.shiftRepository = shiftRepository;
         this.shiftSlotRepository = shiftSlotRepository;
@@ -56,6 +58,7 @@ public class DefaultSignupService implements SignupService {
         this.authorizationService = authorizationService;
         this.managementTokenService = managementTokenService;
         this.notificationService = notificationService;
+        this.signupResendService = signupResendService;
     }
 
     @Override
@@ -134,10 +137,15 @@ public class DefaultSignupService implements SignupService {
     @NonNull
     public ManagedSignupView cancelManagedSignup(@Nullable String token) {
         String tokenHash = requireTokenHash(token);
-        if (shiftSignupRepository.lockByManagementTokenHashForUpdate(tokenHash).isEmpty()) {
+        UUID signupId = shiftSignupRepository.findActiveSignupIdByTokenHash(tokenHash)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
+        if (shiftSignupRepository.lockSignupByIdForUpdate(signupId).isEmpty()) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
         }
-        ShiftSignup signup = loadManagedSignup(tokenHash);
+        ShiftSignup signup = loadVisibleManagedSignup(signupId);
+        if (signup.user() != null) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
         return ManagedSignupView.from(cancelLockedSignup(signup));
     }
 
@@ -197,6 +205,7 @@ public class DefaultSignupService implements SignupService {
         if (email == null) {
             return new ClaimSignupsResult(0, 0, List.of());
         }
+        notificationService.acquireEmailResendLock(email);
         List<UUID> shiftIds = shiftSignupRepository.findUnclaimedShiftIdsByGuestEmail(email);
         if (shiftIds.isEmpty()) {
             return new ClaimSignupsResult(0, 0, List.of());
@@ -214,6 +223,7 @@ public class DefaultSignupService implements SignupService {
         }
         List<ShiftSignup> unclaimed = shiftSignupRepository.findByIdInOrderByCreatedAtAscAndIdAsc(lockedSignupIds);
         List<ShiftSignupView> claimed = new ArrayList<>();
+        List<UUID> claimedSignupIds = new ArrayList<>();
         int skippedConflicts = 0;
         for (ShiftSignup signup : unclaimed) {
             if (hasActiveClaimConflict(signup, user.id())) {
@@ -221,9 +231,20 @@ public class DefaultSignupService implements SignupService {
                 continue;
             }
             shiftSignupRepository.claimForUser(signup.id(), user.id());
+            claimedSignupIds.add(signup.id());
             claimed.add(ShiftSignupView.from(signup.claimedBy(user)));
         }
+        signupResendService.deleteRecoveryTokens(claimedSignupIds);
         return new ClaimSignupsResult(claimed.size(), skippedConflicts, claimed);
+    }
+
+    @Override
+    @NonNull
+    public ResendManagementLinkResponse resendManagementLink(
+            @NonNull UUID shiftId,
+            @NonNull ResendManagementLinkRequest request
+    ) {
+        return signupResendService.resendManagementLink(shiftId, request);
     }
 
     private boolean hasActiveClaimConflict(ShiftSignup signup, UUID userId) {
@@ -251,7 +272,13 @@ public class DefaultSignupService implements SignupService {
     }
 
     private ShiftSignup loadManagedSignup(String tokenHash) {
-        ShiftSignup signup = shiftSignupRepository.findByManagementTokenHash(tokenHash)
+        UUID signupId = shiftSignupRepository.findActiveSignupIdByTokenHash(tokenHash)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
+        return loadVisibleManagedSignup(signupId);
+    }
+
+    private ShiftSignup loadVisibleManagedSignup(UUID signupId) {
+        ShiftSignup signup = shiftSignupRepository.findById(signupId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
         Shift shift = signup.shift();
         Project project = shift != null ? shift.project() : null;

@@ -91,14 +91,24 @@ public class NotificationRetryScheduler {
             scheduler = TaskExecutors.SCHEDULED
     )
     public void cleanupExpiredNotifications() {
-        OffsetDateTime cutoff = nowUtc().minusDays(properties.retentionDays());
-        int deleted = transactionOperations.execute(
+        OffsetDateTime now = nowUtc();
+        OffsetDateTime cutoff = now.minusDays(properties.retentionDays());
+        CleanupCounts counts = transactionOperations.execute(
                 TransactionDefinition.of(Propagation.REQUIRES_NEW),
-                status -> outboxRepository.deleteExpiredCompleted(cutoff, properties.maxAttempts())
+                status -> new CleanupCounts(
+                        outboxRepository.deleteExpiredCompleted(cutoff, properties.maxAttempts()),
+                        outboxRepository.deleteExpiredRecoveryTokens(now)
+                )
         );
-        if (deleted > 0) {
-            LOG.info("Cleaned up {} expired notification outbox row(s).", deleted);
+        if (counts.outboxRows() > 0) {
+            LOG.info("Cleaned up {} expired notification outbox row(s).", counts.outboxRows());
         }
+        if (counts.recoveryTokens() > 0) {
+            LOG.info("Cleaned up {} expired recovery token(s).", counts.recoveryTokens());
+        }
+    }
+
+    private record CleanupCounts(int outboxRows, int recoveryTokens) {
     }
 
     private static OffsetDateTime nowUtc() {

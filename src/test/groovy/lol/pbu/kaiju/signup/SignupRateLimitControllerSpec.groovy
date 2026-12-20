@@ -10,7 +10,10 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.MutableHttpResponse
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.filter.ServerFilterChain
+import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import lol.pbu.kaiju.notification.EmailSender
+import lol.pbu.kaiju.notification.NoopEmailSender
 import lol.pbu.kaiju.shift.Shift
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber
@@ -24,8 +27,17 @@ import java.util.function.LongSupplier
 
 @Property(name = "kaiju.signup.rate-limit.booking-max-requests", value = "2")
 @Property(name = "kaiju.signup.rate-limit.manage-max-requests", value = "2")
+@Property(name = "kaiju.signup.rate-limit.resend-max-requests", value = "2")
+@Property(name = "kaiju.notifications.enabled", value = "true")
+@Property(name = "kaiju.notifications.retry-poll-interval", value = "1h")
+@Property(name = "kaiju.notifications.cleanup-interval", value = "24h")
 @MicronautTest(transactional = false)
 class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
+
+    @MockBean(EmailSender)
+    EmailSender emailSender() {
+        return new NoopEmailSender()
+    }
 
     private static MutableHttpResponse<?> awaitFilterResponse(Publisher<MutableHttpResponse<?>> publisher) {
         CompletableFuture<MutableHttpResponse<?>> future = new CompletableFuture<>()
@@ -126,6 +138,82 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
         verifyRateLimitResponse(ex)
     }
 
+    def "POST /shifts/{id}/signups/resend-link allows 2 requests and returns 429 on the 3rd request"() {
+        given: "an active public shift"
+        Shift shift = createPublicShift()
+
+        when: "two resend requests are submitted within the rate limit"
+        HttpResponse<ResendManagementLinkResponse> first = postResendLink(shift.id(), "r1-${UUID.randomUUID().toString().take(6)}@example.com")
+        HttpResponse<ResendManagementLinkResponse> second = postResendLink(shift.id(), "r2-${UUID.randomUUID().toString().take(6)}@example.com")
+
+        then: "both requests return 202 Accepted with Cache-Control no-store"
+        verifyAll {
+            first.status == HttpStatus.ACCEPTED
+            first.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            second.status == HttpStatus.ACCEPTED
+            second.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
+
+        when: "a third resend request is submitted from the same client"
+        postResendLink(shift.id(), "r3-${UUID.randomUUID().toString().take(6)}@example.com")
+
+        then: "429 Too Many Requests is returned with Retry-After, limit message, and Cache-Control no-store"
+        def ex = thrown(HttpClientResponseException)
+        verifyRateLimitResponse(ex, true, true)
+    }
+
+    def "resend bucket is isolated from booking and manage buckets"() {
+        given: "an active public shift with an existing guest signup"
+        Shift shift = createPublicShift()
+        String token = insertGuestSignup(shift)
+
+        and: "the booking and manage buckets are exhausted"
+        2.times {
+            postGuestSignup(shift.id(), "iso-b-${UUID.randomUUID().toString().take(6)}@example.com")
+            getManagedSignup(token)
+        }
+        try {
+            postGuestSignup(shift.id(), "iso-b3-${UUID.randomUUID().toString().take(6)}@example.com")
+            assert false : "Expected booking 429"
+        } catch (HttpClientResponseException ex) {
+            assert ex.status == HttpStatus.TOO_MANY_REQUESTS
+        }
+        try {
+            getManagedSignup(token)
+            assert false : "Expected manage 429"
+        } catch (HttpClientResponseException ex) {
+            assert ex.status == HttpStatus.TOO_MANY_REQUESTS
+        }
+
+        when: "a resend request is sent"
+        HttpResponse<ResendManagementLinkResponse> resendOk = postResendLink(shift.id(), "iso-r1@example.com")
+
+        then: "resend succeeds because its bucket is independent"
+        verifyAll {
+            resendOk.status == HttpStatus.ACCEPTED
+            resendOk.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+        }
+
+        when: "rate limit counters reset, resend bucket is exhausted, and booking + manage are called"
+        signupRateLimitFilter.reset()
+        postResendLink(shift.id(), "iso-r2@example.com")
+        postResendLink(shift.id(), "iso-r3@example.com")
+        try {
+            postResendLink(shift.id(), "iso-r4@example.com")
+            assert false : "Expected resend 429"
+        } catch (HttpClientResponseException ex) {
+            assert ex.status == HttpStatus.TOO_MANY_REQUESTS
+        }
+        HttpResponse<ShiftSignupView> bookingOk = postGuestSignup(shift.id(), "iso-b-after-${UUID.randomUUID().toString().take(6)}@example.com")
+        HttpResponse<ManagedSignupView> manageOk = getManagedSignup(token)
+
+        then: "booking and manage succeed independently of resend"
+        verifyAll {
+            bookingOk.status == HttpStatus.CREATED
+            manageOk.status == HttpStatus.OK
+        }
+    }
+
     @Unroll
     def "X-Forwarded-For is ignored by default when trust-forwarded-headers is false (#endpoint)"() {
         given: "an active public shift with a guest signup"
@@ -137,6 +225,10 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
             postGuestSignup(shift.id(), "xf1-${UUID.randomUUID().toString().take(6)}@example.com", "203.0.113.10")
             postGuestSignup(shift.id(), "xf2-${UUID.randomUUID().toString().take(6)}@example.com", "203.0.113.10")
             postGuestSignup(shift.id(), "xf3-${UUID.randomUUID().toString().take(6)}@example.com", "198.51.100.77")
+        } else if (endpoint == "resend") {
+            postResendLink(shift.id(), "xfr1-${UUID.randomUUID().toString().take(6)}@example.com", "203.0.113.10")
+            postResendLink(shift.id(), "xfr2-${UUID.randomUUID().toString().take(6)}@example.com", "203.0.113.10")
+            postResendLink(shift.id(), "xfr3-${UUID.randomUUID().toString().take(6)}@example.com", "198.51.100.77")
         } else {
             getManagedSignup(token, "203.0.113.10")
             getManagedSignup(token, "203.0.113.10")
@@ -145,16 +237,16 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
 
         then: "the third request is still rate limited because forwarded headers are ignored"
         def ex = thrown(HttpClientResponseException)
-        verifyRateLimitResponse(ex)
+        verifyRateLimitResponse(ex, true, endpoint != "booking")
 
         where:
-        endpoint << ["booking", "manage"]
+        endpoint << ["booking", "manage", "resend"]
     }
 
     def "SignupRateLimitFilter uses rightmost trusted proxy IP and falls back on invalid headers"() {
         given: "a filter trusting 1 proxy hop with a limit of 2"
         SignupRateLimitFilter filter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 60, true, 1)
+                new SignupRateLimitProperties(true, 2, 2, 10, 60, true, 1)
         )
         ServerFilterChain allowChain = { HttpRequest<?> req -> Publishers.just(HttpResponse.created([:])) } as ServerFilterChain
         String path = "/shifts/${UUID.randomUUID()}/signups"
@@ -185,7 +277,7 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
 
         when: "a filter trusts 2 proxy hops"
         SignupRateLimitFilter twoProxyFilter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 60, true, 2)
+                new SignupRateLimitProperties(true, 2, 2, 10, 60, true, 2)
         )
         MutableHttpResponse<?> p1 = awaitFilterResponse(twoProxyFilter.doFilter(HttpRequest.POST(path, [:]).header("X-Forwarded-For", "1.2.3.4, 198.51.100.10, 10.0.0.1"), allowChain))
         MutableHttpResponse<?> p2 = awaitFilterResponse(twoProxyFilter.doFilter(HttpRequest.POST(path, [:]).header("X-Forwarded-For", "8.8.8.8, 198.51.100.10, 10.0.0.2"), allowChain))
@@ -220,7 +312,7 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
         given: "a filter with a 10-second window and a controlled clock"
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L)
         SignupRateLimitFilter filter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 10, true, 1),
+                new SignupRateLimitProperties(true, 2, 2, 10, 10, true, 1),
                 100,
                 { clockNanos.get() } as LongSupplier
         )
@@ -259,7 +351,7 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
         given: "a filter that tracks at most 2 keys over a 10-second window"
         AtomicLong clockNanos = new AtomicLong(0L)
         SignupRateLimitFilter filter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 10, true, 1),
+                new SignupRateLimitProperties(true, 2, 2, 10, 10, true, 1),
                 2,
                 { clockNanos.get() } as LongSupplier
         )
@@ -290,7 +382,7 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
         given: "a filter that tracks at most 3 keys over a 60-second window"
         AtomicLong clockNanos = new AtomicLong(0L)
         SignupRateLimitFilter filter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 60, true, 1),
+                new SignupRateLimitProperties(true, 2, 2, 10, 60, true, 1),
                 3,
                 { clockNanos.get() } as LongSupplier
         )
@@ -332,6 +424,7 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
         HttpRequest<?> request = switch (method) {
             case "DELETE" -> HttpRequest.DELETE("/shifts/${shiftId}/signups")
             case "GET_MANAGE" -> HttpRequest.GET("/signups/manage?token=abc")
+            case "POST_RESEND" -> HttpRequest.POST("/shifts/${shiftId}/signups/resend-link", [:])
             default -> HttpRequest.POST("/shifts/${shiftId}/signups", [:])
         }
 
@@ -345,11 +438,12 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
 
         where:
         label                              | properties                                                 | method
-        "enabled is false"                 | new SignupRateLimitProperties(false, 1, 1, 60, false, 1)   | "POST"
-        "windowSeconds is 0"               | new SignupRateLimitProperties(true, 1, 1, 0, false, 1)     | "POST"
-        "booking maxRequests is 0"         | new SignupRateLimitProperties(true, 0, 1, 60, false, 1)    | "POST"
-        "manage maxRequests is 0"          | new SignupRateLimitProperties(true, 1, 0, 60, false, 1)    | "GET_MANAGE"
-        "HTTP method is DELETE on signups" | new SignupRateLimitProperties(true, 1, 1, 60, false, 1)    | "DELETE"
+        "enabled is false"                 | new SignupRateLimitProperties(false, 1, 1, 10, 60, false, 1)   | "POST"
+        "windowSeconds is 0"               | new SignupRateLimitProperties(true, 1, 1, 10, 0, false, 1)     | "POST"
+        "booking maxRequests is 0"         | new SignupRateLimitProperties(true, 0, 1, 10, 60, false, 1)    | "POST"
+        "manage maxRequests is 0"          | new SignupRateLimitProperties(true, 1, 0, 10, 60, false, 1)    | "GET_MANAGE"
+        "resend maxRequests is 0"          | new SignupRateLimitProperties(true, 1, 1, 0, 60, false, 1)     | "POST_RESEND"
+        "HTTP method is DELETE on signups" | new SignupRateLimitProperties(true, 1, 1, 10, 60, false, 1)    | "DELETE"
     }
 
     @Unroll
@@ -363,6 +457,10 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
             postGuestSignup(shift.id(), "t1-${UUID.randomUUID().toString().take(6)}@example.com")
             postGuestSignup(shift.id(), "t2-${UUID.randomUUID().toString().take(6)}@example.com")
             postGuestSignup(shift.id(), "t3-${UUID.randomUUID().toString().take(6)}@example.com", null, "/")
+        } else if (bucket == "resend") {
+            postResendLink(shift.id(), "tr1-${UUID.randomUUID().toString().take(6)}@example.com")
+            postResendLink(shift.id(), "tr2-${UUID.randomUUID().toString().take(6)}@example.com")
+            postResendLink(shift.id(), "tr3-${UUID.randomUUID().toString().take(6)}@example.com", null, "/")
         } else if (action == "getSlash") {
             getManagedSignup(token)
             getManagedSignup(token)
@@ -383,21 +481,22 @@ class SignupRateLimitControllerSpec extends BaseSignupRateLimitSpec {
 
         then: "429 Too Many Requests is returned"
         def ex = thrown(HttpClientResponseException)
-        verifyRateLimitResponse(ex, action != "head")
+        verifyRateLimitResponse(ex, action != "head", bucket != "booking")
 
         where:
-        label                          | bucket    | action
-        "POST /shifts/{id}/signups/"   | "booking" | "postBookingSlash"
-        "GET /signups/manage/"         | "manage"  | "getSlash"
-        "POST /signups/manage/"        | "manage"  | "postSlash"
-        "POST /signups/manage/cancel/" | "manage"  | "cancelSlash"
-        "HEAD /signups/manage"         | "manage"  | "head"
+        label                                     | bucket    | action
+        "POST /shifts/{id}/signups/"              | "booking" | "postBookingSlash"
+        "POST /shifts/{id}/signups/resend-link/"  | "resend"  | "postResendSlash"
+        "GET /signups/manage/"                    | "manage"  | "getSlash"
+        "POST /signups/manage/"                   | "manage"  | "postSlash"
+        "POST /signups/manage/cancel/"            | "manage"  | "cancelSlash"
+        "HEAD /signups/manage"                    | "manage"  | "head"
     }
 
     def "filter falls back to unknown key when request remoteAddress is null"() {
         given: "a filter with a limit of 2 and a request whose remoteAddress is null"
         SignupRateLimitFilter filter = new SignupRateLimitFilter(
-                new SignupRateLimitProperties(true, 2, 2, 60, false, 1)
+                new SignupRateLimitProperties(true, 2, 2, 10, 60, false, 1)
         )
         String path = "/shifts/${UUID.randomUUID()}/signups"
         HttpRequest<?> request = Stub(HttpRequest) {

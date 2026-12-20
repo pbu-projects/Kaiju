@@ -70,6 +70,8 @@ import lol.pbu.kaiju.client.model.ProjectDetailView;
 import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.ProjectSearchSort;
 import lol.pbu.kaiju.client.model.RegionUser;
+import lol.pbu.kaiju.client.model.ResendManagementLinkRequest;
+import lol.pbu.kaiju.client.model.ResendManagementLinkResponse;
 import lol.pbu.kaiju.client.model.Shift;
 import lol.pbu.kaiju.client.model.ShiftSignupView;
 import lol.pbu.kaiju.client.model.ShiftSlotView;
@@ -919,6 +921,21 @@ public interface DefaultApi {
     @Delete("/users/me/saved-projects/{projectId}")
     HttpResponse<Void> removeSavedProject(
         @PathVariable("projectId") @NotNull UUID projectId
+    );
+
+    /**
+     * {@summary Requests a new private management link email for active guest signups on a shift.}
+     * Requests a new private management link email for active guest signups on a shift. Always returns 202 ACCEPTED with the same message when notifications are enabled so callers cannot tell whether an email has a signup. Throws 400 BAD_REQUEST if the email address is missing or invalid. Throws 503 SERVICE_UNAVAILABLE if email notifications are disabled.
+     *
+     * @param id the shift ID (required)
+     * @param resendManagementLinkRequest the guest email address (required)
+     *
+     * @return a generic confirmation message (status code 202)
+     */
+    @Post("/shifts/{id}/signups/resend-link")
+    HttpResponse<@Valid ResendManagementLinkResponse> resendManagementLink(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid ResendManagementLinkRequest resendManagementLinkRequest
     );
 
     /**

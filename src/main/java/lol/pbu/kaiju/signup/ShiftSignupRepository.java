@@ -150,8 +150,41 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
     @Join(value = "user", type = LEFT_FETCH)
     Optional<ShiftSignup> findByIdAndUserId(@NonNull UUID id, @NonNull UUID userId);
 
-    @Query("SELECT id FROM shift_signups WHERE management_token_hash = :managementTokenHash FOR UPDATE")
-    Optional<UUID> lockByManagementTokenHashForUpdate(@NonNull String managementTokenHash);
+    @Query("""
+            SELECT id FROM (
+                SELECT id
+                FROM shift_signups
+                WHERE management_token_hash = :tokenHash
+                  AND user_id IS NULL
+                UNION ALL
+                SELECT ss.id
+                FROM shift_signup_recovery_tokens rt
+                JOIN shift_signups ss ON ss.id = rt.signup_id
+                WHERE rt.token_hash = :tokenHash
+                  AND rt.expires_at > NOW()
+                  AND ss.user_id IS NULL
+            ) AS matched
+            LIMIT 1
+            """)
+    Optional<UUID> findActiveSignupIdByTokenHash(@NonNull String tokenHash);
+
+    @Query("SELECT id FROM shifts WHERE id = :shiftId FOR KEY SHARE")
+    Optional<UUID> lockShiftForKeyShare(@NonNull UUID shiftId);
+
+    @Query("SELECT id FROM shift_signups WHERE id = :id FOR UPDATE")
+    Optional<UUID> lockSignupByIdForUpdate(@NonNull UUID id);
+
+    @Query("""
+            SELECT id
+            FROM shift_signups
+            WHERE shift_id = :shiftId
+              AND LOWER(guest_email) = LOWER(:guestEmail)
+              AND user_id IS NULL
+              AND status = 'REGISTERED'
+            ORDER BY id
+            FOR UPDATE
+            """)
+    List<UUID> lockActiveGuestSignupsByShiftIdAndEmailForUpdate(@NonNull UUID shiftId, @NonNull String guestEmail);
 
     @Query("UPDATE shift_signups SET status = 'CANCELLED', cancelled_at = :cancelledAt WHERE id = :id")
     void markCancelled(@NonNull UUID id, @NonNull OffsetDateTime cancelledAt);

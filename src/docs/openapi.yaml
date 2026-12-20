@@ -1607,6 +1607,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftSignupView"
+  /shifts/{id}/signups/resend-link:
+    post:
+      summary: Requests a new private management link email for active guest signups
+        on a shift.
+      description: Requests a new private management link email for active guest signups
+        on a shift. Always returns 202 ACCEPTED with the same message when notifications
+        are enabled so callers cannot tell whether an email has a signup. Throws 400
+        BAD_REQUEST if the email address is missing or invalid. Throws 503 SERVICE_UNAVAILABLE
+        if email notifications are disabled.
+      operationId: resendManagementLink
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        description: the guest email address
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResendManagementLinkRequest"
+        required: true
+      responses:
+        "202":
+          description: a generic confirmation message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResendManagementLinkResponse"
   /shifts/{id}/slots:
     get:
       summary: Lists the time slots for a shift in start-time order.
@@ -4486,6 +4518,25 @@ components:
       enum:
       - REGION_AGENT
       - REGION_DIRECTOR
+    ResendManagementLinkRequest:
+      required:
+      - email
+      type: object
+      properties:
+        email:
+          maxLength: 255
+          minLength: 1
+          type: string
+          format: email
+          x-pattern-message: Email must be a valid email address.
+          x-size-message: Email must be at most 255 characters.
+    ResendManagementLinkResponse:
+      required:
+      - message
+      type: object
+      properties:
+        message:
+          type: string
     Shift:
       required:
       - endTime

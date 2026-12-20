@@ -140,6 +140,19 @@ abstract class BaseSignupRateLimitSpec extends BaseControllerSpec {
         return client.exchange(applyForwardedFor(request, forwardedFor), ManagedSignupView)
     }
 
+    protected HttpResponse<ResendManagementLinkResponse> postResendLink(
+            UUID shiftId,
+            String email,
+            Object forwardedFor = null,
+            String pathSuffix = ""
+    ) {
+        MutableHttpRequest<?> request = applyForwardedFor(
+                HttpRequest.POST("/shifts/${shiftId}/signups/resend-link${pathSuffix}", [email: email]),
+                forwardedFor
+        )
+        return client.exchange(request, ResendManagementLinkResponse)
+    }
+
     protected HttpResponse<?> sendRateLimitedEndpoint(
             String endpoint,
             UUID shiftId,
@@ -149,6 +162,10 @@ abstract class BaseSignupRateLimitSpec extends BaseControllerSpec {
         return switch (endpoint) {
             case "POST /shifts/{id}/signups" ->
                 postGuestSignup(shiftId, "visitor-${UUID.randomUUID().toString().take(8)}@example.com", forwardedFor)
+            case "POST /shifts/{id}/signups/resend-link" ->
+                postResendLink(shiftId, "resend-${UUID.randomUUID().toString().take(8)}@example.com", forwardedFor)
+            case "POST /shifts/{id}/signups/resend-link/" ->
+                postResendLink(shiftId, "resend-${UUID.randomUUID().toString().take(8)}@example.com", forwardedFor, "/")
             case "GET /signups/manage" -> getManagedSignup(token, forwardedFor)
             case "HEAD /signups/manage" -> headManagedSignup(token, forwardedFor)
             case "POST /signups/manage" -> postManagedSignup(token, forwardedFor)

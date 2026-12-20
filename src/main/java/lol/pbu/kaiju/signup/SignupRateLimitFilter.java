@@ -32,6 +32,8 @@ import java.util.regex.Pattern;
 @Filter(patterns = {
         "/shifts/*/signups",
         "/shifts/*/signups/",
+        "/shifts/*/signups/resend-link",
+        "/shifts/*/signups/resend-link/",
         "/signups/manage",
         "/signups/manage/",
         "/signups/manage/cancel",
@@ -43,6 +45,7 @@ public class SignupRateLimitFilter implements HttpServerFilter {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     private static final String HEADER_X_FORWARDED_FOR = "X-Forwarded-For";
     private static final Pattern BOOKING_PATH_PATTERN = Pattern.compile("^/shifts/[^/]+/signups$");
+    private static final Pattern RESEND_PATH_PATTERN = Pattern.compile("^/shifts/[^/]+/signups/resend-link$");
     private static final String MANAGE_PATH = "/signups/manage";
     @SuppressWarnings("java:S1075")
     private static final String MANAGE_CANCEL_PATH = "/signups/manage/cancel";
@@ -102,9 +105,11 @@ public class SignupRateLimitFilter implements HttpServerFilter {
     }
 
     private int maxRequestsFor(RateLimitBucket bucket) {
-        return bucket == RateLimitBucket.BOOKING
-                ? properties.bookingMaxRequests()
-                : properties.manageMaxRequests();
+        return switch (bucket) {
+            case BOOKING -> properties.bookingMaxRequests();
+            case MANAGE -> properties.manageMaxRequests();
+            case RESEND -> properties.resendMaxRequests();
+        };
     }
 
     @Nullable
@@ -113,6 +118,9 @@ public class SignupRateLimitFilter implements HttpServerFilter {
         String path = normalizePath(request.getPath());
         if (method == HttpMethod.POST && BOOKING_PATH_PATTERN.matcher(path).matches()) {
             return RateLimitBucket.BOOKING;
+        }
+        if (method == HttpMethod.POST && RESEND_PATH_PATTERN.matcher(path).matches()) {
+            return RateLimitBucket.RESEND;
         }
         if (((method == HttpMethod.GET || method == HttpMethod.HEAD || method == HttpMethod.POST)
                 && MANAGE_PATH.equals(path))
@@ -236,7 +244,8 @@ public class SignupRateLimitFilter implements HttpServerFilter {
 
     private enum RateLimitBucket {
         BOOKING,
-        MANAGE
+        MANAGE,
+        RESEND
     }
 
     private record RateLimitKey(RateLimitBucket bucket, String clientIp) {

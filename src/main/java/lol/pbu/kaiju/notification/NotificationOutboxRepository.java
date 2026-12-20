@@ -26,6 +26,7 @@ public class NotificationOutboxRepository {
             INSERT INTO notification_outbox (
                 event_type,
                 signup_id,
+                shift_id,
                 dedupe_key,
                 recipient_email,
                 subject,
@@ -33,7 +34,7 @@ public class NotificationOutboxRepository {
                 body_html,
                 next_retry_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
             RETURNING id
             """;
@@ -59,7 +60,7 @@ public class NotificationOutboxRepository {
                 END
             FROM candidate
             WHERE o.id = candidate.id
-            RETURNING o.id, o.event_type, o.signup_id, o.dedupe_key, o.recipient_email, o.subject,
+            RETURNING o.id, o.event_type, o.signup_id, o.shift_id, o.dedupe_key, o.recipient_email, o.subject,
                       o.body_text, o.body_html, o.status, o.attempt_count, o.next_retry_at,
                       o.locked_until, o.last_error, o.created_at, o.sent_at
             """;
@@ -86,7 +87,7 @@ public class NotificationOutboxRepository {
                 END
             FROM candidates
             WHERE o.id = candidates.id
-            RETURNING o.id, o.event_type, o.signup_id, o.dedupe_key, o.recipient_email, o.subject,
+            RETURNING o.id, o.event_type, o.signup_id, o.shift_id, o.dedupe_key, o.recipient_email, o.subject,
                       o.body_text, o.body_html, o.status, o.attempt_count, o.next_retry_at,
                       o.locked_until, o.last_error, o.created_at, o.sent_at
             """;
@@ -150,8 +151,13 @@ public class NotificationOutboxRepository {
                OR (status = 'FAILED' AND (attempt_count >= ? OR body_text IS NULL) AND next_retry_at < ?)
             """;
 
+    private static final String DELETE_EXPIRED_RECOVERY_TOKENS_SQL = """
+            DELETE FROM shift_signup_recovery_tokens
+            WHERE expires_at <= ?
+            """;
+
     private static final String FIND_BY_ID_SQL = """
-            SELECT id, event_type, signup_id, dedupe_key, recipient_email, subject,
+            SELECT id, event_type, signup_id, shift_id, dedupe_key, recipient_email, subject,
                    body_text, body_html, status, attempt_count, next_retry_at,
                    locked_until, last_error, created_at, sent_at
             FROM notification_outbox
@@ -159,12 +165,56 @@ public class NotificationOutboxRepository {
             """;
 
     private static final String FIND_BY_SIGNUP_ID_SQL = """
-            SELECT id, event_type, signup_id, dedupe_key, recipient_email, subject,
+            SELECT id, event_type, signup_id, shift_id, dedupe_key, recipient_email, subject,
                    body_text, body_html, status, attempt_count, next_retry_at,
                    locked_until, last_error, created_at, sent_at
             FROM notification_outbox
             WHERE signup_id = ?
             ORDER BY created_at ASC, id ASC
+            """;
+
+    private static final String ACQUIRE_EMAIL_RESEND_LOCK_SQL =
+            "SELECT pg_advisory_xact_lock(hashtextextended('resend:' || LOWER(?), 0))";
+
+    private static final String EXISTS_RECENT_RESEND_FOR_SHIFT_AND_EMAIL_SQL = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM notification_outbox o
+                WHERE o.event_type = 'MANAGEMENT_LINK_RESEND'
+                  AND o.shift_id = ?
+                  AND LOWER(o.recipient_email) = LOWER(?)
+                  AND o.created_at >= ?
+            )
+            """;
+
+    private static final String COUNT_RECENT_RESENDS_FOR_EMAIL_SQL = """
+            SELECT COUNT(*)
+            FROM notification_outbox
+            WHERE event_type = 'MANAGEMENT_LINK_RESEND'
+              AND LOWER(recipient_email) = LOWER(?)
+              AND created_at >= ?
+            """;
+
+    private static final String IS_RESEND_SHIFT_EMAIL_ELIGIBLE_SQL = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups ss
+                JOIN shifts s ON s.id = ss.shift_id
+                JOIN projects p ON p.id = s.project_id
+                JOIN organizations o ON o.id = p.organization_id
+                LEFT JOIN shift_slots sl ON sl.id = ss.slot_id
+                WHERE ss.shift_id = ?
+                  AND LOWER(ss.guest_email) = LOWER(?)
+                  AND ss.user_id IS NULL
+                  AND ss.status = 'REGISTERED'
+                  AND p.status = 'ACTIVE'
+                  AND p.deleted_at IS NULL
+                  AND o.is_public = TRUE
+                  AND o.verification_status = 'VERIFIED'
+                  AND (o.verification_expires_at IS NULL OR o.verification_expires_at > ?)
+                  AND s.end_time > ?
+                  AND (ss.slot_id IS NULL OR (sl.end_time IS NOT NULL AND sl.end_time > ?))
+            )
             """;
 
     private final JdbcOperations jdbcOperations;
@@ -178,12 +228,13 @@ public class NotificationOutboxRepository {
             try (PreparedStatement stmt = connection.prepareStatement(INSERT_IF_ABSENT_SQL)) {
                 stmt.setString(1, entry.eventType().name());
                 setUuidOrNull(stmt, 2, entry.signupId());
-                setStringOrNull(stmt, 3, entry.dedupeKey());
-                stmt.setString(4, entry.message().recipientEmail());
-                stmt.setString(5, entry.message().subject());
-                setStringOrNull(stmt, 6, entry.message().bodyText());
-                setStringOrNull(stmt, 7, entry.message().bodyHtml());
-                stmt.setObject(8, toUtc(entry.nextRetryAt()));
+                setUuidOrNull(stmt, 3, entry.shiftId());
+                setStringOrNull(stmt, 4, entry.dedupeKey());
+                stmt.setString(5, entry.message().recipientEmail());
+                stmt.setString(6, entry.message().subject());
+                setStringOrNull(stmt, 7, entry.message().bodyText());
+                setStringOrNull(stmt, 8, entry.message().bodyHtml());
+                stmt.setObject(9, toUtc(entry.nextRetryAt()));
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (rs.next()) {
                         return Optional.ofNullable(rs.getObject("id", UUID.class));
@@ -321,6 +372,16 @@ public class NotificationOutboxRepository {
         });
     }
 
+    public int deleteExpiredRecoveryTokens(OffsetDateTime now) {
+        OffsetDateTime utcNow = toUtc(now);
+        return jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(DELETE_EXPIRED_RECOVERY_TOKENS_SQL)) {
+                stmt.setObject(1, utcNow);
+                return stmt.executeUpdate();
+            }
+        });
+    }
+
     public Optional<NotificationOutbox> findById(UUID id) {
         return jdbcOperations.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(FIND_BY_ID_SQL)) {
@@ -347,11 +408,79 @@ public class NotificationOutboxRepository {
         });
     }
 
+    public void acquireEmailResendLock(String normalizedEmail) {
+        jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(ACQUIRE_EMAIL_RESEND_LOCK_SQL)) {
+                stmt.setString(1, normalizedEmail);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    rs.next();
+                    return null;
+                }
+            }
+        });
+    }
+
+    public boolean existsRecentResendForShiftAndEmail(
+            UUID shiftId,
+            String normalizedEmail,
+            OffsetDateTime since
+    ) {
+        OffsetDateTime utcSince = toUtc(since);
+        return Boolean.TRUE.equals(jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(EXISTS_RECENT_RESEND_FOR_SHIFT_AND_EMAIL_SQL)) {
+                stmt.setObject(1, shiftId);
+                stmt.setString(2, normalizedEmail);
+                stmt.setObject(3, utcSince);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        }));
+    }
+
+    public int countRecentResendsForEmail(String normalizedEmail, OffsetDateTime since) {
+        OffsetDateTime utcSince = toUtc(since);
+        Integer count = jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(COUNT_RECENT_RESENDS_FOR_EMAIL_SQL)) {
+                stmt.setString(1, normalizedEmail);
+                stmt.setObject(2, utcSince);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() ? rs.getInt(1) : 0;
+                }
+            }
+        });
+        return count != null ? count : 0;
+    }
+
+    public boolean isResendShiftEmailEligible(
+            @Nullable UUID shiftId,
+            @Nullable String recipientEmail,
+            OffsetDateTime now
+    ) {
+        if (shiftId == null || recipientEmail == null || recipientEmail.isBlank()) {
+            return false;
+        }
+        OffsetDateTime utcNow = toUtc(now);
+        return Boolean.TRUE.equals(jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(IS_RESEND_SHIFT_EMAIL_ELIGIBLE_SQL)) {
+                stmt.setObject(1, shiftId);
+                stmt.setString(2, recipientEmail);
+                stmt.setObject(3, utcNow);
+                stmt.setObject(4, utcNow);
+                stmt.setObject(5, utcNow);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        }));
+    }
+
     private static NotificationOutbox mapRow(ResultSet rs) throws SQLException {
         return new NotificationOutbox(
                 rs.getObject("id", UUID.class),
                 NotificationEventType.valueOf(rs.getString("event_type")),
                 rs.getObject("signup_id", UUID.class),
+                rs.getObject("shift_id", UUID.class),
                 rs.getString("dedupe_key"),
                 rs.getString("recipient_email"),
                 rs.getString("subject"),

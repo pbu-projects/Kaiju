@@ -293,6 +293,7 @@ class NotificationServiceSpec extends BaseControllerSpec {
                 NotificationEventType.BOOKING_CONFIRMED,
                 null,
                 null,
+                null,
                 expiredRecipient,
                 "Expired",
                 "Body",

@@ -50,4 +50,5 @@ kaiju:
     rate-limit:
       booking-max-requests: 1000
       manage-max-requests: 1000
+      resend-max-requests: 1000
 

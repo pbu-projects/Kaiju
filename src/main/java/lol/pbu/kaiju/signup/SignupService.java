@@ -26,4 +26,7 @@ public interface SignupService {
 
     @NonNull
     ClaimSignupsResult claimGuestSignups(@NonNull UUID actorUserId);
+
+    @NonNull
+    ResendManagementLinkResponse resendManagementLink(@NonNull UUID shiftId, @NonNull ResendManagementLinkRequest request);
 }
