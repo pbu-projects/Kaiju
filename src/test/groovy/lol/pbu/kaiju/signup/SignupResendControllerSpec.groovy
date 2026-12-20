@@ -241,6 +241,46 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         return "${prefix}-${UUID.randomUUID().toString().take(8)}@example.com"
     }
 
+    private static List<Throwable> runConcurrently(List<Closure> tasks) {
+        int workers = tasks.size()
+        ExecutorService executor = Executors.newFixedThreadPool(workers)
+        CountDownLatch ready = new CountDownLatch(workers)
+        CountDownLatch start = new CountDownLatch(1)
+        CountDownLatch done = new CountDownLatch(workers)
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>()
+        try {
+            tasks.each { Closure task ->
+                executor.submit(runBehindLatch(task, ready, start, done, errors))
+            }
+            assert ready.await(10, TimeUnit.SECONDS)
+            start.countDown()
+            assert done.await(30, TimeUnit.SECONDS)
+        } finally {
+            executor.shutdownNow()
+        }
+        return errors.toList()
+    }
+
+    private static Runnable runBehindLatch(
+            Closure task,
+            CountDownLatch ready,
+            CountDownLatch start,
+            CountDownLatch done,
+            ConcurrentLinkedQueue<Throwable> errors
+    ) {
+        return {
+            ready.countDown()
+            start.await()
+            try {
+                task.call()
+            } catch (Throwable t) {
+                errors.add(t)
+            } finally {
+                done.countDown()
+            }
+        } as Runnable
+    }
+
     // ==================== Journey 1: Guest recovery & management ====================
 
     def "guest requests resend with mixed-case spaced email and uses recovery link across manage and cancel"() {
@@ -990,34 +1030,12 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         recordingSender.sent.clear()
 
         int workers = 6
-        ExecutorService executor = Executors.newFixedThreadPool(workers)
-        CountDownLatch ready = new CountDownLatch(workers)
-        CountDownLatch start = new CountDownLatch(1)
-        CountDownLatch done = new CountDownLatch(workers)
         ConcurrentLinkedQueue<HttpResponse<ResendManagementLinkResponse>> responses = new ConcurrentLinkedQueue<>()
-        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>()
 
         when: "6 threads send resend-link at the exact same time"
-        try {
-            workers.times {
-                executor.submit({
-                    ready.countDown()
-                    start.await()
-                    try {
-                        responses.add(postResend(shift.id(), email))
-                    } catch (Throwable t) {
-                        errors.add(t)
-                    } finally {
-                        done.countDown()
-                    }
-                } as Runnable)
-            }
-            assert ready.await(10, TimeUnit.SECONDS)
-            start.countDown()
-            assert done.await(30, TimeUnit.SECONDS)
-        } finally {
-            executor.shutdownNow()
-        }
+        List<Throwable> errors = runConcurrently((1..workers).collect {
+            { -> responses.add(postResend(shift.id(), email)) }
+        })
 
         then: "all 6 requests return 202 Accepted and only 1 resend email is queued"
         conditions.eventually {
@@ -1041,50 +1059,21 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         User user = dataBuilder.user().withEmail(email).asStandardUser().persist()
         List<ShiftSignupView> bookings = slots.collect { ShiftSlot slot -> bookGuest(shift.id(), email, slot.id()) }
 
-        ExecutorService executor = Executors.newFixedThreadPool(3)
-        CountDownLatch ready = new CountDownLatch(3)
-        CountDownLatch start = new CountDownLatch(1)
-        CountDownLatch done = new CountDownLatch(3)
         ConcurrentLinkedQueue<HttpStatus> resendStatuses = new ConcurrentLinkedQueue<>()
         ConcurrentLinkedQueue<ClaimSignupsResult> claimResults = new ConcurrentLinkedQueue<>()
-        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>()
 
         when: "resend and claimGuestSignups race concurrently"
-        try {
-            2.times {
-                executor.submit({
-                    ready.countDown()
-                    start.await()
-                    try {
-                        resendStatuses.add(postResend(shift.id(), email).status)
-                    } catch (Throwable t) {
-                        errors.add(t)
-                    } finally {
-                        done.countDown()
-                    }
-                } as Runnable)
-            }
-            executor.submit({
-                ready.countDown()
-                start.await()
-                try {
+        List<Closure> tasks = (1..2).collect {
+            { -> resendStatuses.add(postResend(shift.id(), email).status) }
+        } + [
+                { ->
                     claimResults.add(client.exchange(
                             asStandardUser(HttpRequest.POST("/users/me/claim-signups", null), user.id().toString()),
                             ClaimSignupsResult
                     ).body())
-                } catch (Throwable t) {
-                    errors.add(t)
-                } finally {
-                    done.countDown()
                 }
-            } as Runnable)
-
-            assert ready.await(10, TimeUnit.SECONDS)
-            start.countDown()
-            assert done.await(30, TimeUnit.SECONDS)
-        } finally {
-            executor.shutdownNow()
-        }
+        ]
+        List<Throwable> errors = runConcurrently(tasks)
 
         then: "no deadlocks or errors occur, all 4 signups are claimed, and zero recovery tokens remain"
         verifyAll {
@@ -1106,49 +1095,16 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         String email = uniqueEmail("race-cancel")
         List<ShiftSignupView> bookings = slots.collect { ShiftSlot slot -> bookGuest(shift.id(), email, slot.id()) }
 
-        int totalWorkers = 5
-        ExecutorService executor = Executors.newFixedThreadPool(totalWorkers)
-        CountDownLatch ready = new CountDownLatch(totalWorkers)
-        CountDownLatch start = new CountDownLatch(1)
-        CountDownLatch done = new CountDownLatch(totalWorkers)
         ConcurrentLinkedQueue<HttpStatus> resendStatuses = new ConcurrentLinkedQueue<>()
         ConcurrentLinkedQueue<HttpStatus> cancelStatuses = new ConcurrentLinkedQueue<>()
-        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>()
 
         when: "resend and slot cancellations run concurrently"
-        try {
-            executor.submit({
-                ready.countDown()
-                start.await()
-                try {
-                    resendStatuses.add(postResend(shift.id(), email).status)
-                } catch (Throwable t) {
-                    errors.add(t)
-                } finally {
-                    done.countDown()
-                }
-            } as Runnable)
-
-            bookings.each { ShiftSignupView booking ->
-                executor.submit({
-                    ready.countDown()
-                    start.await()
-                    try {
-                        cancelStatuses.add(cancelManage("body", booking.managementToken()).status)
-                    } catch (Throwable t) {
-                        errors.add(t)
-                    } finally {
-                        done.countDown()
-                    }
-                } as Runnable)
-            }
-
-            assert ready.await(10, TimeUnit.SECONDS)
-            start.countDown()
-            assert done.await(30, TimeUnit.SECONDS)
-        } finally {
-            executor.shutdownNow()
+        List<Closure> tasks = [
+                { -> resendStatuses.add(postResend(shift.id(), email).status) }
+        ] + bookings.collect { ShiftSignupView booking ->
+            { -> cancelStatuses.add(cancelManage("body", booking.managementToken()).status) }
         }
+        List<Throwable> errors = runConcurrently(tasks)
 
         then: "all calls succeed without deadlocks and every slot ends CANCELLED"
         verifyAll {

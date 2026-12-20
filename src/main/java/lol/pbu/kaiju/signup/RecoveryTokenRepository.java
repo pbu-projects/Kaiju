@@ -58,7 +58,7 @@ class RecoveryTokenRepository {
         if (signupIds == null || signupIds.isEmpty()) {
             return 0;
         }
-        Integer deleted = jdbcOperations.execute(connection -> {
+        return jdbcOperations.execute(connection -> {
             Array idArray = connection.createArrayOf("uuid", signupIds.toArray());
             try (PreparedStatement stmt = connection.prepareStatement(DELETE_BY_SIGNUP_IDS_SQL)) {
                 stmt.setArray(1, idArray);
@@ -67,6 +67,5 @@ class RecoveryTokenRepository {
                 idArray.free();
             }
         });
-        return deleted != null ? deleted : 0;
     }
 }

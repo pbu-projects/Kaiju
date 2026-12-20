@@ -66,44 +66,10 @@ class SignupResendService {
         return transactionOperations.executeWrite(status -> {
             notificationService.acquireEmailResendLock(normalizedEmail);
 
-            if (shiftSignupRepository.lockShiftForKeyShare(shiftId).isEmpty()) {
-                return UNIFORM_RESPONSE;
-            }
-
-            List<UUID> lockedIds = shiftSignupRepository.lockActiveGuestSignupsByShiftIdAndEmailForUpdate(
-                    shiftId,
-                    normalizedEmail
-            );
-            if (lockedIds.isEmpty()) {
-                return UNIFORM_RESPONSE;
-            }
-
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-            List<ShiftSignup> eligibleSignups = shiftSignupRepository.findByIdInOrderByCreatedAtAscAndIdAsc(lockedIds).stream()
-                    .filter(signup -> isEligibleForResend(signup, now))
-                    .toList();
-            if (eligibleSignups.isEmpty()) {
-                return UNIFORM_RESPONSE;
-            }
-
-            if (isThrottled(shiftId, normalizedEmail, now)) {
-                return UNIFORM_RESPONSE;
-            }
-
-            OffsetDateTime expiresAt = now.plus(properties.recoveryTokenTtl());
-            Map<UUID, String> rawTokensBySignupId = new LinkedHashMap<>();
-            for (ShiftSignup signup : eligibleSignups) {
-                String rawToken = managementTokenService.generateToken();
-                String tokenHash = managementTokenService.hashToken(rawToken);
-                if (recoveryTokenRepository.insertRecoveryToken(UUID.randomUUID(), signup.id(), tokenHash, expiresAt)) {
-                    rawTokensBySignupId.put(signup.id(), rawToken);
-                }
-            }
-            if (!rawTokensBySignupId.isEmpty()) {
-                List<ShiftSignup> tokenSignups = eligibleSignups.stream()
-                        .filter(signup -> rawTokensBySignupId.containsKey(signup.id()))
-                        .toList();
-                notificationService.queueManagementLinkResend(tokenSignups, rawTokensBySignupId, expiresAt);
+            List<ShiftSignup> eligibleSignups = loadEligibleSignups(shiftId, normalizedEmail, now);
+            if (!eligibleSignups.isEmpty() && !isThrottled(shiftId, normalizedEmail, now)) {
+                issueRecoveryTokens(eligibleSignups, now.plus(properties.recoveryTokenTtl()));
             }
             return UNIFORM_RESPONSE;
         });
@@ -111,6 +77,40 @@ class SignupResendService {
 
     int deleteRecoveryTokens(List<UUID> signupIds) {
         return recoveryTokenRepository.deleteBySignupIds(signupIds);
+    }
+
+    private List<ShiftSignup> loadEligibleSignups(UUID shiftId, String normalizedEmail, OffsetDateTime now) {
+        if (shiftSignupRepository.lockShiftForKeyShare(shiftId).isEmpty()) {
+            return List.of();
+        }
+        List<UUID> lockedIds = shiftSignupRepository.lockActiveGuestSignupsByShiftIdAndEmailForUpdate(
+                shiftId,
+                normalizedEmail
+        );
+        if (lockedIds.isEmpty()) {
+            return List.of();
+        }
+        return shiftSignupRepository.findByIdInOrderByCreatedAtAscAndIdAsc(lockedIds).stream()
+                .filter(signup -> isEligibleForResend(signup, now))
+                .toList();
+    }
+
+    private void issueRecoveryTokens(List<ShiftSignup> eligibleSignups, OffsetDateTime expiresAt) {
+        Map<UUID, String> rawTokensBySignupId = new LinkedHashMap<>();
+        for (ShiftSignup signup : eligibleSignups) {
+            String rawToken = managementTokenService.generateToken();
+            String tokenHash = managementTokenService.hashToken(rawToken);
+            if (recoveryTokenRepository.insertRecoveryToken(UUID.randomUUID(), signup.id(), tokenHash, expiresAt)) {
+                rawTokensBySignupId.put(signup.id(), rawToken);
+            }
+        }
+        if (rawTokensBySignupId.isEmpty()) {
+            return;
+        }
+        List<ShiftSignup> tokenSignups = eligibleSignups.stream()
+                .filter(signup -> rawTokensBySignupId.containsKey(signup.id()))
+                .toList();
+        notificationService.queueManagementLinkResend(tokenSignups, rawTokensBySignupId, expiresAt);
     }
 
     private boolean isEligibleForResend(ShiftSignup signup, OffsetDateTime now) {

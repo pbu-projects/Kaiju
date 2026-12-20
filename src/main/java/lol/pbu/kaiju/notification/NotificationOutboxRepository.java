@@ -440,7 +440,7 @@ public class NotificationOutboxRepository {
 
     public int countRecentResendsForEmail(String normalizedEmail, OffsetDateTime since) {
         OffsetDateTime utcSince = toUtc(since);
-        Integer count = jdbcOperations.execute(connection -> {
+        return jdbcOperations.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(COUNT_RECENT_RESENDS_FOR_EMAIL_SQL)) {
                 stmt.setString(1, normalizedEmail);
                 stmt.setObject(2, utcSince);
@@ -449,7 +449,6 @@ public class NotificationOutboxRepository {
                 }
             }
         });
-        return count != null ? count : 0;
     }
 
     public boolean isResendShiftEmailEligible(
