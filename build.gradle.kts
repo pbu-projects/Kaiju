@@ -236,8 +236,21 @@ tasks.register<Copy>("generateOpenApiSpec") {
     into(layout.projectDirectory.dir("src/docs"))
 }
 tasks.named<ProcessResources>("processResources") {
+    val initDir = layout.projectDirectory.dir("database/init").asFile
+    doFirst {
+        val sqlFiles = initDir.listFiles { file -> file.isFile && file.extension == "sql" }
+        if (!initDir.isDirectory || sqlFiles.isNullOrEmpty()) {
+            throw GradleException("Required Flyway migration directory missing or has no SQL files: ${initDir.absolutePath}")
+        }
+    }
     from("database/init") {
         into("db/migration")
+    }
+}
+
+tasks.named<ProcessResources>("processTestResources") {
+    from("database/seed") {
+        into("db/seed")
     }
 }
 

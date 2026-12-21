@@ -112,7 +112,27 @@ For more details, see [Places, City Borders, and Map Lookups](../src/docs/asciid
 
 ## Local Dev Data & Extra US Test Projects
 
-When you start the local database with `docker compose -f database/compose.yml up -d --wait db` and run `./gradlew run`, Flyway applies all migrations in `database/init/` automatically. These include a small set of Colorado and international sample projects so tests run fast.
+Database SQL files are split into two folders:
+
+- **`database/init/`**: Production tables, indexes, and US time zone boundary shapes (`timezone_boundaries`). These are the only SQL files packaged into production JARs and container images (`classpath:db/migration`).
+- **`database/seed/`**: Test user accounts, sample organizations, regions, and Colorado/POC projects used by the automated test suite (`classpath:db/seed`). Seed files are never included in production builds.
+
+When you start the local database with `docker compose -f database/compose.yml up -d --wait db` and run `./gradlew run`, Flyway applies only `database/init/` by default, leaving app tables empty.
+
+- **Pre-existing local databases**: If your local `pg_data` volume ran before this split, run a one-time reset before starting Kaiju so Flyway does not fail validation on old seed entries:
+
+```bash
+docker compose -f database/compose.yml down -v
+```
+
+- **Opting into local seed data**: On a fresh, empty database, run Kaiju from the repo root with both locations enabled:
+
+```bash
+FLYWAY_DATASOURCES_DEFAULT_LOCATIONS=classpath:db/migration,filesystem:database/seed ./gradlew run
+```
+
+- **Do not use `outOfOrder=true`**: If you already started Kaiju without seed data, do not turn on Flyway `outOfOrder=true` to backfill `database/seed/` later. Reset the local volume with `docker compose -f database/compose.yml down -v` and start on a fresh database instead.
+- **Test sign-in roles without seed data**: When `KAIJU_ALLOW_IDP_ELEVATED_ROLES=false` (the default) and `database/seed/` is not loaded, signing in with `sarah.admin1@kaiju.local` creates a `STANDARD_USER` account rather than a `GLOBAL_ADMIN`. Load `database/seed/` on a fresh database if you want the pre-seeded admin and regional roles.
 
 If you want thousands of US test projects for local browsing and demos, run this import script after Kaiju has started once (so the tables already exist):
 
@@ -120,6 +140,7 @@ If you want thousands of US test projects for local browsing and demos, run this
 python3 database/scripts/import_justserve_beta.py
 ```
 
+- **Regions needed for `managing_region_id`**: `import_justserve_beta.py` looks up `administrative_regions` to fill in `managing_region_id` for imported projects. If `administrative_regions` is empty (for example, when `database/seed/` was not loaded and no boundaries were imported yet), imported projects are saved with `managing_region_id` set to `NULL`.
 - **No token needed**: The script pulls public US organizations, locations, projects, and shifts from `https://beta.justserve.org/graphql` into the running `volunteer_db` container.
 - **Data stays saved**: The `pg_data` Docker volume keeps imported data across restarts. Only `docker compose -f database/compose.yml down -v` or removing the volume clears it.
 - **Custom settings**: Set `DB_CONTAINER`, `DB_USERNAME`, or `DB_NAME` in your shell if your local setup uses different names from `volunteer_db`, `jimmy`, and `volunteer_monster`.

@@ -11,9 +11,9 @@ COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties ./
 # Pre-fetch Gradle dependencies for layer caching
 RUN ./gradlew dependencies --no-daemon || true
 
-# Copy application source code and OpenAPI documentation
+# Copy application source code and production database migrations
 COPY src src
-COPY docs docs
+COPY database/init database/init
 
 # Build Ahead-of-Time (AOT) optimized executable JAR
 RUN ./gradlew optimizedJitJarAll --no-daemon

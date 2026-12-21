@@ -4,6 +4,13 @@ datasources:
     driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
     db-type: postgres
 
+flyway:
+  datasources:
+    default:
+      locations:
+        - classpath:db/migration
+        - classpath:db/seed
+
 micronaut:
   executors:
     io:
