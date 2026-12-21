@@ -15,35 +15,37 @@ import spock.lang.Unroll
 class SecurityHeadersFilterSpec extends BaseControllerSpec {
 
     @Unroll
-    def "response headers protect #path with strict CSP and browser headers"(String path, String acceptType) {
-        when: "an anonymous visitor requests #path"
-        HttpResponse<String> response = client.exchange(
-                HttpRequest.GET(path).accept(acceptType),
-                String
-        )
+    def "response headers protect #path with strict CSP and browser headers"(String path, boolean authenticate) {
+        given: "an API request to #path"
+        def baseRequest = HttpRequest.GET(path).accept(MediaType.APPLICATION_JSON)
+        HttpRequest<?> request = authenticate ? asStandardUser(baseRequest) : baseRequest
+
+        when: "requesting #path"
+        HttpResponse<String> response = client.exchange(request, String)
         String csp = response.header("Content-Security-Policy")
         Map<String, String> directives = cspDirectives(csp)
 
-        then: "security headers and CSP directives meet safety rules"
+        then: "security headers and strict CSP directives meet safety rules"
         verifyAll {
             response.status == HttpStatus.OK
             csp != null
             !csp.isBlank()
-            directives["script-src"] != null
-            !directives["script-src"].contains("'unsafe-inline'")
-            directives["script-src"].contains("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js")
-            directives["img-src"] != null
-            directives["img-src"].contains("https://unpkg.com/leaflet@1.9.4/dist/images/")
+            !csp.contains("'unsafe-inline'")
+            directives["default-src"] == "'self'"
+            directives["frame-ancestors"] == "'none'"
+            directives["base-uri"] == "'self'"
+            directives["form-action"] == "'self'"
             response.header("X-Content-Type-Options") == "nosniff"
             response.header("X-Frame-Options") == "DENY"
+            response.header("Referrer-Policy") == "strict-origin-when-cross-origin"
             response.header(HttpHeaders.CACHE_CONTROL) != "no-store"
         }
 
         where:
-        path               | acceptType
-        "/"                | MediaType.TEXT_HTML
-        "/projects"        | MediaType.TEXT_HTML
-        "/js/projects.js"  | MediaType.ALL
+        path        | authenticate
+        "/health"   | false
+        "/projects" | false
+        "/tags"     | true
     }
 
     @Unroll

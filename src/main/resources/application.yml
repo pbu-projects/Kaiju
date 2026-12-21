@@ -1,15 +1,6 @@
 micronaut:
   application:
     name: kaiju
-  views:
-    jte:
-      enabled: true
-  router:
-    static-resources:
-      default:
-        enabled: true
-        mapping: /**
-        paths: classpath:public
   server:
     thread-selection: AUTO
   executors:
@@ -26,16 +17,6 @@ micronaut:
     enabled: true
   security:
     authentication: idtoken
-    intercept-url-map:
-      - pattern: /css/**
-        access:
-          - isAnonymous()
-      - pattern: /js/**
-        access:
-          - isAnonymous()
-      - pattern: /views/**
-        access:
-          - isAnonymous()
     endpoints:
       logout:
         get-allowed: false

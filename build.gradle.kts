@@ -55,7 +55,7 @@ dependencies {
     implementation("io.micronaut.serde:micronaut-serde-jackson")
     implementation("io.micronaut.sql:micronaut-jdbc-hikari")
     implementation("io.micronaut.validation:micronaut-validation")
-    implementation("io.micronaut.views:micronaut-views-jte")
+    implementation("gg.jte:jte-runtime:${project.properties["jteVersion"]}")
     implementation("jakarta.validation:jakarta.validation-api")
     implementation("org.locationtech.jts:jts-core:${project.properties["jtsVersion"]}")
     implementation("org.postgresql:postgresql")

@@ -18,9 +18,9 @@ import java.util.regex.Pattern;
  *
  * <p>Sets {@code X-Content-Type-Options}, {@code X-Frame-Options}, {@code Referrer-Policy}, and a
  * <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">Content-Security-Policy</a>
- * that only allows scripts, styles, fonts, images, and API calls from our own
- * site and the trusted map and font hosts we use. Also sets {@code Cache-Control: no-store} on
- * guest signup management and link resend routes so proxies do not store personal details.
+ * that only allows content from our own site and blocks framing. Also sets
+ * {@code Cache-Control: no-store} on guest signup management and link resend routes so proxies do
+ * not store personal details.
  */
 @Filter(Filter.MATCH_ALL_PATTERN)
 public class SecurityHeadersFilter implements HttpServerFilter {
@@ -37,15 +37,8 @@ public class SecurityHeadersFilter implements HttpServerFilter {
     private static final String SIGNUPS_MANAGE_PATH = "/signups/manage";
     private static final String SIGNUPS_MANAGE_PREFIX = "/signups/manage/";
     private static final Pattern RESEND_LINK_PATH_PATTERN = Pattern.compile("^/shifts/[^/]+/signups/resend-link/?$");
-    private static final String VALUE_CSP = "default-src 'self'; "
-            + "script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js; "
-            + "style-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css https://fonts.googleapis.com; "
-            + "font-src 'self' https://fonts.gstatic.com; "
-            + "img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com/leaflet@1.9.4/dist/images/; "
-            + "connect-src 'self' https://nominatim.openstreetmap.org; "
-            + "frame-ancestors 'none'; "
-            + "base-uri 'self'; "
-            + "form-action 'self'";
+    private static final String VALUE_CSP =
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
     @Override
     public int getOrder() {

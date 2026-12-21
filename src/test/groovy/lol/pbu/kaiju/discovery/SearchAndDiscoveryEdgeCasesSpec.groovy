@@ -3,7 +3,6 @@ package lol.pbu.kaiju.discovery
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
-import io.micronaut.http.MediaType
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
@@ -14,7 +13,6 @@ import lol.pbu.kaiju.location.CreateLocationRequest
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.location.LocationRepository
 import lol.pbu.kaiju.location.UpdateLocationRequest
-import lol.pbu.kaiju.project.ProjectStatus
 import org.locationtech.jts.geom.Coordinate
 import spock.lang.Unroll
 
@@ -152,96 +150,6 @@ class SearchAndDiscoveryEdgeCasesSpec extends BaseControllerSpec {
             regionIds == [validOrg.id().toString()]
             !regionIds.contains(expiredOrg.id().toString())
             !regionIds.contains(privateOrg.id().toString())
-        }
-    }
-
-    def "projects page returns an HTML fragment with HX-Request header and a full page without it"() {
-        when: "requesting GET /projects with and without HX-Request: true"
-        HttpResponse<String> fragmentResponse = client.exchange(
-                HttpRequest.GET("/projects?q=food")
-                        .accept(MediaType.TEXT_HTML)
-                        .header("HX-Request", "true"),
-                String
-        )
-        HttpResponse<String> fullPageResponse = client.exchange(
-                HttpRequest.GET("/projects?q=food")
-                        .accept(MediaType.TEXT_HTML),
-                String
-        )
-
-        String fragmentHtml = fragmentResponse.body()
-        String fullPageHtml = fullPageResponse.body()
-
-        then: "the HTMX request returns only the fragment while the normal request returns the full HTML page"
-        verifyAll {
-            fragmentResponse.status == HttpStatus.OK
-            fragmentHtml != null
-            !fragmentHtml.contains("<!DOCTYPE html>")
-            fragmentHtml.contains('id="discovery-results-shell"')
-            fragmentHtml.contains('id="scheduled-shifts-queue"')
-
-            fullPageResponse.status == HttpStatus.OK
-            fullPageHtml != null
-            fullPageHtml.contains("<!DOCTYPE html>")
-            fullPageHtml.contains('id="where-input"')
-            fullPageHtml.contains('id="discovery-results-shell"')
-        }
-    }
-
-    def "homepage never renders a DRAFT or REJECTED project even when filter params are passed"() {
-        given: "DRAFT, REJECTED, and ACTIVE projects whose titles sort before seeded projects"
-        String draftTitle = "0000 Aaa Draft Secret Project"
-        String rejectedTitle = "0000 Aab Rejected Secret Project"
-        String activeTitle = "0000 Aac Active Featured Project"
-
-        dataBuilder.project()
-                .forOrg(TestPersonas.NATIONAL_RELIEF_NETWORK_ID)
-                .withTitle(draftTitle)
-                .withDescription("This draft project must never appear on the public homepage.")
-                .withStatus(ProjectStatus.DRAFT)
-                .persist()
-
-        dataBuilder.project()
-                .forOrg(TestPersonas.NATIONAL_RELIEF_NETWORK_ID)
-                .withTitle(rejectedTitle)
-                .withDescription("This rejected project must never appear on the public homepage.")
-                .withStatus(ProjectStatus.REJECTED)
-                .persist()
-
-        dataBuilder.project()
-                .forOrg(TestPersonas.NATIONAL_RELIEF_NETWORK_ID)
-                .withTitle(activeTitle)
-                .withDescription("This active project is safe to show on the public homepage.")
-                .withStatus(ProjectStatus.ACTIVE)
-                .persist()
-
-        when: "visiting GET / with and without status or title query filters"
-        String plainHome = client.exchange(
-                HttpRequest.GET("/").accept(MediaType.TEXT_HTML),
-                String
-        ).body()
-        String filteredDraftHome = client.exchange(
-                HttpRequest.GET("/?status=DRAFT&q=Draft").accept(MediaType.TEXT_HTML),
-                String
-        ).body()
-        String filteredRejectedHome = client.exchange(
-                HttpRequest.GET("/?status=REJECTED&title=Rejected").accept(MediaType.TEXT_HTML),
-                String
-        ).body()
-
-        then: "only the active project appears and DRAFT or REJECTED projects are never rendered"
-        verifyAll {
-            plainHome.contains(activeTitle)
-            !plainHome.contains(draftTitle)
-            !plainHome.contains(rejectedTitle)
-
-            filteredDraftHome.contains(activeTitle)
-            !filteredDraftHome.contains(draftTitle)
-            !filteredDraftHome.contains(rejectedTitle)
-
-            filteredRejectedHome.contains(activeTitle)
-            !filteredRejectedHome.contains(draftTitle)
-            !filteredRejectedHome.contains(rejectedTitle)
         }
     }
 

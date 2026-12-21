@@ -21,5 +21,5 @@ Before writing new code, search the codebase first so you do not duplicate exist
 
 ## Package Rules
 
-- Group features by what they do (`project`, `discovery`, `location`, `shift`, `tag`, `signup`, `organization`, `region`, `boundary`, `user`, `audit`, `notification`, `plan`, `savedproject`, `security`), place small cross-feature helpers in `shared`, and keep framework wiring in `config`, `converter`, and `serde`.
+- Group features by what they do (`project`, `location`, `shift`, `tag`, `signup`, `organization`, `region`, `boundary`, `user`, `audit`, `notification`, `plan`, `savedproject`, `security`), place small cross-feature helpers in `shared`, and keep framework wiring in `config`, `converter`, and `serde`.
 - Follow the full package layout, [package-private](https://docs.oracle.com/javase/tutorial/java/javaOO/accesscontrol.html) visibility (visible only inside its own package), and `package-info.java` rules in [STYLEGUIDE.md](STYLEGUIDE.md#1-naming-conventions) and [ADR 0002](docs/adr/0002-restructure-existing-packages-by-feature.md).
