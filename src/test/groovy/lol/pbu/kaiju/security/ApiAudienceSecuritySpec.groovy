@@ -21,10 +21,12 @@ import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Tag
 import spock.lang.Unroll
 
 import java.nio.charset.StandardCharsets
 
+@Tag("authentik")
 @Property(name = "datasources.default.url", value = "jdbc:tc:postgis:15-3.5:///volunteer_monster_api_aud?TC_DAEMON=false")
 @Property(name = "micronaut.security.enabled", value = "true")
 @Property(name = "micronaut.security.token.jwt.enabled", value = "true")

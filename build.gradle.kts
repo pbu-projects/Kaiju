@@ -3,9 +3,12 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+// Gradle's public TestFilter does not expose --tests CLI patterns.
+import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
+import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
@@ -266,7 +269,7 @@ tasks.named("inspectRuntimeClasspath") {
 
 val verifyAuthentikAvailable by tasks.registering {
     group = "verification"
-    description = "Checks that Authentik is running and healthy before test compilation or execution."
+    description = "Checks that Authentik is running and healthy before live Authentik integration tests."
     doLast {
         val probeUrl = "http://localhost:9000/application/o/kaiju/.well-known/openid-configuration"
         val client = HttpClient.newBuilder()
@@ -291,7 +294,7 @@ val verifyAuthentikAvailable by tasks.registering {
                 
                 ================================================================================
                 [ERROR] Authentik is not reachable at $probeUrl.
-                Authentik is required to compile test resources and run tests.
+                Authentik is required to run live Authentik integration tests.
 
                 Please start the Authentik service using:
                   docker compose -f database/compose.yml up -d authentik-server authentik-worker
@@ -302,23 +305,7 @@ val verifyAuthentikAvailable by tasks.registering {
     }
 }
 
-val testCompilationAndExecutionTasks = listOf(
-    "compileTestJava",
-    "compileTestGroovy",
-    "compileTestResourcesJava",
-    "compileTestResourcesGroovy",
-    "test"
-)
-
-testCompilationAndExecutionTasks.forEach { taskName ->
-    tasks.named(taskName) {
-        dependsOn(verifyAuthentikAvailable)
-    }
-}
-
-tasks.named<Test>("test") {
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceAtLeast(1)
-
+fun Test.configureKaijuLogging() {
     testLogging {
         events("failed", "standardError", "standardOut")
         exceptionFormat = TestExceptionFormat.FULL
@@ -336,6 +323,149 @@ tasks.named<Test>("test") {
             }
         }
     })
+}
+
+val defaultMaxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceAtLeast(1)
+val offlineTestsRaw = providers.gradleProperty("offlineTests").orNull
+val offlineTests = when {
+    offlineTestsRaw == null -> false
+    offlineTestsRaw.isEmpty() -> true
+    else -> when (offlineTestsRaw.trim().lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> throw GradleException(
+            "Invalid -PofflineTests value '$offlineTestsRaw'. Expected 'true', 'false', or no value."
+        )
+    }
+}
+// Keep in sync with specs tagged @Tag("authentik").
+val authentikSpecClasses = listOf(
+    "lol.pbu.kaiju.security.AuthentikOidcIntegrationSpec",
+    "lol.pbu.kaiju.security.ApiAudienceSecuritySpec"
+)
+
+fun globToRegex(pattern: String): Regex {
+    val regexPattern = buildString {
+        append("^")
+        pattern.split(Regex("\\*+")).forEachIndexed { index, part ->
+            if (index > 0) {
+                append(".*")
+            }
+            append(Regex.escape(part))
+        }
+        append("$")
+    }
+    return Regex(regexPattern)
+}
+
+fun matchesAuthentikClassOnly(rawPattern: String, fqn: String): Boolean {
+    val pattern = rawPattern.trim()
+    if (pattern.isEmpty()) {
+        return false
+    }
+    val regex = globToRegex(pattern)
+    return regex.matches(fqn) || regex.matches(fqn.substringAfterLast('.'))
+}
+
+fun matchesAuthentikSpec(rawPattern: String, fqn: String): Boolean {
+    val pattern = rawPattern.trim()
+    if (pattern.isEmpty()) {
+        return false
+    }
+    if (fqn.startsWith("$pattern.")) {
+        return true
+    }
+    val simpleName = fqn.substringAfterLast('.')
+    if (pattern.contains('*')) {
+        val literalPrefix = pattern.substringBefore('*')
+        if (listOf(fqn, simpleName).any { target ->
+                "$target.".startsWith(literalPrefix) || literalPrefix.startsWith("$target.")
+            }
+        ) {
+            return true
+        }
+    }
+    val dotPrefixes = generateSequence(pattern.indexOf('.').takeIf { it >= 0 }) { prev ->
+        pattern.indexOf('.', prev + 1).takeIf { it >= 0 }
+    }.map { dotIndex -> pattern.substring(0, dotIndex) }
+    return (sequenceOf(pattern) + dotPrefixes).any { candidate ->
+        val regex = globToRegex(candidate)
+        regex.matches(fqn) || regex.matches(simpleName)
+    }
+}
+
+fun Test.configureKaijuTestDefaults() {
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    configureKaijuLogging()
+}
+
+val testTask = tasks.named<Test>("test") {
+    maxParallelForks = defaultMaxParallelForks
+    if (offlineTests) {
+        useJUnitPlatform {
+            excludeTags("authentik")
+        }
+    } else {
+        dependsOn(verifyAuthentikAvailable)
+    }
+    configureKaijuLogging()
+}
+
+tasks.register<Test>("offlineTest") {
+    group = "verification"
+    description = "Runs tests that do not require a live Authentik instance."
+    configureKaijuTestDefaults()
+    maxParallelForks = defaultMaxParallelForks
+    useJUnitPlatform {
+        excludeTags("authentik")
+    }
+}
+
+tasks.register<Test>("authentikTest") {
+    group = "verification"
+    description = "Runs live Authentik integration tests."
+    dependsOn(verifyAuthentikAvailable)
+    // Run sequentially because live tests share one local Authentik instance.
+    configureKaijuTestDefaults()
+    useJUnitPlatform {
+        includeTags("authentik")
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val graph = this
+    if (!graph.hasTask(":verifyAuthentikAvailable")) {
+        return@whenReady
+    }
+    val explicitlyRequested = gradle.startParameter.taskNames.any {
+        it == "verifyAuthentikAvailable" || it.endsWith(":verifyAuthentikAvailable")
+    }
+    val shouldCheck = when {
+        explicitlyRequested -> true
+        graph.hasTask(":authentikTest") -> true
+        !graph.hasTask(":test") -> true
+        offlineTests -> false
+        else -> {
+            val test = testTask.get()
+            if ((test.options as? JUnitPlatformOptions)?.excludeTags?.contains("authentik") == true) {
+                false
+            } else {
+                val filter = test.filter
+                val cliPatterns = (filter as? DefaultTestFilter)?.commandLineIncludePatterns.orEmpty()
+                val scriptIncludes = filter.includePatterns
+                val scriptExcludes = filter.excludePatterns
+                authentikSpecClasses.any { fqn ->
+                    (cliPatterns.isEmpty() || cliPatterns.any { matchesAuthentikSpec(it, fqn) }) &&
+                        (scriptIncludes.isEmpty() || scriptIncludes.any { matchesAuthentikSpec(it, fqn) }) &&
+                        scriptExcludes.none { matchesAuthentikClassOnly(it, fqn) }
+                }
+            }
+        }
+    }
+    if (!shouldCheck) {
+        verifyAuthentikAvailable.get().enabled = false
+    }
 }
 
 tasks.register<Test>("nativeImageTest") {

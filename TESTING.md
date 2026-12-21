@@ -112,23 +112,43 @@ Tests make sure that sensitive volunteer records and organizational workspaces s
 
 ## 6. Running Tests Locally
 
-1. Make sure Docker is running on your machine.
-2. Start the local Authentik identity provider:
+Make sure Docker is running on your machine so Testcontainers can start PostgreSQL with PostGIS.
+
+### Offline Tests (No Authentik Required)
+
+Run all tests that do not need a live Authentik server:
+
+```bash
+./gradlew offlineTest
+```
+
+Or run a specific offline test spec directly, or pass `-PofflineTests` to `test`:
+
+```bash
+./gradlew test --tests "ProjectSecurityMatrixSpec"
+./gradlew test -PofflineTests
+```
+
+Note: `-PofflineTests` accepts `true`, `false`, or no value (any other value fails the build). `offlineTest` leaves `jacocoTestReport` untouched, while `test -PofflineTests` still runs it with partial offline coverage.
+
+### Live Authentik Tests and Full Suite
+
+To run the live Authentik login specs or the full test suite, start the local Authentik identity provider first:
 
 ```bash
 docker compose -f database/compose.yml up -d authentik-server authentik-worker
 ```
 
-Run the whole test suite:
+Run only the live Authentik integration tests:
+
+```bash
+./gradlew authentikTest
+```
+
+Run the full test suite (including live Authentik tests):
 
 ```bash
 ./gradlew test
-```
-
-Or you can run specific tests:
-
-```bash
-./gradlew test --tests "ProjectSecurityMatrixSpec"
 ```
 
 ![Spock and Testcontainers running ProjectSecurityMatrixSpec](./testing-call.gif)
