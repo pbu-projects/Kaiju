@@ -12,9 +12,13 @@ import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.project.ContributionType
 import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectService
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.signup.ShiftRosterEntryView
+import lol.pbu.kaiju.signup.ShiftSignupView
+import lol.pbu.kaiju.signup.SignupStatus
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -955,5 +959,253 @@ class ShiftCrudControllerSpec extends BaseControllerSpec {
         then: "404 Not Found is returned"
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.NOT_FOUND
+    }
+
+    private Project createLifecycleProject(ProjectStatus status) {
+        return dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("${status} Shift CRUD Proj ${UUID.randomUUID()}")
+                .withDescription("Project used to test shift and slot CRUD on ${status} projects.")
+                .withStatus(status)
+                .persist()
+    }
+
+    private HttpStatus exchangeStatus(HttpRequest<?> request, Class<?> bodyType) {
+        try {
+            return client.exchange(request, bodyType).status
+        } catch (HttpClientResponseException ex) {
+            return ex.status
+        }
+    }
+
+    private void performBlockedShiftOperation(
+            String operation,
+            UUID projectId,
+            UUID shiftId,
+            UUID slotId,
+            OffsetDateTime start,
+            OffsetDateTime end
+    ) {
+        switch (operation) {
+            case "createShift":
+                client.exchange(
+                        asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(projectId, true, null, start, end, 5, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                        Shift
+                )
+                return
+            case "updateShift":
+                client.exchange(
+                        asOrgManager(HttpRequest.PUT("/shifts/${shiftId}", new UpdateShiftRequest(true, null, start, end, 4, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                        Shift
+                )
+                return
+            case "createSlot":
+                client.exchange(
+                        asOrgManager(HttpRequest.POST("/shifts/${shiftId}/slots", new CreateShiftSlotRequest("New", start, start.plusHours(1), 2, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                        ShiftSlotView
+                )
+                return
+            case "updateSlot":
+                client.exchange(
+                        asOrgManager(HttpRequest.PUT("/shifts/${shiftId}/slots/${slotId}", new UpdateShiftSlotRequest("Edit", start, start.plusHours(1), 2, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                        ShiftSlotView
+                )
+                return
+            case "deleteSlot":
+                client.exchange(
+                        asOrgManager(HttpRequest.DELETE("/shifts/${shiftId}/slots/${slotId}"), TestPersonas.LAURA_LOCAL_MANAGER)
+                )
+                return
+            default:
+                throw new IllegalArgumentException("Unknown operation: ${operation}")
+        }
+    }
+
+    @Unroll
+    def "LIFECYCLE | org manager can create, update, and delete shifts and slots on #status project"() {
+        given: "a project in #status status under Denver Metro Branch"
+        def project = createLifecycleProject(status)
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(3)
+
+        when: "the org manager creates and updates a shift and slot, then deletes the slot"
+        def shiftResp = client.exchange(
+                asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(project.id(), true, null, start, end, 5, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        )
+        Shift shift = track(shiftResp.body())
+        def updateShiftResp = client.exchange(
+                asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}", new UpdateShiftRequest(true, null, start, end.plusHours(1), 6, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        )
+        def slotResp = client.exchange(
+                asOrgManager(HttpRequest.POST("/shifts/${shift.id()}/slots", new CreateShiftSlotRequest("Setup", start, start.plusHours(1), 3, ContributionType.IN_PERSON)), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftSlotView
+        )
+        ShiftSlotView slot = slotResp.body()
+        dataBuilder.trackShiftSlot(slot.id())
+        def updateSlotResp = client.exchange(
+                asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}/slots/${slot.id()}", new UpdateShiftSlotRequest("Setup Updated", start, start.plusHours(1), 4, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftSlotView
+        )
+        def delSlotResp = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/slots/${slot.id()}"), TestPersonas.LAURA_LOCAL_MANAGER)
+        )
+
+        then: "all CRUD calls succeed"
+        verifyAll {
+            shiftResp.status == HttpStatus.OK
+            updateShiftResp.status == HttpStatus.OK
+            updateShiftResp.body().capacity() == 6
+            slotResp.status == HttpStatus.OK
+            updateSlotResp.status == HttpStatus.OK
+            updateSlotResp.body().title() == "Setup Updated"
+            updateSlotResp.body().capacity() == 4
+            delSlotResp.status == HttpStatus.OK
+        }
+
+        where:
+        status << [ProjectStatus.DRAFT, ProjectStatus.PENDING, ProjectStatus.ACTIVE]
+    }
+
+    @Unroll
+    def "LIFECYCLE | anonymous shift and slot visibility matches #status project status"() {
+        given: "a shift and slot on a #status project"
+        def project = createLifecycleProject(status)
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(dataBuilder.shift().forProject(project).asVirtual().withTimes(start, end).withCapacity(5).persist())
+        dataBuilder.addShiftSlot(shift.id(), start, start.plusHours(1), "Setup", 3, null)
+        boolean expectPublic = status == ProjectStatus.ACTIVE
+
+        when: "an anonymous caller queries public shift endpoints"
+        def listResp = client.exchange(HttpRequest.GET("/shifts?projectId=${project.id()}"), Map)
+        HttpStatus anonShiftStatus = exchangeStatus(HttpRequest.GET("/shifts/${shift.id()}"), ShiftView)
+        HttpStatus anonSlotStatus = exchangeStatus(HttpRequest.GET("/shifts/${shift.id()}/slots"), List)
+
+        then: "only ACTIVE shifts and slots are visible to anonymous callers"
+        verifyAll {
+            (listResp.body().content as List).size() == (expectPublic ? 1 : 0)
+            anonShiftStatus == (expectPublic ? HttpStatus.OK : HttpStatus.NOT_FOUND)
+            anonSlotStatus == (expectPublic ? HttpStatus.OK : HttpStatus.NOT_FOUND)
+        }
+
+        where:
+        status << [ProjectStatus.DRAFT, ProjectStatus.PENDING, ProjectStatus.ACTIVE]
+    }
+
+    @Unroll
+    def "LIFECYCLE | #operation rejects #blockedStatus project with 400 BAD_REQUEST"() {
+        given: "a shift and slot on a project moved to #blockedStatus"
+        def project = createLifecycleProject(ProjectStatus.ACTIVE)
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(dataBuilder.shift().forProject(project).asVirtual().withTimes(start, end).withCapacity(5).persist())
+        def slotId = dataBuilder.addShiftSlot(shift.id(), start, start.plusHours(1), "Slot", 3, null)
+        dataBuilder.updateProjectStatus(project.id(), blockedStatus)
+
+        when: "performing #operation on the #blockedStatus project"
+        performBlockedShiftOperation(operation, project.id(), shift.id(), slotId, start, end)
+
+        then: "400 BAD_REQUEST is thrown"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [blockedStatus, operation] << [
+                [ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED],
+                ["createShift", "updateShift", "createSlot", "updateSlot", "deleteSlot"]
+        ].combinations()
+    }
+
+    private Map createBookedCapacityFixture() {
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("Capacity Lowering Proj ${UUID.randomUUID()}")
+                .withDescription("Project for verifying capacity lowering guard and volunteer removal flow.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        def start = OffsetDateTime.now().plusDays(2).truncatedTo(SECONDS)
+        def end = start.plusHours(3)
+        def shift = track(dataBuilder.shift().forProject(project).asVirtual().withTimes(start, end).withCapacity(4).persist())
+        def slotId = dataBuilder.addShiftSlot(shift.id(), start, start.plusHours(1), "Intake", 3, null)
+
+        def guestSignupResp = client.exchange(
+                HttpRequest.POST("/shifts/${shift.id()}/signups", [slotId: slotId, guestName: "Guest One", guestEmail: "guest1@example.com", groupSize: 2]),
+                ShiftSignupView
+        )
+        dataBuilder.trackShiftSignup(guestSignupResp.body().id())
+        def userSignupResp = client.exchange(
+                asVolunteer(HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1]), TestPersonas.VICTOR_VOLUNTEER),
+                ShiftSignupView
+        )
+        dataBuilder.trackShiftSignup(userSignupResp.body().id())
+        return [shift: shift, slotId: slotId, guestSignupId: guestSignupResp.body().id(), start: start, end: end]
+    }
+
+    @Unroll
+    def "CAPACITY | lowering #target capacity below active spots returns 409 CONFLICT"() {
+        given: "an active shift (capacity 4) and slot (capacity 3) with 2 spots booked on slot and 3 on shift"
+        Map fixture = createBookedCapacityFixture()
+        Shift shift = fixture.shift as Shift
+        UUID slotId = fixture.slotId as UUID
+        OffsetDateTime start = fixture.start as OffsetDateTime
+        OffsetDateTime end = fixture.end as OffsetDateTime
+
+        when: "Laura tries to lower #target capacity below active booked spots"
+        if (target == "shift") {
+            client.exchange(
+                    asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}", new UpdateShiftRequest(true, null, start, end, 2, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                    Shift
+            )
+        } else {
+            client.exchange(
+                    asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}/slots/${slotId}", new UpdateShiftSlotRequest("Intake", start, start.plusHours(1), 1, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                    ShiftSlotView
+            )
+        }
+
+        then: "capacity update fails with 409 CONFLICT"
+        def conflict = thrown(HttpClientResponseException)
+        conflict.status == HttpStatus.CONFLICT
+
+        where:
+        target << ["shift", "slot"]
+    }
+
+    def "CAPACITY | organizer removal frees spots so shift and slot capacity can be lowered"() {
+        given: "an active shift and slot with 2 booked guest spots and 1 volunteer spot"
+        Map fixture = createBookedCapacityFixture()
+        Shift shift = fixture.shift as Shift
+        UUID slotId = fixture.slotId as UUID
+        UUID guestSignupId = fixture.guestSignupId as UUID
+        OffsetDateTime start = fixture.start as OffsetDateTime
+        OffsetDateTime end = fixture.end as OffsetDateTime
+
+        when: "Laura removes the guest signup and lowers shift and slot capacity to 1"
+        def removeResp = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${guestSignupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        )
+        def updatedShift = client.exchange(
+                asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}", new UpdateShiftRequest(true, null, start, end, 1, null, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        )
+        def updatedSlot = client.exchange(
+                asOrgManager(HttpRequest.PUT("/shifts/${shift.id()}/slots/${slotId}", new UpdateShiftSlotRequest("Intake", start, start.plusHours(1), 1, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftSlotView
+        )
+
+        then: "volunteer removal succeeded and both capacity reductions succeed"
+        verifyAll {
+            removeResp.status == HttpStatus.OK
+            removeResp.body().status() == SignupStatus.CANCELLED
+            removeResp.body().cancelledAt() != null
+            updatedShift.status == HttpStatus.OK
+            updatedShift.body().capacity() == 1
+            updatedSlot.status == HttpStatus.OK
+            updatedSlot.body().capacity() == 1
+            updatedSlot.body().remainingSpots() == 1
+        }
     }
 }

@@ -16,9 +16,11 @@ import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.shift.Shift
 import lol.pbu.kaiju.signup.ManagedSignupView
+import lol.pbu.kaiju.signup.ShiftRosterEntryView
 import lol.pbu.kaiju.signup.ShiftSignupView
 import lol.pbu.kaiju.signup.SignupStatus
 import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
 import spock.util.concurrent.PollingConditions
 
 import java.time.OffsetDateTime
@@ -37,6 +39,12 @@ class SignupNotificationSpec extends BaseControllerSpec {
 
     @Inject
     NotificationOutboxRepository outboxRepository
+
+    @Inject
+    NotificationService notificationService
+
+    @Inject
+    UserRepository userRepository
 
     RecordingSender recordingSender = new RecordingSender()
 
@@ -296,6 +304,143 @@ class SignupNotificationSpec extends BaseControllerSpec {
             sentToUser[0].bodyText().contains(expectedRange)
             sentToUser[1].bodyText().contains(expectedRange)
         }
+    }
+
+    def "organizer removing a signup queues one cancellation email and avoids duplicates on repeat delete"() {
+        given: "an active shift with a booked volunteer signup and an org manager"
+        Shift shift = createPublicShift()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        MutableHttpRequest<Object> bookReq = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+        asStandardUser(bookReq, volunteer.id().toString())
+        HttpResponse<ShiftSignupView> bookResp = client.exchange(bookReq, ShiftSignupView)
+        ShiftSignupView booking = bookResp.body()
+        dataBuilder.trackShiftSignup(booking.id())
+        assert bookResp.status == HttpStatus.CREATED
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+
+        User manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, shift.project().organization()).persist()
+
+        when: "the organizer removes the signup twice via DELETE /shifts/{id}/signups/{signupId}"
+        MutableHttpRequest<Object> firstDeleteReq = HttpRequest.DELETE("/shifts/${shift.id()}/signups/${booking.id()}")
+        asStandardUser(firstDeleteReq, manager.id().toString())
+        HttpResponse<ShiftRosterEntryView> firstDeleteResp = client.exchange(firstDeleteReq, ShiftRosterEntryView)
+
+        MutableHttpRequest<Object> secondDeleteReq = HttpRequest.DELETE("/shifts/${shift.id()}/signups/${booking.id()}")
+        asStandardUser(secondDeleteReq, manager.id().toString())
+        HttpResponse<ShiftRosterEntryView> secondDeleteResp = client.exchange(secondDeleteReq, ShiftRosterEntryView)
+
+        then: "both calls return 200 OK with CANCELLED status and exactly one BOOKING_CANCELLED row is queued and sent"
+        verifyAll {
+            firstDeleteResp.status == HttpStatus.OK
+            firstDeleteResp.body().status() == SignupStatus.CANCELLED
+            secondDeleteResp.status == HttpStatus.OK
+            secondDeleteResp.body().status() == SignupStatus.CANCELLED
+        }
+        conditions.eventually {
+            def rows = outboxRepository.findBySignupId(booking.id())
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 2 &&
+                    rows.size() == 2 &&
+                    rows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
+        }
+        Thread.sleep(200)
+        def sentToUser = recordingSender.sent.findAll { it.recipientEmail() == volunteer.email() }
+        def outboxRows = outboxRepository.findBySignupId(booking.id())
+        verifyAll {
+            sentToUser.size() == 2
+            sentToUser[1].subject().startsWith("Booking cancelled: ")
+            sentToUser[1].bodyText().contains("has been cancelled")
+            outboxRows*.eventType() == [NotificationEventType.BOOKING_CONFIRMED, NotificationEventType.BOOKING_CANCELLED]
+            outboxRows.count { it.eventType() == NotificationEventType.BOOKING_CANCELLED } == 1
+            outboxRows.every { it.status() == NotificationStatus.SENT && it.bodyText() == null && it.bodyHtml() == null }
+        }
+    }
+
+    def "organizer removing a soft-deleted user's signup does not queue a cancellation email"() {
+        given: "an active shift with a booked volunteer who is later soft-deleted"
+        Shift shift = createPublicShift()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        MutableHttpRequest<Object> bookReq = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+        asStandardUser(bookReq, volunteer.id().toString())
+        ShiftSignupView booking = client.exchange(bookReq, ShiftSignupView).body()
+        dataBuilder.trackShiftSignup(booking.id())
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+
+        userRepository.softDeleteById(volunteer.id(), OffsetDateTime.now(ZoneOffset.UTC))
+
+        User manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, shift.project().organization()).persist()
+
+        when: "the organizer removes the soft-deleted user's signup"
+        MutableHttpRequest<Object> deleteReq = HttpRequest.DELETE("/shifts/${shift.id()}/signups/${booking.id()}")
+        asStandardUser(deleteReq, manager.id().toString())
+        HttpResponse<ShiftRosterEntryView> deleteResp = client.exchange(deleteReq, ShiftRosterEntryView)
+        Thread.sleep(200)
+
+        then: "removal succeeds with masked PII and no BOOKING_CANCELLED outbox row is queued"
+        def outboxRows = outboxRepository.findBySignupId(booking.id())
+        verifyAll(deleteResp.body()) {
+            deleteResp.status == HttpStatus.OK
+            status() == SignupStatus.CANCELLED
+            userId() == null
+            email() == null
+            displayName() == "Deleted user"
+        }
+        verifyAll {
+            outboxRows*.eventType() == [NotificationEventType.BOOKING_CONFIRMED]
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+    }
+
+    def "skips queued BOOKING_CANCELLED delivery if user is soft-deleted before sending"() {
+        given: "an active user signup with a queued BOOKING_CANCELLED outbox row"
+        Shift shift = createPublicShift()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        MutableHttpRequest<Object> bookReq = HttpRequest.POST("/shifts/${shift.id()}/signups", [groupSize: 1])
+        asStandardUser(bookReq, volunteer.id().toString())
+        ShiftSignupView booking = client.exchange(bookReq, ShiftSignupView).body()
+        dataBuilder.trackShiftSignup(booking.id())
+        conditions.eventually {
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+        }
+
+        UUID cancelOutboxId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
+                NotificationEventType.BOOKING_CANCELLED,
+                booking.id(),
+                "BOOKING_CANCELLED:${booking.id()}",
+                new EmailMessage(
+                        volunteer.email(),
+                        "Booking cancelled: Test",
+                        "Your booking has been cancelled.",
+                        "<p>Your booking has been cancelled.</p>"
+                ),
+                OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(5)
+        )).orElseThrow()
+        dataBuilder.trackNotificationOutbox(cancelOutboxId)
+
+        when: "the user is soft-deleted before the queued cancellation is delivered"
+        userRepository.softDeleteById(volunteer.id(), OffsetDateTime.now(ZoneOffset.UTC))
+        notificationService.deliverOutboxItem(cancelOutboxId)
+
+        then: "the outbox row is terminally skipped and no cancellation email is sent"
+        NotificationOutbox row = outboxRepository.findById(cancelOutboxId).orElseThrow()
+        verifyAll(row) {
+            status() == NotificationStatus.FAILED
+            bodyText() == null
+            bodyHtml() == null
+            lastError() == "Skipped: user was soft-deleted"
+        }
+        recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
     }
 
     static class RecordingSender implements EmailSender {

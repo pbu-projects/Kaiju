@@ -344,26 +344,59 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         "rejected"  | ProjectStatus.REJECTED
     }
 
-    def "org manager cannot create shift on draft project"() {
-        given: "a draft project"
-        def draft = dataBuilder.project()
+    @Unroll
+    def "org manager can create shift on #allowedStatus project"() {
+        given: "a project in #allowedStatus status"
+        def project = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
-                .withTitle("Draft Shift Guard ${UUID.randomUUID()}")
-                .withDescription("Draft project that should not accept new shifts.")
-                .withStatus(ProjectStatus.DRAFT)
+                .withTitle("${allowedStatus} Shift Guard ${UUID.randomUUID()}")
+                .withDescription("Project in ${allowedStatus} status allowing organizer shift setup.")
+                .withStatus(allowedStatus)
                 .persist()
         def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
         def end = start.plusHours(2)
 
-        when: "the org manager creates a shift on the DRAFT project"
+        when: "the org manager creates a shift on the #allowedStatus project"
+        def createRes = client.exchange(
+                asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(project.id(), true, null, start, end, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                Shift
+        )
+        Shift created = track(createRes.body())
+
+        then: "200 OK is returned"
+        verifyAll {
+            createRes.status == HttpStatus.OK
+            created.id() != null
+        }
+
+        where:
+        allowedStatus << [ProjectStatus.DRAFT, ProjectStatus.PENDING]
+    }
+
+    @Unroll
+    def "org manager cannot create shift on #blockedStatus project"() {
+        given: "a project in #blockedStatus status"
+        def blocked = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .withTitle("${blockedStatus} Shift Guard ${UUID.randomUUID()}")
+                .withDescription("Project that should not accept new shifts in ${blockedStatus} status.")
+                .withStatus(blockedStatus)
+                .persist()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+        def end = start.plusHours(2)
+
+        when: "the org manager creates a shift on the #blockedStatus project"
         client.exchange(
-                asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(draft.id(), true, null, start, end, null)), TestPersonas.LAURA_LOCAL_MANAGER),
+                asOrgManager(HttpRequest.POST("/shifts", new CreateShiftRequest(blocked.id(), true, null, start, end, null)), TestPersonas.LAURA_LOCAL_MANAGER),
                 Shift
         )
 
         then: "400 BAD_REQUEST is returned"
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        blockedStatus << [ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED]
     }
 
     def "org manager gets 404 when creating shift on soft-deleted project"() {

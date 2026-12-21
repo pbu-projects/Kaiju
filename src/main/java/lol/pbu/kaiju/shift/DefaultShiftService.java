@@ -26,7 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
 @Singleton
@@ -34,6 +36,11 @@ public class DefaultShiftService implements ShiftService {
 
     private static final String SHIFT_NOT_FOUND = "Shift not found";
     private static final String SLOT_NOT_FOUND = "Slot not found";
+    private static final Set<ProjectStatus> EDITABLE_PROJECT_STATUSES = Set.of(
+            ProjectStatus.DRAFT,
+            ProjectStatus.PENDING,
+            ProjectStatus.ACTIVE
+    );
 
     private final ShiftRepository shiftRepository;
     private final ShiftSlotRepository shiftSlotRepository;
@@ -344,6 +351,11 @@ public class DefaultShiftService implements ShiftService {
                     "Existing appointment slots fall outside the updated shift time window"
             );
         }
+        validateCapacityNotBelowBooked(
+                shift.capacity(),
+                () -> getBookedCountsByShiftIds(List.of(id)).getOrDefault(id, 0L),
+                "Shift capacity cannot be lower than active booked spots"
+        );
         Shift updated = shiftRepository.update(safeUpdate);
         syncShiftTags(id, tags, true);
         return updated;
@@ -364,6 +376,7 @@ public class DefaultShiftService implements ShiftService {
     public void deleteShift(@NonNull UUID id, @NonNull UUID actorUserId) {
         User actor = authorizationService.requireActor(actorUserId);
 
+        shiftRepository.lockShiftById(id);
         requireAuthorizedShift(id, actor);
 
         long count = shiftRepository.removeById(id);
@@ -394,7 +407,7 @@ public class DefaultShiftService implements ShiftService {
         User actor = authorizationService.requireActor(actorUserId);
         shiftRepository.lockShiftById(shiftId);
         Shift parentShift = requireAuthorizedShift(shiftId, actor);
-        validateActiveProject(parentShift.project());
+        validateEditableProject(parentShift.project());
         validateSlotForShift(parentShift, slot);
 
         ShiftSlot toSave = slot.withId(null).withShift(parentShift);
@@ -414,11 +427,16 @@ public class DefaultShiftService implements ShiftService {
         User actor = authorizationService.requireActor(actorUserId);
         shiftRepository.lockShiftById(shiftId);
         Shift parentShift = requireAuthorizedShift(shiftId, actor);
-        validateActiveProject(parentShift.project());
+        validateEditableProject(parentShift.project());
 
         ShiftSlot existing = shiftSlotRepository.findByIdAndShiftId(slotId, shiftId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SLOT_NOT_FOUND));
         validateSlotForShift(parentShift, slot);
+        validateCapacityNotBelowBooked(
+                slot.capacity(),
+                () -> fetchSlotBookedCounts(List.of(slotId)).getOrDefault(slotId, 0L),
+                "Slot capacity cannot be lower than active booked spots"
+        );
 
         ShiftSlot toUpdate = existing.withShift(parentShift).withUpdatedDetails(
                 slot.title(),
@@ -437,7 +455,7 @@ public class DefaultShiftService implements ShiftService {
         User actor = authorizationService.requireActor(actorUserId);
         shiftRepository.lockShiftById(shiftId);
         Shift parentShift = requireAuthorizedShift(shiftId, actor);
-        validateActiveProject(parentShift.project());
+        validateEditableProject(parentShift.project());
 
         shiftSlotRepository.findByIdAndShiftId(slotId, shiftId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SLOT_NOT_FOUND));
@@ -508,14 +526,34 @@ public class DefaultShiftService implements ShiftService {
         }
     }
 
-    private void validateActiveProject(Project project) {
-        if (project.status() != ProjectStatus.ACTIVE) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shifts can only be managed for ACTIVE projects");
+    private void validateEditableProject(Project project) {
+        if (!EDITABLE_PROJECT_STATUSES.contains(project.status())) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Shifts can only be managed for DRAFT, PENDING, or ACTIVE projects"
+            );
+        }
+    }
+
+    private void validateCapacityNotBelowBooked(
+            @Nullable Integer newCapacity,
+            LongSupplier activeBookedCountSupplier,
+            String errorPrefix
+    ) {
+        if (newCapacity == null) {
+            return;
+        }
+        long activeBookedSpots = activeBookedCountSupplier.getAsLong();
+        if (newCapacity < activeBookedSpots) {
+            throw new HttpStatusException(
+                    HttpStatus.CONFLICT,
+                    errorPrefix + " (" + activeBookedSpots + ")"
+            );
         }
     }
 
     private void validateProjectForShift(Project project, Shift shift) {
-        validateActiveProject(project);
+        validateEditableProject(project);
         if (shift.location() != null && !isLocationAllowedForProject(project, shift.location().id())) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Shift location must belong to the project's locations");
         }

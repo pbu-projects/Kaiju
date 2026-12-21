@@ -1521,9 +1521,12 @@ paths:
       summary: Updates an existing shift by its ID after validating that it exists.
       description: "Updates an existing shift by its ID after validating that it exists.\
         \ Allows system admins, organization managers or admins, regional admins with\
-        \ jurisdiction, and project sponsors. Throws 403 FORBIDDEN if the caller is\
-        \ not allowed to manage shifts for the project. Throws 404 NOT_FOUND if the\
-        \ shift does not exist."
+        \ jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project\
+        \ is not DRAFT, PENDING, or ACTIVE, the shift times, location, or timezone\
+        \ are invalid, or existing appointment slots fall outside the updated time\
+        \ window. Throws 403 FORBIDDEN if the caller is not allowed to manage shifts\
+        \ for the project. Throws 404 NOT_FOUND if the shift does not exist. Throws\
+        \ 409 CONFLICT if the new capacity is lower than active booked spots."
       operationId: updateShift
       parameters:
       - name: id
@@ -1567,6 +1570,41 @@ paths:
         "200":
           description: deleteShift 200 response
   /shifts/{id}/signups:
+    get:
+      summary: "Lists volunteer and guest signups for a shift, optionally filtered\
+        \ by status."
+      description: "Lists volunteer and guest signups for a shift, optionally filtered\
+        \ by status. Allows system admins, organization managers or admins, regional\
+        \ admins with jurisdiction, and project sponsors. Throws 401 UNAUTHORIZED\
+        \ if the caller is not signed in. Throws 403 FORBIDDEN if the caller cannot\
+        \ manage shifts for the project. Throws 404 NOT_FOUND if the shift does not\
+        \ exist or belongs to a soft-deleted project."
+      operationId: getShiftSignups
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        description: optional signup status filter
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/SignupStatus"
+      responses:
+        "200":
+          description: the matching roster entries in signup order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ShiftRosterEntryView"
     post:
       summary: Signs up a signed-in volunteer or guest for a shift or one of its time
         slots.
@@ -1639,6 +1677,41 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResendManagementLinkResponse"
+  /shifts/{id}/signups/{signupId}:
+    delete:
+      summary: Removes a volunteer or guest signup from a shift by marking it cancelled
+        and freeing its booked spots.
+      description: "Removes a volunteer or guest signup from a shift by marking it\
+        \ cancelled and freeing its booked spots. Calling this again on an already\
+        \ cancelled signup returns the cancelled entry without error. Allows system\
+        \ admins, organization managers or admins, regional admins with jurisdiction,\
+        \ and project sponsors. Throws 401 UNAUTHORIZED if the caller is not signed\
+        \ in. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.\
+        \ Throws 404 NOT_FOUND if the shift or signup does not exist. Throws 409 CONFLICT\
+        \ if the signup status cannot be cancelled."
+      operationId: removeShiftSignup
+      parameters:
+      - name: id
+        in: path
+        description: the shift ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: signupId
+        in: path
+        description: the signup ID to remove
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: the updated roster entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftRosterEntryView"
   /shifts/{id}/slots:
     get:
       summary: Lists the time slots for a shift in start-time order.
@@ -1665,13 +1738,14 @@ paths:
                 items:
                   $ref: "#/components/schemas/ShiftSlotView"
     post:
-      summary: Adds a new time slot inside an active shift.
-      description: "Adds a new time slot inside an active shift. Allows system admins,\
-        \ organization managers or admins, regional admins with jurisdiction, and\
-        \ project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are\
-        \ invalid or the project is not active. Throws 403 FORBIDDEN if the caller\
-        \ cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift\
-        \ does not exist."
+      summary: "Adds a new time slot inside a shift on a draft, pending, or active\
+        \ project."
+      description: "Adds a new time slot inside a shift on a draft, pending, or active\
+        \ project. Allows system admins, organization managers or admins, regional\
+        \ admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if\
+        \ the slot times or capacity are invalid or the project is not DRAFT, PENDING,\
+        \ or ACTIVE. Throws 403 FORBIDDEN if the caller cannot manage shifts for the\
+        \ project. Throws 404 NOT_FOUND if the shift does not exist."
       operationId: addShiftSlot
       parameters:
       - name: id
@@ -1701,9 +1775,10 @@ paths:
       description: "Updates an existing time slot on a shift. Allows system admins,\
         \ organization managers or admins, regional admins with jurisdiction, and\
         \ project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are\
-        \ invalid or the project is not active. Throws 403 FORBIDDEN if the caller\
-        \ cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift\
-        \ or slot does not exist."
+        \ invalid or the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN\
+        \ if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND\
+        \ if the shift or slot does not exist. Throws 409 CONFLICT if the new capacity\
+        \ is lower than active booked spots."
       operationId: updateShiftSlot
       parameters:
       - name: id
@@ -1739,10 +1814,10 @@ paths:
       description: "Deletes a time slot from a shift when it has no active volunteer\
         \ signups. Allows system admins, organization managers or admins, regional\
         \ admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if\
-        \ the project is not active. Throws 403 FORBIDDEN if the caller cannot manage\
-        \ shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not\
-        \ exist. Throws 409 CONFLICT if volunteers are currently signed up for the\
-        \ slot."
+        \ the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN if the\
+        \ caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the\
+        \ shift or slot does not exist. Throws 409 CONFLICT if volunteers are currently\
+        \ signed up for the slot."
       operationId: deleteShiftSlot
       parameters:
       - name: id
@@ -4581,6 +4656,54 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tag"
+    ShiftRosterEntryView:
+      required:
+      - createdAt
+      - groupSize
+      - id
+      - isGuest
+      - shiftId
+      - status
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        shiftId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+          nullable: true
+        slotTitle:
+          type: string
+          nullable: true
+        userId:
+          type: string
+          format: uuid
+          nullable: true
+        displayName:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        isGuest:
+          type: boolean
+        groupSize:
+          type: integer
+          format: int32
+        status:
+          $ref: "#/components/schemas/SignupStatus"
+        createdAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+      description: Safe volunteer or guest signup entry shown to shift organizers.
     ShiftSignupView:
       required:
       - createdAt

@@ -217,6 +217,16 @@ public class NotificationOutboxRepository {
             )
             """;
 
+    private static final String IS_BOOKING_CANCELLATION_ELIGIBLE_SQL = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM shift_signups ss
+                LEFT JOIN users u ON u.id = ss.user_id
+                WHERE ss.id = ?
+                  AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
+            )
+            """;
+
     private final JdbcOperations jdbcOperations;
 
     public NotificationOutboxRepository(JdbcOperations jdbcOperations) {
@@ -467,6 +477,20 @@ public class NotificationOutboxRepository {
                 stmt.setObject(3, utcNow);
                 stmt.setObject(4, utcNow);
                 stmt.setObject(5, utcNow);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        }));
+    }
+
+    public boolean isBookingCancellationEligible(@Nullable UUID signupId) {
+        if (signupId == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(IS_BOOKING_CANCELLATION_ELIGIBLE_SQL)) {
+                stmt.setObject(1, signupId);
                 try (ResultSet rs = stmt.executeQuery()) {
                     return rs.next() && rs.getBoolean(1);
                 }

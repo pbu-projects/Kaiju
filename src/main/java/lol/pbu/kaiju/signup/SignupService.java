@@ -3,9 +3,24 @@ package lol.pbu.kaiju.signup;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface SignupService {
+
+    @NonNull
+    List<ShiftRosterEntryView> getShiftRoster(
+            @NonNull UUID shiftId,
+            @Nullable SignupStatus status,
+            @NonNull UUID actorUserId
+    );
+
+    @NonNull
+    ShiftRosterEntryView removeShiftSignup(
+            @NonNull UUID shiftId,
+            @NonNull UUID signupId,
+            @NonNull UUID actorUserId
+    );
 
     @NonNull
     BookingResult createSignup(

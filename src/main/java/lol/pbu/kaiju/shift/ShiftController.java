@@ -28,8 +28,10 @@ import lol.pbu.kaiju.signup.BookingResult;
 import lol.pbu.kaiju.signup.CreateShiftSignupRequest;
 import lol.pbu.kaiju.signup.ResendManagementLinkRequest;
 import lol.pbu.kaiju.signup.ResendManagementLinkResponse;
+import lol.pbu.kaiju.signup.ShiftRosterEntryView;
 import lol.pbu.kaiju.signup.ShiftSignupView;
 import lol.pbu.kaiju.signup.SignupService;
+import lol.pbu.kaiju.signup.SignupStatus;
 import lol.pbu.kaiju.tag.Tag;
 
 import java.security.Principal;
@@ -84,6 +86,52 @@ public class ShiftController {
     @Get("/{id}")
     public Optional<ShiftView> getShift(@PathVariable UUID id, @Nullable Principal principal) {
         return findAuthorizedShift(id, principal).map(shiftService::toShiftView);
+    }
+
+    /**
+     * Lists volunteer and guest signups for a shift, optionally filtered by status.
+     * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 401 UNAUTHORIZED if the caller is not signed in.
+     * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
+     * Throws 404 NOT_FOUND if the shift does not exist or belongs to a soft-deleted project.
+     *
+     * @param id        the shift ID
+     * @param status    optional signup status filter
+     * @param principal the signed-in caller
+     * @return the matching roster entries in signup order
+     */
+    @Get("/{id}/signups")
+    public List<ShiftRosterEntryView> getShiftSignups(
+            @PathVariable UUID id,
+            @Nullable @QueryValue SignupStatus status,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return signupService.getShiftRoster(id, status, actorUserId);
+    }
+
+    /**
+     * Removes a volunteer or guest signup from a shift by marking it cancelled and freeing its booked spots.
+     * Calling this again on an already cancelled signup returns the cancelled entry without error.
+     * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 401 UNAUTHORIZED if the caller is not signed in.
+     * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
+     * Throws 404 NOT_FOUND if the shift or signup does not exist.
+     * Throws 409 CONFLICT if the signup status cannot be cancelled.
+     *
+     * @param id        the shift ID
+     * @param signupId  the signup ID to remove
+     * @param principal the signed-in caller
+     * @return the updated roster entry
+     */
+    @Delete("/{id}/signups/{signupId}")
+    public ShiftRosterEntryView removeShiftSignup(
+            @PathVariable UUID id,
+            @PathVariable UUID signupId,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return signupService.removeShiftSignup(id, signupId, actorUserId);
     }
 
     /**
@@ -152,9 +200,9 @@ public class ShiftController {
     }
 
     /**
-     * Adds a new time slot inside an active shift.
+     * Adds a new time slot inside a shift on a draft, pending, or active project.
      * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
-     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active.
+     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not DRAFT, PENDING, or ACTIVE.
      * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
      * Throws 404 NOT_FOUND if the shift does not exist.
      *
@@ -183,9 +231,10 @@ public class ShiftController {
     /**
      * Updates an existing time slot on a shift.
      * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
-     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active.
+     * Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not DRAFT, PENDING, or ACTIVE.
      * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
      * Throws 404 NOT_FOUND if the shift or slot does not exist.
+     * Throws 409 CONFLICT if the new capacity is lower than active booked spots.
      *
      * @param id        the shift ID
      * @param slotId    the slot ID to update
@@ -214,7 +263,7 @@ public class ShiftController {
     /**
      * Deletes a time slot from a shift when it has no active volunteer signups.
      * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
-     * Throws 400 BAD_REQUEST if the project is not active.
+     * Throws 400 BAD_REQUEST if the project is not DRAFT, PENDING, or ACTIVE.
      * Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.
      * Throws 404 NOT_FOUND if the shift or slot does not exist.
      * Throws 409 CONFLICT if volunteers are currently signed up for the slot.
@@ -261,8 +310,10 @@ public class ShiftController {
     /**
      * Updates an existing shift by its ID after validating that it exists.
      * Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors.
+     * Throws 400 BAD_REQUEST if the project is not DRAFT, PENDING, or ACTIVE, the shift times, location, or timezone are invalid, or existing appointment slots fall outside the updated time window.
      * Throws 403 FORBIDDEN if the caller is not allowed to manage shifts for the project.
      * Throws 404 NOT_FOUND if the shift does not exist.
+     * Throws 409 CONFLICT if the new capacity is lower than active booked spots.
      *
      * @param id        the ID of the shift to update
      * @param request   the updated shift details

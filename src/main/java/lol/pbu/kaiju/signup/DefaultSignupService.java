@@ -8,6 +8,7 @@ import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.project.ProjectStatus;
 import lol.pbu.kaiju.security.AuthorizationService;
+import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.shift.ShiftRepository;
@@ -73,9 +74,7 @@ public class DefaultSignupService implements SignupService {
         String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
         User actor = resolveAndValidateCaller(actorUserId, request);
 
-        if (shiftRepository.lockShiftById(shiftId).isEmpty()) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, SHIFT_NOT_FOUND);
-        }
+        shiftRepository.lockShiftById(shiftId);
         Shift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SHIFT_NOT_FOUND));
         Project project = shift.project();
@@ -165,6 +164,47 @@ public class DefaultSignupService implements SignupService {
         return cancelLockedSignup(signup);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<ShiftRosterEntryView> getShiftRoster(
+            @NonNull UUID shiftId,
+            @Nullable SignupStatus status,
+            @NonNull UUID actorUserId
+    ) {
+        User actor = authorizationService.requireActor(actorUserId);
+        requireAuthorizedManagedShift(shiftId, actor);
+        List<ShiftSignup> signups = status != null
+                ? shiftSignupRepository.findByShiftIdAndStatusOrderByCreatedAtAscAndIdAsc(shiftId, status)
+                : shiftSignupRepository.findByShiftIdOrderByCreatedAtAscAndIdAsc(shiftId);
+        return signups.stream()
+                .map(ShiftRosterEntryView::from)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ShiftRosterEntryView removeShiftSignup(
+            @NonNull UUID shiftId,
+            @NonNull UUID signupId,
+            @NonNull UUID actorUserId
+    ) {
+        User actor = authorizationService.requireActor(actorUserId);
+        shiftRepository.lockShiftById(shiftId);
+        requireAuthorizedManagedShift(shiftId, actor);
+        if (shiftSignupRepository.lockByIdAndShiftIdForUpdate(signupId, shiftId).isEmpty()) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND);
+        }
+        ShiftSignup signup = shiftSignupRepository.findByIdAndShiftId(signupId, shiftId)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SIGNUP_NOT_FOUND));
+        ShiftSignup cancelled = cancelSignupRecord(
+                signup,
+                "Cannot remove a signup with status " + signup.status() + "."
+        );
+        return ShiftRosterEntryView.from(cancelled);
+    }
+
     private ShiftSignup cancelLockedSignup(ShiftSignup signup) {
         if (signup.status() == SignupStatus.CANCELLED) {
             return signup;
@@ -190,10 +230,46 @@ public class DefaultSignupService implements SignupService {
                     "Cannot cancel a signup for a shift slot that has already ended."
             );
         }
-        shiftSignupRepository.markCancelled(signup.id(), now);
-        ShiftSignup cancelled = signup.withStatus(SignupStatus.CANCELLED, now);
-        notificationService.queueBookingCancellation(cancelled);
+        return markSignupCancelled(signup, now);
+    }
+
+    private ShiftSignup cancelSignupRecord(ShiftSignup signup, String conflictMessage) {
+        if (signup.status() == SignupStatus.CANCELLED) {
+            return signup;
+        }
+        if (signup.status() != SignupStatus.REGISTERED) {
+            throw new HttpStatusException(HttpStatus.CONFLICT, conflictMessage);
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        return markSignupCancelled(signup, now);
+    }
+
+    private ShiftSignup markSignupCancelled(ShiftSignup signup, OffsetDateTime cancelledAt) {
+        shiftSignupRepository.markCancelled(signup.id(), cancelledAt);
+        ShiftSignup cancelled = signup.withStatus(SignupStatus.CANCELLED, cancelledAt);
+        if (cancelled.user() == null || !cancelled.user().isDeleted()) {
+            notificationService.queueBookingCancellation(cancelled);
+        }
         return cancelled;
+    }
+
+    private Shift requireAuthorizedManagedShift(UUID shiftId, User actor) {
+        Shift shift = shiftRepository.findById(shiftId).orElse(null);
+        Project project = shift != null ? shift.project() : null;
+        if (project == null) {
+            if (!actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
+                throw new HttpStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Forbidden: You do not have permission to manage shifts for this project"
+                );
+            }
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SHIFT_NOT_FOUND);
+        }
+        authorizationService.authorizeShiftManagement(actor, project);
+        if (project.deletedAt() != null) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, SHIFT_NOT_FOUND);
+        }
+        return shift;
     }
 
     @Override

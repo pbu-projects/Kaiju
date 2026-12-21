@@ -427,6 +427,13 @@ public class NotificationService {
             }
             return buildStoredEmailMessage(item);
         }
+        if (item.eventType() == NotificationEventType.BOOKING_CANCELLED) {
+            if (item.signupId() != null && !outboxRepository.isBookingCancellationEligible(item.signupId())) {
+                skipIneligibleCancellation(item, now);
+                return null;
+            }
+            return buildStoredEmailMessage(item);
+        }
         if (item.eventType() != NotificationEventType.SHIFT_REMINDER) {
             return buildStoredEmailMessage(item);
         }
@@ -482,6 +489,12 @@ public class NotificationService {
         LOG.info("Skipping management link resend outbox item {} for shift {} because it is no longer eligible.",
                 item.id(), item.shiftId());
         markSkippedIneligibleInNewTx(item, now, "Skipped: signup is no longer eligible for management link resend");
+    }
+
+    private void skipIneligibleCancellation(NotificationOutbox item, OffsetDateTime now) {
+        LOG.info("Skipping booking cancellation outbox item {} for signup {} because the user was soft-deleted.",
+                item.id(), item.signupId());
+        markSkippedIneligibleInNewTx(item, now, "Skipped: user was soft-deleted");
     }
 
     private void markSentInNewTx(NotificationOutbox item) {

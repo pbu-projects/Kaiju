@@ -13,6 +13,7 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -111,11 +112,18 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Join(value = "tags", type = LEFT_FETCH)
     Optional<Shift> findByIdAndProjectDeletedAtIsNull(@NonNull UUID id);
 
-    @Query("SELECT id FROM shifts WHERE id = :id FOR UPDATE")
-    Optional<UUID> lockShiftById(@NonNull UUID id);
+    @Query("SELECT CAST(pg_advisory_xact_lock(hashtextextended('shift:' || CAST(:id AS TEXT), 0)) AS TEXT)")
+    String lockShiftById(@NonNull UUID id);
 
-    @Query("SELECT id FROM shifts WHERE id IN (:ids) ORDER BY id FOR UPDATE")
-    List<UUID> lockShiftsByIds(@NonNull List<UUID> ids);
+    default List<UUID> lockShiftsByIds(@NonNull List<UUID> ids) {
+        List<UUID> sortedIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        sortedIds.forEach(this::lockShiftById);
+        return sortedIds;
+    }
 
     @Query("DELETE FROM shift_tags WHERE shift_id = :shiftId")
     void deleteShiftTags(@NonNull UUID shiftId);

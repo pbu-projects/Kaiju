@@ -67,6 +67,30 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
     @Join(value = "user", type = LEFT_FETCH)
     List<ShiftSignup> findByShiftIdAndStatus(@NonNull UUID shiftId, @NonNull SignupStatus status);
 
+    @Join("shift")
+    @Join("shift.project")
+    @Join("shift.project.organization")
+    @Join(value = "shift.location", type = LEFT_FETCH)
+    @Join(value = "slot", type = LEFT_FETCH)
+    @Join(value = "slot.shift", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project.organization", type = LEFT_FETCH)
+    @Join(value = "slot.shift.location", type = LEFT_FETCH)
+    @Join(value = "user", type = LEFT_FETCH)
+    List<ShiftSignup> findByShiftIdOrderByCreatedAtAscAndIdAsc(@NonNull UUID shiftId);
+
+    @Join("shift")
+    @Join("shift.project")
+    @Join("shift.project.organization")
+    @Join(value = "shift.location", type = LEFT_FETCH)
+    @Join(value = "slot", type = LEFT_FETCH)
+    @Join(value = "slot.shift", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project.organization", type = LEFT_FETCH)
+    @Join(value = "slot.shift.location", type = LEFT_FETCH)
+    @Join(value = "user", type = LEFT_FETCH)
+    List<ShiftSignup> findByShiftIdAndStatusOrderByCreatedAtAscAndIdAsc(@NonNull UUID shiftId, @NonNull SignupStatus status);
+
     @Query("""
             SELECT EXISTS (
                 SELECT 1
@@ -134,6 +158,21 @@ public interface ShiftSignupRepository extends CrudRepository<ShiftSignup, UUID>
               AND (ss.user_id IS NULL OR u.deleted_at IS NULL)
             """)
     long sumActiveGroupSizeBySlotId(@NonNull UUID slotId);
+
+    @Query("SELECT id FROM shift_signups WHERE id = :id AND shift_id = :shiftId FOR UPDATE")
+    Optional<UUID> lockByIdAndShiftIdForUpdate(@NonNull UUID id, @NonNull UUID shiftId);
+
+    @Join("shift")
+    @Join("shift.project")
+    @Join("shift.project.organization")
+    @Join(value = "shift.location", type = LEFT_FETCH)
+    @Join(value = "slot", type = LEFT_FETCH)
+    @Join(value = "slot.shift", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project", type = LEFT_FETCH)
+    @Join(value = "slot.shift.project.organization", type = LEFT_FETCH)
+    @Join(value = "slot.shift.location", type = LEFT_FETCH)
+    @Join(value = "user", type = LEFT_FETCH)
+    Optional<ShiftSignup> findByIdAndShiftId(@NonNull UUID id, @NonNull UUID shiftId);
 
     @Query("SELECT id FROM shift_signups WHERE id = :id AND user_id = :userId FOR UPDATE")
     Optional<UUID> lockByIdAndUserIdForUpdate(@NonNull UUID id, @NonNull UUID userId);

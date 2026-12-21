@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.signup
 
+import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
@@ -11,12 +12,17 @@ import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.organization.VerificationStatus
+import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.shift.Shift
 import lol.pbu.kaiju.shift.ShiftController
+import lol.pbu.kaiju.shift.ShiftView
 import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -37,6 +43,9 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
 
     @Inject
     ManagementTokenService managementTokenService
+
+    @Inject
+    UserRepository userRepository
 
     private Map createSignupFixture(Map opts = [:]) {
         boolean isPublic = opts.containsKey("isPublic") ? opts.isPublic as boolean : true
@@ -736,5 +745,458 @@ class ShiftSignupControllerSpec extends BaseControllerSpec {
         } finally {
             done.countDown()
         }
+    }
+
+    private Map createManagedShiftRosterFixture() {
+        def project = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .inRegion(TestPersonas.DENVER_COUNTY_REGION_ID)
+                .withTitle("Roster Project ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Project for organizer shift roster and removal tests.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        Shift shift = dataBuilder.shift()
+                .forProject(project)
+                .asVirtual()
+                .withTimes(start, start.plusHours(4))
+                .withCapacity(10)
+                .persist()
+        UUID slotId = dataBuilder.addShiftSlot(shift.id(), start, start.plusHours(2), "Morning Intake", 5, null)
+        return [project: project, shift: shift, slotId: slotId]
+    }
+
+    private void softDeleteUser(UUID userId) {
+        userRepository.softDeleteById(userId, OffsetDateTime.now(ZoneOffset.UTC))
+    }
+
+    private void bindUserIdentity(UUID userId, String issuer, String subject) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("UPDATE users SET issuer = ?, subject = ? WHERE id = ?")) {
+            ps.setString(1, issuer)
+            ps.setString(2, subject)
+            ps.setObject(3, userId)
+            ps.executeUpdate()
+        }
+    }
+
+    private void authenticateShiftRosterCaller(MutableHttpRequest<?> request, String caller, User sponsor) {
+        switch (caller) {
+            case "anonymous":
+                return
+            case "outsider":
+                asPersona(request, TestPersonas.VICTOR_VOLUNTEER)
+                return
+            case "orgMember":
+                asPersona(request, TestPersonas.LUKE_LOCAL_MEMBER)
+                return
+            case "crossOrgManager":
+                asPersona(request, TestPersonas.URSULA_UTAH_ADMIN)
+                return
+            case "outOfJurisdictionRegionalAdmin":
+                asPersona(request, TestPersonas.ETHAN_SIBLING_DIRECTOR)
+                return
+            case "orgManager":
+                asPersona(request, TestPersonas.LAURA_LOCAL_MANAGER)
+                return
+            case "sponsor":
+                asStandardUser(request, sponsor.id().toString())
+                return
+            case "inJurisdictionRegionalAdmin":
+                asPersona(request, TestPersonas.DANIEL_COUNTY_DIRECTOR)
+                return
+            case "globalAdmin":
+                asPersona(request, TestPersonas.SARAH_ADMIN)
+                return
+            default:
+                throw new IllegalArgumentException("Unknown caller: ${caller}")
+        }
+    }
+
+    private static HttpStatus expectedRosterStatus(String caller, String targetScenario) {
+        if (caller == "anonymous") {
+            return HttpStatus.UNAUTHORIZED
+        }
+        if (caller in ["outsider", "orgMember", "crossOrgManager", "outOfJurisdictionRegionalAdmin"]) {
+            return HttpStatus.FORBIDDEN
+        }
+        if (targetScenario == "missingShift") {
+            return caller == "globalAdmin" ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN
+        }
+        if (targetScenario in ["deletedProjShift", "missingSignup", "otherShiftSignup"]) {
+            return HttpStatus.NOT_FOUND
+        }
+        return HttpStatus.OK
+    }
+
+    private UUID createSoftDeletedProjectShift(User sponsor = null) {
+        def deletedProj = dataBuilder.project()
+                .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
+                .inRegion(TestPersonas.DENVER_COUNTY_REGION_ID)
+                .withTitle("Deleted Roster Proj ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Soft-deleted project for roster oracle protection.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .deleted()
+                .persist()
+        if (sponsor != null) {
+            assignProjectSponsor(sponsor.id(), deletedProj.id())
+        }
+        return dataBuilder.shift().forProject(deletedProj).asVirtual().persist().id()
+    }
+
+    def "organizer can view full and status-filtered shift roster with safe fields only"() {
+        given: "an active shift with guest, signed-in, attended, and cancelled signups"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        UUID slotId = ctx.slotId as UUID
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User attendedUser = dataBuilder.user().asStandardUser().persist()
+
+        def guestResp = postSignup(shift.id(), [
+                slotId    : slotId,
+                guestName : "Taylor Guest",
+                guestEmail: "taylor.guest@example.com",
+                groupSize : 2
+        ], [idempotencyKey: "roster-idem-key-1"])
+        def userResp = postSignup(shift.id(), [groupSize: 1], [user: volunteer])
+        bindUserIdentity(volunteer.id(), "https://auth.example.com/issuer-secret", "oidc-subject-secret")
+        def attendedResp = postSignup(shift.id(), [groupSize: 1], [user: attendedUser])
+
+        ShiftSignup attendedSignup = shiftSignupRepository.findById(attendedResp.body().id()).orElseThrow()
+        shiftSignupRepository.save(attendedSignup.withStatus(SignupStatus.ATTENDED, null))
+
+        def cancelledResp = postSignup(shift.id(), [guestName: "Cancelled Guest", guestEmail: "cancelled@example.com"])
+        OffsetDateTime cancelAt = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+        shiftSignupRepository.markCancelled(cancelledResp.body().id(), cancelAt)
+
+        when: "Laura (org manager) fetches GET /shifts/{id}/signups without and with status filters"
+        def allRawResp = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups"), TestPersonas.LAURA_LOCAL_MANAGER),
+                String
+        )
+        def allEntries = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+        def registeredEntries = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups?status=REGISTERED"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+        def attendedEntries = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups?status=ATTENDED"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+        def cancelledEntries = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups?status=CANCELLED"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+
+        then: "all entries are returned in creation order with safe fields and no secret token fields"
+        String rawJson = allRawResp.body()
+        verifyAll {
+            !rawJson.contains("managementToken")
+            !rawJson.contains("managementTokenHash")
+            !rawJson.contains("idempotencyKey")
+            !rawJson.contains("roster-idem-key-1")
+            !rawJson.contains("issuer")
+            !rawJson.contains("subject")
+            allEntries*.id() == [guestResp.body().id(), userResp.body().id(), attendedResp.body().id(), cancelledResp.body().id()]
+            registeredEntries*.id() == [guestResp.body().id(), userResp.body().id()]
+            attendedEntries*.id() == [attendedResp.body().id()]
+            cancelledEntries*.id() == [cancelledResp.body().id()]
+        }
+        verifyAll(allEntries[0]) {
+            shiftId() == shift.id()
+            it.slotId() == slotId
+            slotTitle() == "Morning Intake"
+            userId() == null
+            displayName() == "Taylor Guest"
+            email() == "taylor.guest@example.com"
+            isGuest()
+            groupSize() == 2
+            status() == SignupStatus.REGISTERED
+            createdAt() != null
+            cancelledAt() == null
+        }
+        verifyAll(allEntries[1]) {
+            shiftId() == shift.id()
+            it.slotId() == null
+            slotTitle() == null
+            userId() == volunteer.id()
+            displayName() == volunteer.email()
+            email() == volunteer.email()
+            !isGuest()
+            groupSize() == 1
+            status() == SignupStatus.REGISTERED
+            createdAt() != null
+            cancelledAt() == null
+        }
+        verifyAll(cancelledEntries[0]) {
+            status() == SignupStatus.CANCELLED
+            cancelledAt() != null
+        }
+    }
+
+    private Map createSoftDeletedVolunteerSignup(Shift shift) {
+        String volunteerEmail = "deleted.vol.${UUID.randomUUID().toString().take(8)}@example.com"
+        User volunteer = dataBuilder.user().withEmail(volunteerEmail).asStandardUser().persist()
+        UUID signupId = postSignup(shift.id(), [groupSize: 1], [user: volunteer]).body().id()
+        softDeleteUser(volunteer.id())
+        return [signupId: signupId, volunteerEmail: volunteerEmail]
+    }
+
+    def "organizer GET roster masks PII for soft-deleted users"() {
+        given: "an active shift with a signed-in volunteer who is later soft-deleted"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        Map deletedSignup = createSoftDeletedVolunteerSignup(shift)
+        UUID signupId = deletedSignup.signupId as UUID
+        String volunteerEmail = deletedSignup.volunteerEmail as String
+
+        when: "Laura fetches the shift roster"
+        String rawJson = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups"), TestPersonas.LAURA_LOCAL_MANAGER),
+                String
+        ).body()
+        List<ShiftRosterEntryView> roster = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+
+        then: "the deleted volunteer's PII is masked"
+        verifyAll {
+            !rawJson.contains(volunteerEmail)
+            roster.size() == 1
+        }
+        verifyAll(roster[0]) {
+            id() == signupId
+            userId() == null
+            email() == null
+            displayName() == "Deleted user"
+            !isGuest()
+            status() == SignupStatus.REGISTERED
+        }
+    }
+
+    def "organizer DELETE removal masks PII for soft-deleted users"() {
+        given: "an active shift with a signed-in volunteer who is later soft-deleted"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        Map deletedSignup = createSoftDeletedVolunteerSignup(shift)
+        UUID signupId = deletedSignup.signupId as UUID
+
+        when: "Laura removes the soft-deleted volunteer's signup"
+        def removed = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${signupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        )
+
+        then: "the removal succeeds and also masks PII"
+        verifyAll(removed.body()) {
+            removed.status == HttpStatus.OK
+            id() == signupId
+            userId() == null
+            email() == null
+            displayName() == "Deleted user"
+            !isGuest()
+            status() == SignupStatus.CANCELLED
+            cancelledAt() != null
+        }
+    }
+
+    def "organizer removing a volunteer cancels signup, preserves history, and frees capacity"() {
+        given: "a shift with capacity 10, a slot with capacity 5, and a registered guest signup of size 2"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        UUID slotId = ctx.slotId as UUID
+        def guestResp = postSignup(shift.id(), [
+                slotId    : slotId,
+                guestName : "Removable Guest",
+                guestEmail: "remove.me@example.com",
+                groupSize : 2
+        ])
+        UUID signupId = guestResp.body().id()
+
+        when: "Laura removes the signup via DELETE /shifts/{id}/signups/{signupId}"
+        def removeResp = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${signupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        )
+        ShiftView shiftAfterRemove = client.exchange(HttpRequest.GET("/shifts/${shift.id()}"), ShiftView).body()
+        def cancelledRoster = client.exchange(
+                asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/signups?status=CANCELLED"), TestPersonas.LAURA_LOCAL_MANAGER),
+                Argument.listOf(ShiftRosterEntryView)
+        ).body()
+
+        then: "signup is marked CANCELLED with cancelledAt, history is preserved, and spots are freed"
+        verifyAll(removeResp.body()) {
+            removeResp.status == HttpStatus.OK
+            id() == signupId
+            status() == SignupStatus.CANCELLED
+            cancelledAt() != null
+        }
+        verifyAll {
+            shiftAfterRemove.remainingSpots() == 10
+            shiftAfterRemove.slots()[0].remainingSpots() == 5
+            cancelledRoster*.id() == [signupId]
+        }
+    }
+
+    def "repeat DELETE on an already cancelled signup is idempotent"() {
+        given: "a shift signup that an organizer has already cancelled"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        UUID signupId = postSignup(shift.id(), [
+                guestName : "Repeat Remove Guest",
+                guestEmail: "repeat.remove@example.com",
+                groupSize : 1
+        ]).body().id()
+        ShiftRosterEntryView initialRemove = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${signupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        ).body()
+
+        when: "Laura deletes the same already-cancelled signup again"
+        def repeatResp = client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${signupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        )
+
+        then: "200 OK is returned idempotently with the original cancelledAt"
+        verifyAll(repeatResp.body()) {
+            repeatResp.status == HttpStatus.OK
+            id() == signupId
+            status() == SignupStatus.CANCELLED
+            cancelledAt()?.toInstant() == initialRemove.cancelledAt()?.toInstant()
+        }
+    }
+
+    @Unroll
+    def "DELETE /shifts/{id}/signups/{signupId} returns 409 CONFLICT when signup status is #status"() {
+        given: "a shift with a signup in #status status"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        def signupResp = postSignup(shift.id(), [groupSize: 1], [user: volunteer])
+        UUID signupId = signupResp.body().id()
+        ShiftSignup saved = shiftSignupRepository.findById(signupId).orElseThrow()
+        shiftSignupRepository.save(saved.withStatus(status, null))
+
+        when: "Laura tries to remove the #status signup"
+        client.exchange(
+                asOrgManager(HttpRequest.DELETE("/shifts/${shift.id()}/signups/${signupId}"), TestPersonas.LAURA_LOCAL_MANAGER),
+                ShiftRosterEntryView
+        )
+
+        then: "409 CONFLICT is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.CONFLICT
+
+        where:
+        status << [SignupStatus.ATTENDED, SignupStatus.NO_SHOW]
+    }
+
+    @Unroll
+    def "GET /shifts/{id}/signups enforces RBAC and anti-oracle rules for #caller on #targetScenario"() {
+        given: "a managed shift with a project sponsor and a signup"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        User sponsor = dataBuilder.user().asStandardUser().persist()
+        assignProjectSponsor(sponsor.id(), (ctx.project as Project).id())
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        postSignup(shift.id(), [groupSize: 1], [user: volunteer])
+
+        UUID targetShiftId = switch (targetScenario) {
+            case "missingShift" -> UUID.randomUUID()
+            case "deletedProjShift" -> createSoftDeletedProjectShift(caller == "sponsor" ? sponsor : null)
+            default -> shift.id()
+        }
+
+        def request = HttpRequest.GET("/shifts/${targetShiftId}/signups")
+        authenticateShiftRosterCaller(request, caller, sponsor)
+        HttpStatus expectedStatus = expectedRosterStatus(caller, targetScenario)
+
+        when: "calling GET /shifts/{id}/signups"
+        HttpStatus actualStatus
+        try {
+            actualStatus = client.exchange(request, Argument.listOf(ShiftRosterEntryView)).status
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "response status matches expected RBAC and anti-oracle policy"
+        actualStatus == expectedStatus
+
+        where:
+        [caller, targetScenario] << [
+                [
+                        "anonymous",
+                        "outsider",
+                        "orgMember",
+                        "crossOrgManager",
+                        "outOfJurisdictionRegionalAdmin",
+                        "orgManager",
+                        "sponsor",
+                        "inJurisdictionRegionalAdmin",
+                        "globalAdmin"
+                ],
+                ["existing", "missingShift", "deletedProjShift"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "DELETE /shifts/{id}/signups/{signupId} enforces RBAC and anti-oracle rules for #caller on #targetScenario"() {
+        given: "a managed shift with a project sponsor and a signup"
+        Map ctx = createManagedShiftRosterFixture()
+        Shift shift = ctx.shift as Shift
+        User sponsor = dataBuilder.user().asStandardUser().persist()
+        assignProjectSponsor(sponsor.id(), (ctx.project as Project).id())
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        UUID signupId = postSignup(shift.id(), [groupSize: 1], [user: volunteer]).body().id()
+
+        UUID targetShiftId = switch (targetScenario) {
+            case "missingShift" -> UUID.randomUUID()
+            case "deletedProjShift" -> createSoftDeletedProjectShift(caller == "sponsor" ? sponsor : null)
+            case "otherShiftSignup" -> {
+                Map otherCtx = createManagedShiftRosterFixture()
+                if (caller == "sponsor") {
+                    assignProjectSponsor(sponsor.id(), (otherCtx.project as Project).id())
+                }
+                yield (otherCtx.shift as Shift).id()
+            }
+            default -> shift.id()
+        }
+        UUID targetSignupId = targetScenario == "missingSignup" ? UUID.randomUUID() : signupId
+
+        def request = HttpRequest.DELETE("/shifts/${targetShiftId}/signups/${targetSignupId}")
+        authenticateShiftRosterCaller(request, caller, sponsor)
+        HttpStatus expectedStatus = expectedRosterStatus(caller, targetScenario)
+
+        when: "calling DELETE /shifts/{id}/signups/{signupId}"
+        HttpStatus actualStatus
+        try {
+            actualStatus = client.exchange(request, ShiftRosterEntryView).status
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "response status matches expected RBAC and anti-oracle policy"
+        actualStatus == expectedStatus
+
+        where:
+        [caller, targetScenario] << [
+                [
+                        "anonymous",
+                        "outsider",
+                        "orgMember",
+                        "crossOrgManager",
+                        "outOfJurisdictionRegionalAdmin",
+                        "orgManager",
+                        "sponsor",
+                        "inJurisdictionRegionalAdmin",
+                        "globalAdmin"
+                ],
+                ["existing", "missingShift", "deletedProjShift", "missingSignup", "otherShiftSignup"]
+        ].combinations()
     }
 }

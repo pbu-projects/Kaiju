@@ -96,6 +96,13 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
                 .withType(ProjectType.STANDARD)
                 .withStatus(ProjectStatus.DRAFT)
                 .persist()
+        def rejectedProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Rejected Shift Project")
+                .withDescription("Description long enough")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.REJECTED)
+                .persist()
         def deletedProject = dataBuilder.project()
                 .forOrg(org)
                 .withTitle("Deleted Shift Project")
@@ -106,15 +113,16 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
                 .persist()
 
         [
-                admin         : admin,
-                standardUser  : standardUser,
-                org           : org,
-                allowedLoc    : allowedLoc,
-                otherLoc      : otherLoc,
-                activeProject : activeProject,
-                virtualProject: virtualProject,
-                draftProject  : draftProject,
-                deletedProject: deletedProject
+                admin          : admin,
+                standardUser   : standardUser,
+                org            : org,
+                allowedLoc     : allowedLoc,
+                otherLoc       : otherLoc,
+                activeProject  : activeProject,
+                virtualProject : virtualProject,
+                draftProject   : draftProject,
+                rejectedProject: rejectedProject,
+                deletedProject : deletedProject
         ]
     }
 
@@ -187,7 +195,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
             case "unsaved" -> Project.forCreation(ctx.org, null, "Unsaved", "Desc", ProjectType.STANDARD, ProjectStatus.ACTIVE, [], [])
             case "missing" -> Project.forId(UUID.randomUUID())
             case "deleted" -> ctx.deletedProject
-            case "draft" -> ctx.draftProject
+            case "rejected" -> ctx.rejectedProject
             case "virtual" -> ctx.virtualProject
             default -> ctx.activeProject
         }
@@ -215,7 +223,7 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         "project is missing as admin"               | "missing"   | false          | true        | "none"       | false     || HttpStatus.NOT_FOUND
         "project is missing as standard user"       | "missing"   | true           | true        | "none"       | false     || HttpStatus.FORBIDDEN
         "project is soft-deleted"                   | "deleted"   | false          | true        | "none"       | false     || HttpStatus.NOT_FOUND
-        "project is in DRAFT status"                | "draft"     | false          | true        | "none"       | false     || HttpStatus.BAD_REQUEST
+        "project is in REJECTED status"             | "rejected"  | false          | true        | "none"       | false     || HttpStatus.BAD_REQUEST
         "start time is after end time"              | "active"    | false          | true        | "none"       | true      || HttpStatus.BAD_REQUEST
         "location is unsaved with null ID"          | "active"    | false          | false       | "unsaved"    | false     || HttpStatus.BAD_REQUEST
         "location does not belong to the project"            | "active"    | false          | false       | "other"      | false     || HttpStatus.BAD_REQUEST
@@ -940,8 +948,105 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         !shiftSlotRepository.findById(cancelledSlot.id()).isPresent()
     }
 
-    def "createShiftSlot, updateShiftSlot, and deleteShiftSlot reject non-ACTIVE projects with BAD_REQUEST"() {
-        given: "a shift whose project transitions from ACTIVE to DRAFT"
+    @Unroll
+    def "shift and slot CRUD succeeds on #status project"() {
+        given: "a project in #status status"
+        def ctx = createShiftTestContext()
+        def project = dataBuilder.project()
+                .forOrg(ctx.org as Organization)
+                .withTitle("${status} Shift Project ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Description long enough for project validation")
+                .withType(ProjectType.STANDARD)
+                .withStatus(status)
+                .persist()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(3)
+
+        when: "creating and updating a shift and its slot on the #status project"
+        def createdShift = track(shiftService.createShift(
+                Shift.forSubmission(null, project, true, null, start, end, 5, []),
+                ctx.admin.id()
+        ))
+        def updatedShift = shiftService.updateShift(
+                createdShift.id(),
+                Shift.forSubmission(createdShift.id(), null, true, null, start, end.plusHours(1), 6, []),
+                ctx.admin.id()
+        )
+        def createdSlot = track(shiftService.createShiftSlot(
+                createdShift.id(),
+                ShiftSlot.forCreation("Intake", start, start.plusHours(1), 3, null),
+                ctx.admin.id()
+        ))
+        def updatedSlot = shiftService.updateShiftSlot(
+                createdShift.id(),
+                createdSlot.id(),
+                ShiftSlot.forCreation("Intake Updated", start, start.plusHours(1), 4, null),
+                ctx.admin.id()
+        )
+        shiftService.deleteShiftSlot(createdShift.id(), createdSlot.id(), ctx.admin.id())
+
+        then: "all shift and slot operations succeed"
+        verifyAll {
+            createdShift.id() != null
+            updatedShift.capacity() == 6
+            createdSlot.id() != null
+            updatedSlot.title() == "Intake Updated"
+            updatedSlot.capacity() == 4
+            shiftSlotRepository.findById(createdSlot.id()).isEmpty()
+        }
+
+        where:
+        status << [ProjectStatus.DRAFT, ProjectStatus.PENDING, ProjectStatus.ACTIVE]
+    }
+
+    private void performBlockedServiceOperation(
+            String operation,
+            Map ctx,
+            UUID shiftId,
+            UUID slotId,
+            OffsetDateTime start,
+            OffsetDateTime end
+    ) {
+        switch (operation) {
+            case "createShift":
+                shiftService.createShift(
+                        Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 5, []),
+                        ctx.admin.id()
+                )
+                return
+            case "updateShift":
+                shiftService.updateShift(
+                        shiftId,
+                        Shift.forSubmission(shiftId, null, true, null, start, end, 6, []),
+                        ctx.admin.id()
+                )
+                return
+            case "createShiftSlot":
+                shiftService.createShiftSlot(
+                        shiftId,
+                        ShiftSlot.forCreation("New", start, start.plusHours(1), 2, null),
+                        ctx.admin.id()
+                )
+                return
+            case "updateShiftSlot":
+                shiftService.updateShiftSlot(
+                        shiftId,
+                        slotId,
+                        ShiftSlot.forCreation("Edit", start, start.plusHours(1), 2, null),
+                        ctx.admin.id()
+                )
+                return
+            case "deleteShiftSlot":
+                shiftService.deleteShiftSlot(shiftId, slotId, ctx.admin.id())
+                return
+            default:
+                throw new IllegalArgumentException("Unknown operation: ${operation}")
+        }
+    }
+
+    @Unroll
+    def "#operation rejects #blockedStatus project with BAD_REQUEST"() {
+        given: "a shift and slot whose project transitions from ACTIVE to #blockedStatus"
         def ctx = createShiftTestContext()
         def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
         def end = start.plusHours(2)
@@ -954,28 +1059,128 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
                 ShiftSlot.forCreation("Initial", start, start.plusHours(1), 2, null),
                 ctx.admin.id()
         ))
-        dataBuilder.updateProjectStatus(ctx.virtualProject.id(), ProjectStatus.DRAFT)
+        dataBuilder.updateProjectStatus(ctx.virtualProject.id(), blockedStatus)
 
-        when: "creating a slot on the draft project"
-        shiftService.createShiftSlot(shift.id(), ShiftSlot.forCreation("New", start, start.plusHours(1), 2, null), ctx.admin.id())
+        when: "calling #operation on the #blockedStatus project"
+        performBlockedServiceOperation(operation, ctx, shift.id(), existingSlot.id(), start, end)
 
-        then:
-        HttpStatusException createEx = thrown()
-        createEx.status == HttpStatus.BAD_REQUEST
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
 
-        when: "updating the slot on the draft project"
-        shiftService.updateShiftSlot(shift.id(), existingSlot.id(), ShiftSlot.forCreation("Edit", start, start.plusHours(1), 2, null), ctx.admin.id())
+        where:
+        [blockedStatus, operation] << [
+                [ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED],
+                ["createShift", "updateShift", "createShiftSlot", "updateShiftSlot", "deleteShiftSlot"]
+        ].combinations()
+    }
 
-        then:
-        HttpStatusException updateEx = thrown()
-        updateEx.status == HttpStatus.BAD_REQUEST
+    private Map createBookedCapacityFixture(boolean withSlot) {
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def shift = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.virtualProject, true, null, start, end, 10, []),
+                ctx.admin.id()
+        ))
+        def slot = withSlot
+                ? track(shiftService.createShiftSlot(shift.id(), ShiftSlot.forCreation("Intake", start, start.plusHours(1), 5, null), ctx.admin.id()))
+                : null
+        def (v1, v2, v3) = (1..3).collect { dataBuilder.user().asStandardUser().persist() }
+        dataBuilder.addShiftSignup(shift.id(), v1.id(), "REGISTERED", slot?.id(), 2)
+        dataBuilder.addShiftSignup(shift.id(), v2.id(), "ATTENDED", slot?.id(), 1)
+        dataBuilder.addShiftSignup(shift.id(), v3.id(), "CANCELLED", slot?.id(), 2)
+        return [ctx: ctx, shift: shift, slot: slot, start: start, end: end]
+    }
 
-        when: "deleting the slot on the draft project"
-        shiftService.deleteShiftSlot(shift.id(), existingSlot.id(), ctx.admin.id())
+    @Unroll
+    def "#operation rejects capacity below active booked spots with 409 CONFLICT"() {
+        given: "an active shift or slot with 3 active booked spots (2 REGISTERED + 1 ATTENDED) plus 1 CANCELLED"
+        Map fixture = createBookedCapacityFixture(operation == "updateShiftSlot")
+        Map ctx = fixture.ctx as Map
+        Shift shift = fixture.shift as Shift
+        ShiftSlotView slot = fixture.slot as ShiftSlotView
+        OffsetDateTime start = fixture.start as OffsetDateTime
+        OffsetDateTime end = fixture.end as OffsetDateTime
 
-        then:
-        HttpStatusException deleteEx = thrown()
-        deleteEx.status == HttpStatus.BAD_REQUEST
+        when: "lowering capacity below 3 active booked spots"
+        if (operation == "updateShift") {
+            shiftService.updateShift(
+                    shift.id(),
+                    Shift.forSubmission(shift.id(), null, true, null, start, end, 2, []),
+                    ctx.admin.id()
+            )
+        } else {
+            shiftService.updateShiftSlot(
+                    shift.id(),
+                    slot.id(),
+                    ShiftSlot.forCreation("Intake", start, start.plusHours(1), 2, null),
+                    ctx.admin.id()
+            )
+        }
+
+        then: "409 CONFLICT is thrown"
+        HttpStatusException conflictEx = thrown()
+        conflictEx.status == HttpStatus.CONFLICT
+
+        where:
+        operation << ["updateShift", "updateShiftSlot"]
+    }
+
+    @Unroll
+    def "updateShift allows capacity #label (#newCapacity) with 3 active booked spots"() {
+        given: "an active shift with 3 active booked spots plus 1 CANCELLED"
+        Map fixture = createBookedCapacityFixture(false)
+        Map ctx = fixture.ctx as Map
+        Shift shift = fixture.shift as Shift
+        OffsetDateTime start = fixture.start as OffsetDateTime
+        OffsetDateTime end = fixture.end as OffsetDateTime
+
+        when: "updating shift capacity to #newCapacity"
+        def updated = shiftService.updateShift(
+                shift.id(),
+                Shift.forSubmission(shift.id(), null, true, null, start, end, newCapacity, []),
+                ctx.admin.id()
+        )
+
+        then: "the update succeeds"
+        updated.capacity() == newCapacity
+
+        where:
+        label             | newCapacity
+        "equal to booked" | 3
+        "above booked"    | 4
+        "unlimited"       | null
+    }
+
+    @Unroll
+    def "updateShiftSlot allows capacity #label (#newCapacity) and updates remainingSpots"() {
+        given: "an active shift slot with 3 active booked spots plus 1 CANCELLED"
+        Map fixture = createBookedCapacityFixture(true)
+        Map ctx = fixture.ctx as Map
+        Shift shift = fixture.shift as Shift
+        ShiftSlotView slot = fixture.slot as ShiftSlotView
+        OffsetDateTime start = fixture.start as OffsetDateTime
+
+        when: "updating slot capacity to #newCapacity"
+        def updated = shiftService.updateShiftSlot(
+                shift.id(),
+                slot.id(),
+                ShiftSlot.forCreation("Intake", start, start.plusHours(1), newCapacity, null),
+                ctx.admin.id()
+        )
+
+        then: "the update succeeds with accurate remainingSpots"
+        verifyAll(updated) {
+            capacity() == newCapacity
+            remainingSpots() == expectedRemaining
+        }
+
+        where:
+        label             | newCapacity | expectedRemaining
+        "equal to booked" | 3           | 0
+        "above booked"    | 4           | 1
+        "unlimited"       | null        | null
     }
 
     @Unroll
