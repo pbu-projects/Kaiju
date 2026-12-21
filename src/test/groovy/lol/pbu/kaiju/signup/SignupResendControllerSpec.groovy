@@ -5,6 +5,7 @@ import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
+import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.annotation.MockBean
@@ -164,12 +165,31 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         return saved
     }
 
-    private HttpResponse<ResendManagementLinkResponse> postResend(Object shiftIdOrPath, Object emailOrPayload) {
+    private HttpResponse<ResendManagementLinkResponse> postResend(
+            Object shiftIdOrPath,
+            Object emailOrPayload,
+            String callerRole = "anonymous"
+    ) {
         Map body = emailOrPayload instanceof Map ? emailOrPayload as Map : [email: emailOrPayload]
-        return client.exchange(
+        MutableHttpRequest<?> request = withCallerRole(
                 HttpRequest.POST("/shifts/${shiftIdOrPath}/signups/resend-link", body),
-                ResendManagementLinkResponse
+                callerRole
         )
+        return client.exchange(request, ResendManagementLinkResponse)
+    }
+
+    private <T> MutableHttpRequest<T> withCallerRole(MutableHttpRequest<T> request, String callerRole) {
+        return switch (callerRole) {
+            case "anonymous" -> request
+            case "standardUser" -> asStandardUser(request)
+            case "orgMember" -> asOrgMember(request)
+            case "orgManager" -> asOrgManager(request)
+            case "orgAdmin" -> asOrgAdmin(request)
+            case "regionAgent" -> asRegionAgent(request)
+            case "regionDirector" -> asRegionDirector(request)
+            case "globalAdmin" -> asGlobalAdmin(request)
+            default -> throw new IllegalArgumentException("Unknown callerRole: ${callerRole}")
+        }
     }
 
     private HttpResponse<ManagedSignupView> lookupManage(String mode, String token) {
@@ -216,11 +236,20 @@ class SignupResendControllerSpec extends BaseControllerSpec {
     }
 
     private int countRecoveryTokensForSignup(UUID signupId) {
+        return queryCount("SELECT COUNT(*) FROM shift_signup_recovery_tokens WHERE signup_id = ?", signupId)
+    }
+
+    private int countRecoveryTokensForShift(UUID shiftId) {
+        return queryCount(
+                "SELECT COUNT(*) FROM shift_signup_recovery_tokens rt JOIN shift_signups s ON s.id = rt.signup_id WHERE s.shift_id = ?",
+                shiftId
+        )
+    }
+
+    private int queryCount(String sql, Object param) {
         try (Connection conn = rawDataSource.connection;
-             PreparedStatement stmt = conn.prepareStatement(
-                     "SELECT COUNT(*) FROM shift_signup_recovery_tokens WHERE signup_id = ?"
-             )) {
-            stmt.setObject(1, signupId)
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, param)
             try (ResultSet rs = stmt.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0
             }
@@ -885,6 +914,70 @@ class SignupResendControllerSpec extends BaseControllerSpec {
         "revoked organization"     | "orgMode"        | null                    | null                         | "revoked"
         "expired organization"     | "orgMode"        | null                    | null                         | "expired"
         "ended shift"              | "endedShift"     | null                    | null                         | null
+    }
+
+    @Unroll
+    def "resend-link returns 202 Accepted for #callerRole caller when email is #emailScenario"() {
+        given: "an active shift and target email (#emailScenario)"
+        Shift shift = createShiftFixture().shift as Shift
+        String email = uniqueEmail("role-${callerRole.toLowerCase(Locale.ROOT)}")
+        ShiftSignup signup = hasActiveSignup ? insertDirectGuestSignup(shift, email) : null
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "calling POST /shifts/{id}/signups/resend-link as #callerRole"
+        HttpResponse<ResendManagementLinkResponse> response = postResend(shift.id(), email, callerRole)
+
+        then: "202 Accepted with Cache-Control no-store and the uniform message is returned"
+        verifyAll {
+            response.status == HttpStatus.ACCEPTED
+            response.header(HttpHeaders.CACHE_CONTROL) == "no-store"
+            response.body()?.message() == EXPECTED_UNIFORM_MESSAGE
+        }
+
+        and: "email sending and recovery tokens match whether an active guest signup exists"
+        if (hasActiveSignup) {
+            conditions.eventually {
+                def rows = findResendOutboxRows(email)
+                assert rows.size() == 1
+                assert rows[0].status() == NotificationStatus.SENT
+                assert recordingSender.sent.count { it.recipientEmail() == email } == 1
+            }
+            EmailMessage resendEmail = recordingSender.sent.find { it.recipientEmail() == email }
+            List<String> tokens = extractManageTokens(resendEmail.bodyText())
+            HttpResponse<ManagedSignupView> manageResponse = tokens.size() == 1
+                    ? lookupManage("GET + query", tokens[0])
+                    : null
+            verifyAll {
+                tokens.size() == 1
+                countRecoveryTokensForSignup(signup.id()) == 1
+                manageResponse != null
+                manageResponse?.status == HttpStatus.OK
+                manageResponse?.body()?.id() == signup.id()
+                manageResponse?.body()?.status() == SignupStatus.REGISTERED
+            }
+        } else {
+            verifyAll {
+                findResendOutboxRows(email).isEmpty()
+                recordingSender.sent.count { it.recipientEmail() == email } == 0
+                countRecoveryTokensForShift(shift.id()) == 0
+            }
+        }
+
+        where:
+        [callerRole, hasActiveSignup] << [
+                [
+                        "anonymous",
+                        "standardUser",
+                        "orgMember",
+                        "orgManager",
+                        "orgAdmin",
+                        "regionAgent",
+                        "regionDirector",
+                        "globalAdmin"
+                ],
+                [true, false]
+        ].combinations()
+        emailScenario = hasActiveSignup ? "an active guest signup" : "an unknown email"
     }
 
     @Unroll
