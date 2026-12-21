@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.region
 
+import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
@@ -7,6 +8,7 @@ import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.shared.Coordinates
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
@@ -419,5 +421,267 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
             e.status == HttpStatus.FORBIDDEN
             syncStub.callCount == 0
         }
+    }
+
+    /********** Lookup & Specialist Endpoints **********/
+
+    def "RESOLVE | resolves Denver coordinates via GET /administrative-regions/resolve"() {
+        when: "resolving downtown Denver coordinates"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/resolve?lat=39.7450&lon=-104.9920")),
+                RegionCoordinateResolution
+        )
+
+        then: "200 OK is returned with state, county, city, and timezone"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            state() == "CO"
+            county() == "Denver County"
+            city() == "Denver"
+            timeZone() == "America/Denver"
+        }
+    }
+
+    def "RESOLVE | returns 404 when coordinates are outside covered regions"() {
+        when: "resolving coordinates outside any region"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/resolve?lat=89.0&lon=-140.0")),
+                RegionCoordinateResolution
+        )
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "RESOLVE | returns 400 BAD_REQUEST for invalid coordinates: #scenario"() {
+        when: "calling resolve with out-of-range coordinates"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/resolve?lat=${lat}&lon=${lon}")),
+                RegionCoordinateResolution
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        scenario              | lat         | lon
+        "lat > 90"            | 91          | -105
+        "lat > 90 (90.5)"     | 90.5        | -105
+        "lat < -90"           | -91         | -105
+        "lat < -90 (-90.5)"   | -90.5       | -105
+        "lon > 180"           | 39.7        | 181
+        "lon > 180 (180.5)"   | 39.7        | 180.5
+        "lon < -180"          | 39.7        | -181
+        "lon < -180 (-180.5)" | 39.7        | -180.5
+        "lat NaN"             | "NaN"       | -105
+        "lon NaN"             | 39.7        | "NaN"
+        "lat Infinity"        | "Infinity"  | -105
+        "lat -Infinity"       | "-Infinity" | -105
+        "lon Infinity"        | 39.7        | "Infinity"
+        "lon -Infinity"       | 39.7        | "-Infinity"
+    }
+
+    def "HIERARCHY | GET states, state lookup, counties, and cities return expected regions"() {
+        when: "fetching states, CO state, CO counties, and Denver cities"
+        def statesResp = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/states")),
+                Argument.listOf(AdministrativeRegion)
+        )
+        def coResp = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/states/CO")),
+                AdministrativeRegion
+        )
+        def countiesResp = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/counties?state=CO")),
+                Argument.listOf(AdministrativeRegion)
+        )
+        def citiesResp = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/cities?state=CO&county=Denver")),
+                Argument.listOf(AdministrativeRegion)
+        )
+
+        then: "all hierarchy endpoints return 200 OK with expected results"
+        verifyAll {
+            statesResp.status == HttpStatus.OK
+            statesResp.body().any { it.stateCode() == "CO" }
+            coResp.status == HttpStatus.OK
+            coResp.body().stateCode() == "CO"
+            countiesResp.status == HttpStatus.OK
+            countiesResp.body().any { it.name().contains("Denver County") }
+            citiesResp.status == HttpStatus.OK
+            citiesResp.body().any { it.name().contains("Denver") }
+        }
+    }
+
+    def "HIERARCHY | GET /administrative-regions/states/{state} returns 404 for unknown state"() {
+        when: "fetching an unknown state"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/states/ZZ")),
+                AdministrativeRegion
+        )
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "HIERARCHY | rejects unauthenticated GET #path with 401 UNAUTHORIZED"() {
+        when: "an unauthenticated caller hits a lookup endpoint"
+        client.exchange(HttpRequest.GET(path))
+
+        then: "401 UNAUTHORIZED is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        path << [
+                "/administrative-regions/resolve?lat=39.7&lon=-104.9",
+                "/administrative-regions/states",
+                "/administrative-regions/states/CO",
+                "/administrative-regions/counties?state=CO",
+                "/administrative-regions/cities?state=CO&county=Denver",
+                "/administrative-regions/${TestPersonas.DENVER_COUNTY_REGION_ID}/members",
+                "/administrative-regions/specialists/nearest?lat=39.7&lon=-104.9"
+        ]
+    }
+
+    @Unroll
+    def "MEMBERS | #callerLabel gets 200 OK on GET /administrative-regions/{id}/members"() {
+        when: "requesting Denver County members"
+        def response = client.exchange(
+                asPersona(HttpRequest.GET("/administrative-regions/${TestPersonas.DENVER_COUNTY_REGION_ID}/members"), caller),
+                Argument.listOf(Map)
+        )
+
+        then: "authorized callers receive the region's members"
+        verifyAll {
+            response.status == HttpStatus.OK
+            !response.body().isEmpty()
+            response.body().every { it.id.regionId == TestPersonas.DENVER_COUNTY_REGION_ID.toString() }
+        }
+
+        where:
+        callerLabel       | caller
+        "global admin"    | TestPersonas.SARAH_ADMIN
+        "region director" | TestPersonas.DANIEL_COUNTY_DIRECTOR
+    }
+
+    @Unroll
+    def "MEMBERS | rejects #callerLabel on GET /administrative-regions/{id}/members with 403 FORBIDDEN"() {
+        when: "an unauthorized caller requests region members"
+        client.exchange(
+                asPersona(HttpRequest.GET("/administrative-regions/${regionId}/members"), caller),
+                Argument.listOf(Map)
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        callerLabel                               | caller                              | regionId
+        "standard user"                           | TestPersonas.VICTOR_VOLUNTEER       | TestPersonas.DENVER_COUNTY_REGION_ID
+        "region agent"                            | TestPersonas.CONNIE_COUNTY_AGENT    | TestPersonas.DENVER_COUNTY_REGION_ID
+        "cross-region director"                   | TestPersonas.ETHAN_SIBLING_DIRECTOR | TestPersonas.DENVER_COUNTY_REGION_ID
+        "cross-region director on missing region" | TestPersonas.ETHAN_SIBLING_DIRECTOR | UUID.randomUUID()
+    }
+
+    def "MEMBERS | rejects demoted standard user with stale REGION_DIRECTOR row on GET /administrative-regions/{id}/members with 403 FORBIDDEN"() {
+        given: "a region and a demoted STANDARD_USER who still has a REGION_DIRECTOR row"
+        def region = dataBuilder.region().withName("Stale Members Region").persist()
+        def demotedUser = dataBuilder.user().asStandardUser().withEmail("demoted-members-dir@example.com").persist()
+        dataBuilder.regionUser().asRegionDirector(demotedUser.id(), region.id()).persist()
+
+        when: "the demoted user requests region members with a stale director token"
+        client.exchange(
+                asRegionDirector(HttpRequest.GET("/administrative-regions/${region.id()}/members"), demotedUser.id().toString()),
+                Argument.listOf(Map)
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+    }
+
+    def "MEMBERS | returns 404 NOT_FOUND for global admin requesting missing region members"() {
+        when: "a global admin requests members for a non-existent region"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.GET("/administrative-regions/${UUID.randomUUID()}/members")),
+                Argument.listOf(Map)
+        )
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "SPECIALISTS | allows #callerLabel to query GET /administrative-regions/specialists/nearest without exposing email"() {
+        when: "querying nearest specialists for Denver"
+        def response = client.exchange(
+                asPersona(HttpRequest.GET("/administrative-regions/specialists/nearest?lat=39.7450&lon=-104.9920&limit=5"), caller),
+                Argument.listOf(Map)
+        )
+
+        then: "200 OK is returned with non-empty specialists and no email/PII fields"
+        verifyAll {
+            response.status == HttpStatus.OK
+            !response.body().isEmpty()
+            response.body().size() <= 5
+            response.body().every { !it.containsKey("email") }
+        }
+
+        where:
+        callerLabel       | caller
+        "global admin"    | TestPersonas.SARAH_ADMIN
+        "region director" | TestPersonas.DANIEL_COUNTY_DIRECTOR
+        "region agent"    | TestPersonas.CONNIE_COUNTY_AGENT
+    }
+
+    def "SPECIALISTS | rejects standard user querying nearest specialists with 403 FORBIDDEN"() {
+        when: "a standard user requests nearest specialists"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/specialists/nearest?lat=39.7450&lon=-104.9920")),
+                Argument.listOf(Map)
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "SPECIALISTS | returns 400 BAD_REQUEST for invalid query parameter: #scenario"() {
+        when: "calling nearest specialists with invalid parameters"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.GET("/administrative-regions/specialists/nearest?${query}")),
+                Argument.listOf(Map)
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        scenario              | query
+        "lat > 90"            | "lat=91&lon=-104.9"
+        "lat > 90 (90.5)"     | "lat=90.5&lon=-104.9"
+        "lat < -90 (-90.5)"   | "lat=-90.5&lon=-104.9"
+        "lon > 180 (180.5)"   | "lat=39.7&lon=180.5"
+        "lon < -180"          | "lat=39.7&lon=-181"
+        "lon < -180 (-180.5)" | "lat=39.7&lon=-180.5"
+        "lat NaN"             | "lat=NaN&lon=-104.9"
+        "lon NaN"             | "lat=39.7&lon=NaN"
+        "lat Infinity"        | "lat=Infinity&lon=-104.9"
+        "lat -Infinity"       | "lat=-Infinity&lon=-104.9"
+        "lon Infinity"        | "lat=39.7&lon=Infinity"
+        "lon -Infinity"       | "lat=39.7&lon=-Infinity"
+        "limit < 1 (0)"       | "lat=39.7&lon=-104.9&limit=0"
+        "limit < 1 (-1)"      | "lat=39.7&lon=-104.9&limit=-1"
+        "limit > 50"          | "lat=39.7&lon=-104.9&limit=51"
     }
 }

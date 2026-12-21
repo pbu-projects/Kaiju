@@ -48,4 +48,38 @@ public interface AdministrativeRegionService {
 
     @NonNull
     List<AdministrativeRegion> getCities(@Nullable String state, @Nullable String county);
+
+    @NonNull
+    List<CoveringRegion> findCoveringRegions(double lat, double lon);
+
+    @NonNull
+    Optional<CoveringRegion> findMostSpecificRegion(double lat, double lon);
+
+    @NonNull
+    List<RegionSpecialist> findSpecialistsForRegion(@NonNull UUID regionId);
+
+    @NonNull
+    List<RegionSpecialist> findNearestSpecialists(double lat, double lon, int limit);
+
+    @NonNull
+    CursoredPage<RegionUser> getRegionUsers(@NonNull CursoredPageable pageable);
+
+    @NonNull
+    Optional<RegionUser> getRegionUser(@NonNull UUID userId, @NonNull UUID regionId, @NonNull UUID actorUserId);
+
+    @NonNull
+    List<RegionUser> getRegionMembers(@NonNull UUID regionId, @NonNull UUID actorUserId);
+
+    @NonNull
+    RegionUser addRegionUser(@NonNull CreateRegionUserRequest request, @NonNull UUID actorUserId);
+
+    @NonNull
+    RegionUser updateRegionUser(
+            @NonNull UUID userId,
+            @NonNull UUID regionId,
+            @NonNull UpdateRegionUserRequest request,
+            @NonNull UUID actorUserId
+    );
+
+    void deleteRegionUser(@NonNull UUID userId, @NonNull UUID regionId, @NonNull UUID actorUserId);
 }

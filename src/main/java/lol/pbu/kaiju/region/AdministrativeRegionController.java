@@ -15,20 +15,28 @@ import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lol.pbu.kaiju.shared.PageRequests;
 
 import java.security.Principal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
+import static lol.pbu.kaiju.security.Permission.PROJECT_APPROVE_CLAIM;
+import static lol.pbu.kaiju.security.Permission.REGION_MANAGE_CLAIM;
 import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 
 /**
  * REST controller for managing geographical administrative regions.
  *
- * Enforces a two-tier security model: read operations require general authentication,
- * while mutating operations are restricted to platform administrators.
+ * Most read endpoints are open to any signed-in user, while `/members` and
+ * `/specialists/nearest` require elevated permissions, and write or sync
+ * operations are restricted to platform administrators.
  */
 @ExecuteOn(TaskExecutors.VIRTUAL)
 @Secured(IS_AUTHENTICATED)
@@ -64,6 +72,87 @@ public class AdministrativeRegionController {
     }
 
     /**
+     * Resolves latitude and longitude coordinates to state, county, city, and timezone names.
+     *
+     * @param lat latitude in degrees (-90 to 90)
+     * @param lon longitude in degrees (-180 to 180)
+     * @return the resolved region details, or empty if no region covers the point
+     */
+    @Get("/resolve")
+    public Optional<RegionCoordinateResolution> resolveCoordinates(
+            @QueryValue @DecimalMin("-90") @DecimalMax("90") double lat,
+            @QueryValue @DecimalMin("-180") @DecimalMax("180") double lon
+    ) {
+        return administrativeRegionService.resolveCoordinates(lat, lon);
+    }
+
+    /**
+     * Lists all state and territory regions sorted by name.
+     *
+     * @return list of level-1 administrative regions
+     */
+    @Get("/states")
+    public List<AdministrativeRegion> getStates() {
+        return administrativeRegionService.getStates();
+    }
+
+    /**
+     * Finds a state or territory region by two-letter code or name.
+     *
+     * @param state two-letter code, full name, or prefix
+     * @return the matching state region, or empty if not found
+     */
+    @Get("/states/{state}")
+    public Optional<AdministrativeRegion> findState(@PathVariable String state) {
+        return administrativeRegionService.findState(state);
+    }
+
+    /**
+     * Lists counties, optionally filtered by state code or name.
+     *
+     * @param state optional two-letter code or state name filter
+     * @return list of matching county regions
+     */
+    @Get("/counties")
+    public List<AdministrativeRegion> getCounties(@Nullable @QueryValue String state) {
+        return administrativeRegionService.getCounties(state);
+    }
+
+    /**
+     * Lists cities, optionally filtered by state and county.
+     *
+     * @param state  optional state code or name filter
+     * @param county optional county name filter
+     * @return list of matching city regions
+     */
+    @Get("/cities")
+    public List<AdministrativeRegion> getCities(
+            @Nullable @QueryValue String state,
+            @Nullable @QueryValue String county
+    ) {
+        return administrativeRegionService.getCities(state, county);
+    }
+
+    /**
+     * Finds active regional specialists nearest to the given coordinates.
+     * Covering regions are ranked ahead of nearby regions outside the point.
+     *
+     * @param lat   latitude in degrees (-90 to 90)
+     * @param lon   longitude in degrees (-180 to 180)
+     * @param limit maximum number of specialists to return (1 to 50)
+     * @return ordered list of active regional specialists
+     */
+    @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM, PROJECT_APPROVE_CLAIM})
+    @Get("/specialists/nearest")
+    public List<RegionSpecialist> getNearestSpecialists(
+            @QueryValue @DecimalMin("-90") @DecimalMax("90") double lat,
+            @QueryValue @DecimalMin("-180") @DecimalMax("180") double lon,
+            @QueryValue(defaultValue = "10") @Min(1) @Max(50) int limit
+    ) {
+        return administrativeRegionService.findNearestSpecialists(lat, lon, limit);
+    }
+
+    /**
      * Retrieves an administrative region by its unique identifier.
      * Accessible to all authenticated platform roles.
      *
@@ -73,6 +162,20 @@ public class AdministrativeRegionController {
     @Get("/{id}")
     public Optional<AdministrativeRegion> getAdministrativeRegion(@PathVariable UUID id) {
         return administrativeRegionService.getAdministrativeRegionById(id);
+    }
+
+    /**
+     * Lists all assigned members of an administrative region.
+     * Restricted to platform admins and directors of the target region.
+     *
+     * @param id        the unique UUID of the administrative region
+     * @param principal the authenticated caller
+     * @return list of assigned region users
+     */
+    @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM})
+    @Get("/{id}/members")
+    public List<RegionUser> getRegionMembers(@PathVariable UUID id, Principal principal) {
+        return administrativeRegionService.getRegionMembers(id, UUID.fromString(principal.getName()));
     }
 
     /**

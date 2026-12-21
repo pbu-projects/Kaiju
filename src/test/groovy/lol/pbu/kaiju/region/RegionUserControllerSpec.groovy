@@ -156,6 +156,34 @@ class RegionUserControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.FORBIDDEN
     }
 
+    def "CREATE | should return 404 NOT_FOUND when target region does not exist"() {
+        given: "an active target user and a random missing region ID"
+        def targetUser = dataBuilder.user().asStandardUser().withEmail("missing-region-user@example.com").persist()
+        def request = new CreateRegionUserRequest(targetUser.id(), UUID.randomUUID(), RegionUserRole.REGION_AGENT)
+
+        when: "a global admin attempts to assign the user to the missing region"
+        client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, request)), RegionUser)
+
+        then: "404 NOT_FOUND is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    def "CREATE | should return 409 CONFLICT when region user membership already exists"() {
+        given: "an existing region user membership"
+        def targetUser = dataBuilder.user().asStandardUser().withEmail("dup-region-user@example.com").persist()
+        def targetRegion = dataBuilder.region().withName("Duplicate Membership Region").persist()
+        dataBuilder.regionUser().asRegionAgent(targetUser, targetRegion).persist()
+        def duplicateRequest = new CreateRegionUserRequest(targetUser.id(), targetRegion.id(), RegionUserRole.REGION_DIRECTOR)
+
+        when: "a global admin attempts to create the same region user membership again"
+        client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, duplicateRequest)), RegionUser)
+
+        then: "409 CONFLICT is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.CONFLICT
+    }
+
     /********** READ Tests **********/
 
     def "READ | should retrieve an existing region user by composite ID"() {
@@ -474,6 +502,34 @@ class RegionUserControllerSpec extends BaseControllerSpec {
             response.status == HttpStatus.OK
             !regionUserRepository.existsById(new RegionUserId(targetUserId, targetRegionId))
         }
+    }
+
+    @Unroll
+    def "AUTH | should reject demoted standard user with stale REGION_DIRECTOR row on #method /region-users with 403 FORBIDDEN"() {
+        given: "a region with a demoted STANDARD_USER who still has a REGION_DIRECTOR row and a target user"
+        def demotedUser = dataBuilder.user().asStandardUser().withEmail("demoted-ru-${method.toLowerCase()}@example.com").persist()
+        def targetUser = dataBuilder.user().asStandardUser().withEmail("target-ru-${method.toLowerCase()}@example.com").persist()
+        def region = dataBuilder.region().withName("Demoted Director ${method}").persist()
+        dataBuilder.regionUser().asRegionDirector(demotedUser.id(), region.id()).persist()
+        if (method != "POST") {
+            dataBuilder.regionUser().asRegionAgent(targetUser.id(), region.id()).persist()
+        }
+
+        def request = switch (method) {
+            case "POST" -> HttpRequest.POST(BASE_PATH, new CreateRegionUserRequest(targetUser.id(), region.id(), RegionUserRole.REGION_AGENT))
+            case "PUT" -> HttpRequest.PUT("${BASE_PATH}/${targetUser.id()}/${region.id()}", new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR))
+            case "DELETE" -> HttpRequest.DELETE("${BASE_PATH}/${targetUser.id()}/${region.id()}")
+        }
+
+        when: "the demoted user sends the request with a stale director token"
+        client.exchange(asRegionDirector(request, demotedUser.id().toString()))
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        method << ["POST", "PUT", "DELETE"]
     }
 
     /********** LIST Tests **********/

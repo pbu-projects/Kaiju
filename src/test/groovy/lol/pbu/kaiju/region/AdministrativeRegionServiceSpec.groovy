@@ -13,6 +13,7 @@ import lol.pbu.kaiju.audit.AuditService
 import lol.pbu.kaiju.audit.RegionAuditAction
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.location.LocationRepository
 import lol.pbu.kaiju.security.AuthorizationService
 import lol.pbu.kaiju.security.PermissionQueryRepository
@@ -20,10 +21,13 @@ import lol.pbu.kaiju.shared.Coordinates
 import lol.pbu.kaiju.shared.SpatialMappingService
 import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.Polygon
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @MicronautTest(transactional = false)
@@ -34,6 +38,9 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     @Inject
     AdministrativeRegionRepository regionRepository
+
+    @Inject
+    RegionUserRepository regionUserRepository
 
     @Inject
     AdministrativeRegionAuditLogRepository auditLogRepository
@@ -865,7 +872,8 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
     private DefaultAdministrativeRegionService buildUnitService(
             AdministrativeRegionRepository regionRepo,
             UserRepository userRepo,
-            ObjectMapper mapper
+            ObjectMapper mapper,
+            RegionUserRepository regionUserRepo = null
     ) {
         AuthorizationService unitAuth = new AuthorizationService(
                 Mock(PermissionQueryRepository),
@@ -876,6 +884,7 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         )
         return new DefaultAdministrativeRegionService(
                 regionRepo,
+                regionUserRepo ?: Mock(RegionUserRepository),
                 unitAuth,
                 spatialMappingService,
                 Mock(AuditService),
@@ -1077,5 +1086,324 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         lookupType   | query
         "state code" | "ZZ"
         "state name" | "Fallback State"
+    }
+
+    /********** Region User Membership & Specialist Lookups **********/
+
+    def "MEMBERS | global admin can add, list, get, update, and delete region members"() {
+        given: "an administrative region and an active user"
+        AdministrativeRegion region = dataBuilder.region().withName("Membership Region").persist()
+        User member = dataBuilder.user().asAgent().persist()
+
+        when: "adding the member via AdministrativeRegionService"
+        RegionUser created = regionService.addRegionUser(
+                new CreateRegionUserRequest(member.id(), region.id(), RegionUserRole.REGION_AGENT),
+                testAdminUser.id()
+        )
+        trackRegionUser(member.id(), region.id())
+
+        then: "the membership is saved and readable"
+        List<RegionUser> members = regionService.getRegionMembers(region.id(), testAdminUser.id())
+        Optional<RegionUser> fetched = regionService.getRegionUser(member.id(), region.id(), testAdminUser.id())
+        verifyAll {
+            created.id() == new RegionUserId(member.id(), region.id())
+            created.role() == RegionUserRole.REGION_AGENT
+            members.size() == 1
+            members[0].id() == created.id()
+            fetched.isPresent()
+            fetched.get().role() == RegionUserRole.REGION_AGENT
+        }
+
+        when: "updating the member role"
+        RegionUser updated = regionService.updateRegionUser(
+                member.id(),
+                region.id(),
+                new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR),
+                testAdminUser.id()
+        )
+
+        then: "the updated role is returned"
+        updated.role() == RegionUserRole.REGION_DIRECTOR
+
+        when: "deleting the member"
+        regionService.deleteRegionUser(member.id(), region.id(), testAdminUser.id())
+
+        then: "the membership is removed"
+        regionService.getRegionMembers(region.id(), testAdminUser.id()).isEmpty()
+    }
+
+    @Unroll
+    def "MEMBERS | #actorLabel gets #expectedStatus on #operation for missing or unauthorized region"(
+            String actorLabel,
+            TestPersonas.Persona actor,
+            String operation,
+            HttpStatus expectedStatus
+    ) {
+        given: "a non-existent region ID and target user"
+        UUID missingRegionId = UUID.randomUUID()
+        UUID targetUserId = TestPersonas.VICTOR_VOLUNTEER.id
+
+        when: "calling the membership operation"
+        switch (operation) {
+            case "getRegionMembers" -> regionService.getRegionMembers(missingRegionId, actor.id)
+            case "addRegionUser" -> regionService.addRegionUser(
+                    new CreateRegionUserRequest(targetUserId, missingRegionId, RegionUserRole.REGION_AGENT),
+                    actor.id
+            )
+            case "updateRegionUser" -> regionService.updateRegionUser(
+                    targetUserId,
+                    missingRegionId,
+                    new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR),
+                    actor.id
+            )
+            case "deleteRegionUser" -> regionService.deleteRegionUser(targetUserId, missingRegionId, actor.id)
+        }
+
+        then: "authorization runs before existence checks so unauthorized callers get 403 before 404"
+        HttpStatusException ex = thrown()
+        ex.status == expectedStatus
+
+        where:
+        [actorSpec, operation] << [
+                [
+                        [label: "standard user", persona: TestPersonas.VICTOR_VOLUNTEER, status: HttpStatus.FORBIDDEN],
+                        [label: "region agent", persona: TestPersonas.CONNIE_COUNTY_AGENT, status: HttpStatus.FORBIDDEN],
+                        [label: "unrelated director", persona: TestPersonas.DANIEL_COUNTY_DIRECTOR, status: HttpStatus.FORBIDDEN],
+                        [label: "global admin", persona: TestPersonas.SARAH_ADMIN, status: HttpStatus.NOT_FOUND]
+                ],
+                ["getRegionMembers", "addRegionUser", "updateRegionUser", "deleteRegionUser"]
+        ].combinations()
+        actorLabel = actorSpec.label
+        actor = actorSpec.persona
+        expectedStatus = actorSpec.status
+    }
+
+    def "MEMBERS | addRegionUser throws 409 CONFLICT when membership already exists"() {
+        given: "an existing region membership"
+        AdministrativeRegion region = dataBuilder.region().withName("Duplicate Membership Region").persist()
+        User member = dataBuilder.user().asAgent().persist()
+        regionService.addRegionUser(new CreateRegionUserRequest(member.id(), region.id(), RegionUserRole.REGION_AGENT), testAdminUser.id())
+        trackRegionUser(member.id(), region.id())
+
+        when: "adding the same user to the same region again"
+        regionService.addRegionUser(new CreateRegionUserRequest(member.id(), region.id(), RegionUserRole.REGION_DIRECTOR), testAdminUser.id())
+
+        then: "HTTP 409 Conflict is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.CONFLICT
+    }
+
+    @Unroll
+    def "MEMBERS | addRegionUser throws 404 NOT_FOUND when target user #scenario"() {
+        given: "an administrative region and target user ID"
+        AdministrativeRegion region = dataBuilder.region().withName("Missing Target User Region").persist()
+        UUID targetUserId = isSoftDeleted
+                ? dataBuilder.user().asAgent().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist().id()
+                : UUID.randomUUID()
+
+        when: "adding the target user to the region"
+        regionService.addRegionUser(new CreateRegionUserRequest(targetUserId, region.id(), RegionUserRole.REGION_AGENT), testAdminUser.id())
+
+        then: "HTTP 404 Not Found is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.NOT_FOUND
+
+        where:
+        scenario          | isSoftDeleted
+        "does not exist"  | false
+        "is soft-deleted" | true
+    }
+
+    def "MEMBERS | getRegionUser allows self-view and region director, and rejects unauthorized viewers"() {
+        given: "a region with a director and an agent"
+        AdministrativeRegion region = dataBuilder.region().withName("View Auth Region").persist()
+        User director = dataBuilder.user().asDirector().persist()
+        User agent = dataBuilder.user().asAgent().persist()
+        dataBuilder.regionUser().asRegionDirector(director, region).persist()
+        dataBuilder.regionUser().asRegionAgent(agent, region).persist()
+
+        expect: "self-view and region director view succeed"
+        verifyAll {
+            regionService.getRegionUser(agent.id(), region.id(), agent.id()).isPresent()
+            regionService.getRegionUser(agent.id(), region.id(), director.id()).isPresent()
+        }
+
+        when: "an unrelated user tries to view the membership"
+        regionService.getRegionUser(agent.id(), region.id(), TestPersonas.VICTOR_VOLUNTEER.id)
+
+        then: "403 Forbidden is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+    }
+
+    def "COVERAGE | findCoveringRegions and findMostSpecificRegion return ordered covering regions"() {
+        when: "looking up covering regions for downtown Denver"
+        List<CoveringRegion> covering = regionService.findCoveringRegions(39.7450d, -104.9920d)
+        Optional<CoveringRegion> mostSpecific = regionService.findMostSpecificRegion(39.7450d, -104.9920d)
+
+        then: "covering regions are ordered from most specific to broadest"
+        verifyAll {
+            !covering.isEmpty()
+            mostSpecific.isPresent()
+            mostSpecific.get() == covering.first()
+            covering.first().level() >= covering.last().level()
+        }
+    }
+
+    @Unroll
+    def "COVERAGE | returns empty for #scenario"() {
+        expect: "both covering lookup methods return empty"
+        verifyAll {
+            regionService.findCoveringRegions(lat, lon).isEmpty()
+            regionService.findMostSpecificRegion(lat, lon).isEmpty()
+        }
+
+        where:
+        scenario           | lat        | lon
+        "outside coverage" | 89.0d      | -140.0d
+        "invalid lat > 90" | 91.0d      | 0.0d
+        "invalid lon > 180"| 0.0d       | 181.0d
+        "NaN lat"          | Double.NaN | -105.0d
+    }
+
+    def "SPECIALISTS | findSpecialistsForRegion orders agents before directors and excludes deleted or demoted users"() {
+        given: "an isolated region with active agent, active director, deleted agent, and demoted standard user"
+        AdministrativeRegion region = createRegionWithMetadata("Specialist Filter Region", 3, "ZZ", "America/Denver", -10.0d, 10.0d, -9.0d, 11.0d)
+        User activeDirector = dataBuilder.user().asDirector().persist()
+        User activeAgent = dataBuilder.user().asAgent().persist()
+        User deletedAgent = dataBuilder.user().asAgent().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        User demotedUser = dataBuilder.user().withRole(UserRole.STANDARD_USER).persist()
+
+        dataBuilder.regionUser().asRegionDirector(activeDirector, region).persist()
+        dataBuilder.regionUser().asRegionAgent(activeAgent, region).persist()
+        dataBuilder.regionUser().asRegionAgent(deletedAgent, region).persist()
+        dataBuilder.regionUser().asRegionAgent(demotedUser, region).persist()
+
+        when: "finding specialists for the region"
+        List<RegionSpecialist> specialists = regionService.findSpecialistsForRegion(region.id())
+
+        then: "only active agent and director are returned, with agent ordered first and distance 0.0"
+        verifyAll {
+            specialists.size() == 2
+            specialists[0].userId() == activeAgent.id()
+            specialists[0].regionRole() == RegionUserRole.REGION_AGENT
+            specialists[0].regionId() == region.id()
+            specialists[0].regionName() == "Specialist Filter Region"
+            specialists[0].regionLevel() == 3
+            specialists[0].distanceMeters() == 0.0d
+            specialists[1].userId() == activeDirector.id()
+            specialists[1].regionRole() == RegionUserRole.REGION_DIRECTOR
+        }
+    }
+
+    def "SPECIALISTS | findNearestSpecialists prioritizes local covering staffed regions over closer unstaffed or outside regions"() {
+        given: "an isolated area with covering staffed state/city regions, unstaffed covering regions, and an outside nearby staffed region"
+        AdministrativeRegion coveringState = createRegionWithMetadata("Iso Covering State", 1, "IS", "America/Denver", 20.0d, 20.0d, 22.0d, 22.0d)
+        AdministrativeRegion coveringCity = createRegionWithMetadata("Iso Covering City", 3, "IS", "America/Denver", 20.4d, 20.4d, 20.6d, 20.6d)
+        AdministrativeRegion unstaffedCovering = createRegionWithMetadata("Iso Unstaffed Covering", 3, "IS", "America/Denver", 20.45d, 20.45d, 20.55d, 20.55d)
+        AdministrativeRegion unstaffedOutsideCovering = createRegionWithMetadata("Iso Unstaffed Outside", 3, "IS", "America/Denver", 22.45d, 20.45d, 22.55d, 20.55d)
+        AdministrativeRegion outsideNearby = createRegionWithMetadata("Iso Nearby Region", 3, "IS", "America/Denver", 22.2d, 20.4d, 22.4d, 20.6d)
+
+        User stateDirector = dataBuilder.user().asDirector().persist()
+        User cityAgent = dataBuilder.user().asAgent().persist()
+        User nearbyAgent = dataBuilder.user().asAgent().persist()
+        User deletedCityAgent = dataBuilder.user().asAgent().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        User demotedCityUser = dataBuilder.user().withRole(UserRole.STANDARD_USER).persist()
+
+        dataBuilder.regionUser().asRegionDirector(stateDirector, coveringState).persist()
+        dataBuilder.regionUser().asRegionAgent(cityAgent, coveringCity).persist()
+        dataBuilder.regionUser().asRegionAgent(deletedCityAgent, coveringCity).persist()
+        dataBuilder.regionUser().asRegionAgent(demotedCityUser, coveringCity).persist()
+        dataBuilder.regionUser().asRegionAgent(nearbyAgent, outsideNearby).persist()
+
+        when: "finding nearest specialists inside coveringCity and unstaffedCovering"
+        List<RegionSpecialist> insideResults = regionService.findNearestSpecialists(20.5d, 20.5d, 50)
+
+        then: "covering city agent comes before covering state director, both ahead of non-covering nearby agent, and unstaffed covering region is skipped"
+        int cityIdx = insideResults.findIndexOf { it.userId() == cityAgent.id() }
+        int stateIdx = insideResults.findIndexOf { it.userId() == stateDirector.id() }
+        int nearbyIdx = insideResults.findIndexOf { it.userId() == nearbyAgent.id() }
+        verifyAll {
+            cityIdx >= 0
+            stateIdx > cityIdx
+            nearbyIdx > stateIdx
+            insideResults[cityIdx].distanceMeters() == 0.0d
+            insideResults[stateIdx].distanceMeters() == 0.0d
+            insideResults[nearbyIdx].distanceMeters() > 0.0d
+            !insideResults.any { it.regionId() == unstaffedCovering.id() }
+            !insideResults.any { it.userId() in [deletedCityAgent.id(), demotedCityUser.id()] }
+        }
+
+        when: "finding nearest specialists inside unstaffedOutsideCovering near outsideNearby"
+        List<RegionSpecialist> outsideResults = regionService.findNearestSpecialists(20.5d, 22.5d, 1)
+
+        then: "unstaffed covering region is skipped and fallback returns the closest staffed region with positive distance"
+        verifyAll {
+            outsideResults.size() == 1
+            outsideResults[0].userId() == nearbyAgent.id()
+            outsideResults[0].regionId() != unstaffedOutsideCovering.id()
+            outsideResults[0].distanceMeters() > 0.0d
+        }
+    }
+
+    @Unroll
+    def "SPECIALISTS | findNearestSpecialists clamps limit #requestedLimit to #expectedLimit"() {
+        given: "a mocked RegionUserRepository"
+        RegionUserRepository mockRegionUserRepo = Mock(RegionUserRepository)
+        DefaultAdministrativeRegionService unitService = buildUnitService(
+                Mock(AdministrativeRegionRepository),
+                Mock(UserRepository),
+                Mock(ObjectMapper),
+                mockRegionUserRepo
+        )
+
+        when: "calling findNearestSpecialists with valid coordinates"
+        unitService.findNearestSpecialists(39.7d, -104.9d, requestedLimit)
+
+        then: "the limit is clamped between 1 and 50"
+        1 * mockRegionUserRepo.findNearestActiveSpecialists(39.7d, -104.9d, expectedLimit) >> []
+
+        where:
+        requestedLimit    || expectedLimit
+        Integer.MIN_VALUE || 1
+        -10               || 1
+        0                 || 1
+        1                 || 1
+        10                || 10
+        50                || 50
+        200               || 50
+        Integer.MAX_VALUE || 50
+    }
+
+    @Unroll
+    def "SPECIALISTS | findNearestSpecialists returns empty for invalid coordinates (#scenario)"() {
+        given: "a mocked RegionUserRepository"
+        RegionUserRepository mockRegionUserRepo = Mock(RegionUserRepository)
+        DefaultAdministrativeRegionService unitService = buildUnitService(
+                Mock(AdministrativeRegionRepository),
+                Mock(UserRepository),
+                Mock(ObjectMapper),
+                mockRegionUserRepo
+        )
+
+        when: "calling findNearestSpecialists with invalid coordinates"
+        List<RegionSpecialist> result = unitService.findNearestSpecialists(lat, lon, 10)
+
+        then: "an empty list is returned without querying the repository"
+        0 * mockRegionUserRepo.findNearestActiveSpecialists(_, _, _)
+        result.isEmpty()
+
+        where:
+        scenario        | lat                      | lon
+        "lat > 90"      | 95.0d                    | -104.9d
+        "lat < -90"     | -95.0d                   | -104.9d
+        "lon > 180"     | 39.7d                    | 185.0d
+        "lon < -180"    | 39.7d                    | -185.0d
+        "lat NaN"       | Double.NaN               | -104.9d
+        "lon NaN"       | 39.7d                    | Double.NaN
+        "lat +Infinity" | Double.POSITIVE_INFINITY | -104.9d
+        "lat -Infinity" | Double.NEGATIVE_INFINITY | -104.9d
+        "lon +Infinity" | 39.7d                    | Double.POSITIVE_INFINITY
+        "lon -Infinity" | 39.7d                    | Double.NEGATIVE_INFINITY
     }
 }

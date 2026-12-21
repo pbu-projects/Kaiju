@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.region;
 
+import io.micronaut.data.exceptions.DataAccessException;
 import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
@@ -12,6 +13,7 @@ import lol.pbu.kaiju.audit.AuditService;
 import lol.pbu.kaiju.audit.RegionAuditAction;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.SpatialMappingService;
+import lol.pbu.kaiju.shared.SqlErrors;
 import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -34,8 +36,12 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     private static final Logger LOG = LoggerFactory.getLogger(DefaultAdministrativeRegionService.class);
 
     private static final String REGION_NOT_FOUND = "Administrative region not found";
+    private static final String REGION_USER_NOT_FOUND = "Region user not found";
+    private static final String REGION_USER_ALREADY_EXISTS = "User is already assigned to this administrative region";
     private static final String PARENT_NOT_FOUND = "Parent administrative region does not exist";
     private static final String INVALID_GEOMETRY = "Region geometry is topologically invalid";
+    private static final int MIN_SPECIALIST_LIMIT = 1;
+    private static final int MAX_SPECIALIST_LIMIT = 50;
 
     private static final Pattern CITY_SUFFIX_PATTERN =
             Pattern.compile("(?i)\\s+(Downtown Core|Downtown|City Core)$");
@@ -107,6 +113,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     );
 
     private final AdministrativeRegionRepository regionRepository;
+    private final RegionUserRepository regionUserRepository;
     private final AuthorizationService authorizationService;
     private final SpatialMappingService spatialMappingService;
     private final AuditService auditService;
@@ -115,6 +122,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
 
     public DefaultAdministrativeRegionService(
             AdministrativeRegionRepository regionRepository,
+            RegionUserRepository regionUserRepository,
             AuthorizationService authorizationService,
             SpatialMappingService spatialMappingService,
             AuditService auditService,
@@ -122,6 +130,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             ObjectMapper objectMapper
     ) {
         this.regionRepository = regionRepository;
+        this.regionUserRepository = regionUserRepository;
         this.authorizationService = authorizationService;
         this.spatialMappingService = spatialMappingService;
         this.auditService = auditService;
@@ -269,12 +278,8 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     @Transactional(readOnly = true)
     @NonNull
     public Optional<RegionCoordinateResolution> resolveCoordinates(double lat, double lon) {
-        if (Double.isNaN(lat) || Double.isNaN(lon) || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
-            return Optional.empty();
-        }
-
-        List<CoveringRegion> regions = regionRepository.findCoveringRegions(lat, lon);
-        if (regions == null || regions.isEmpty()) {
+        List<CoveringRegion> regions = findCoveringRegions(lat, lon);
+        if (regions.isEmpty()) {
             return Optional.empty();
         }
 
@@ -404,6 +409,136 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             return regionRepository.findByLevelAndStateCodeIgnoreCaseOrderByNameAsc(3, stateCode);
         }
         return regionRepository.findByLevelOrderByNameAsc(3);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<CoveringRegion> findCoveringRegions(double lat, double lon) {
+        if (!isValidCoordinates(lat, lon)) {
+            return List.of();
+        }
+        List<CoveringRegion> regions = regionRepository.findCoveringRegions(lat, lon);
+        return regions == null ? List.of() : regions;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Optional<CoveringRegion> findMostSpecificRegion(double lat, double lon) {
+        return findCoveringRegions(lat, lon).stream().findFirst();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<RegionSpecialist> findSpecialistsForRegion(@NonNull UUID regionId) {
+        List<RegionSpecialist> specialists = regionUserRepository.findActiveSpecialistsInRegion(regionId);
+        return specialists == null ? List.of() : specialists;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<RegionSpecialist> findNearestSpecialists(double lat, double lon, int limit) {
+        if (!isValidCoordinates(lat, lon)) {
+            return List.of();
+        }
+        int clampedLimit = Math.clamp(limit, MIN_SPECIALIST_LIMIT, MAX_SPECIALIST_LIMIT);
+        List<RegionSpecialist> specialists = regionUserRepository.findNearestActiveSpecialists(lat, lon, clampedLimit);
+        return specialists == null ? List.of() : specialists;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public CursoredPage<RegionUser> getRegionUsers(@NonNull CursoredPageable pageable) {
+        return regionUserRepository.findAll(pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Optional<RegionUser> getRegionUser(
+            @NonNull UUID userId,
+            @NonNull UUID regionId,
+            @NonNull UUID actorUserId
+    ) {
+        authorizationService.authorizeRegionUserView(actorUserId, userId, regionId);
+        return regionUserRepository.findById(new RegionUserId(userId, regionId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public List<RegionUser> getRegionMembers(@NonNull UUID regionId, @NonNull UUID actorUserId) {
+        // Check region authority before region lookup so unauthorized callers always get 403 before 404.
+        authorizationService.authorizeRegionDirector(actorUserId, regionId);
+        if (!regionRepository.existsById(regionId)) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND);
+        }
+        List<RegionUser> members = regionUserRepository.findByIdRegionId(regionId);
+        return members == null ? List.of() : members;
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public RegionUser addRegionUser(@NonNull CreateRegionUserRequest request, @NonNull UUID actorUserId) {
+        authorizationService.authorizeRegionDirector(actorUserId, request.regionId());
+        if (!regionRepository.existsById(request.regionId())) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND);
+        }
+        authorizationService.requireActiveUser(request.userId());
+        RegionUserId id = new RegionUserId(request.userId(), request.regionId());
+        if (regionUserRepository.existsById(id)) {
+            throw new HttpStatusException(HttpStatus.CONFLICT, REGION_USER_ALREADY_EXISTS);
+        }
+        try {
+            return regionUserRepository.save(new RegionUser(id, request.role()));
+        } catch (DataAccessException ex) {
+            if (SqlErrors.hasSqlState(ex, "23505")) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, REGION_USER_ALREADY_EXISTS);
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public RegionUser updateRegionUser(
+            @NonNull UUID userId,
+            @NonNull UUID regionId,
+            @NonNull UpdateRegionUserRequest request,
+            @NonNull UUID actorUserId
+    ) {
+        authorizationService.authorizeRegionDirector(actorUserId, regionId);
+        authorizationService.requireActiveUser(userId);
+        long updatedCount = regionUserRepository.updateRole(userId, regionId, request.role());
+        if (updatedCount == 0) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND);
+        }
+        return new RegionUser(new RegionUserId(userId, regionId), request.role());
+    }
+
+    @Override
+    @Transactional
+    public void deleteRegionUser(@NonNull UUID userId, @NonNull UUID regionId, @NonNull UUID actorUserId) {
+        authorizationService.authorizeRegionDirector(actorUserId, regionId);
+        long deletedCount = regionUserRepository.removeById(new RegionUserId(userId, regionId));
+        if (deletedCount == 0) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND);
+        }
+    }
+
+    private static boolean isValidCoordinates(double lat, double lon) {
+        return Double.isFinite(lat)
+                && Double.isFinite(lon)
+                && lat >= -90.0
+                && lat <= 90.0
+                && lon >= -180.0
+                && lon <= 180.0;
     }
 
     private Integer determineLevel(@Nullable AdministrativeRegion parent) {

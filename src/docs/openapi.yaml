@@ -126,6 +126,172 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdministrativeRegion"
+  /administrative-regions/cities:
+    get:
+      summary: "Lists cities, optionally filtered by state and county."
+      description: "Lists cities, optionally filtered by state and county."
+      operationId: getCities
+      parameters:
+      - name: state
+        in: query
+        description: optional state code or name filter
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      - name: county
+        in: query
+        description: optional county name filter
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      responses:
+        "200":
+          description: list of matching city regions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdministrativeRegion"
+  /administrative-regions/counties:
+    get:
+      summary: "Lists counties, optionally filtered by state code or name."
+      description: "Lists counties, optionally filtered by state code or name."
+      operationId: getCounties
+      parameters:
+      - name: state
+        in: query
+        description: optional two-letter code or state name filter
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      responses:
+        "200":
+          description: list of matching county regions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdministrativeRegion"
+  /administrative-regions/resolve:
+    get:
+      summary: "Resolves latitude and longitude coordinates to state, county, city,\
+        \ and timezone names."
+      description: "Resolves latitude and longitude coordinates to state, county,\
+        \ city, and timezone names."
+      operationId: resolveCoordinates
+      parameters:
+      - name: lat
+        in: query
+        description: latitude in degrees (-90 to 90)
+        required: true
+        explode: false
+        schema:
+          maximum: 90
+          minimum: -90
+          type: number
+          format: double
+      - name: lon
+        in: query
+        description: longitude in degrees (-180 to 180)
+        required: true
+        explode: false
+        schema:
+          maximum: 180
+          minimum: -180
+          type: number
+          format: double
+      responses:
+        "200":
+          description: "the resolved region details, or empty if no region covers\
+            \ the point"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegionCoordinateResolution"
+  /administrative-regions/specialists/nearest:
+    get:
+      summary: Finds active regional specialists nearest to the given coordinates.
+      description: Finds active regional specialists nearest to the given coordinates.
+        Covering regions are ranked ahead of nearby regions outside the point.
+      operationId: getNearestSpecialists
+      parameters:
+      - name: lat
+        in: query
+        description: latitude in degrees (-90 to 90)
+        required: true
+        explode: false
+        schema:
+          maximum: 90
+          minimum: -90
+          type: number
+          format: double
+      - name: lon
+        in: query
+        description: longitude in degrees (-180 to 180)
+        required: true
+        explode: false
+        schema:
+          maximum: 180
+          minimum: -180
+          type: number
+          format: double
+      - name: limit
+        in: query
+        description: maximum number of specialists to return (1 to 50)
+        explode: false
+        schema:
+          maximum: 50
+          minimum: 1
+          type: integer
+          format: int32
+          default: 10
+      responses:
+        "200":
+          description: ordered list of active regional specialists
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RegionSpecialist"
+  /administrative-regions/states:
+    get:
+      summary: Lists all state and territory regions sorted by name.
+      description: Lists all state and territory regions sorted by name.
+      operationId: getStates
+      responses:
+        "200":
+          description: list of level-1 administrative regions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdministrativeRegion"
+  /administrative-regions/states/{state}:
+    get:
+      summary: Finds a state or territory region by two-letter code or name.
+      description: Finds a state or territory region by two-letter code or name.
+      operationId: findState
+      parameters:
+      - name: state
+        in: path
+        description: "two-letter code, full name, or prefix"
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "the matching state region, or empty if not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/sync/us/states:
     post:
       summary: Syncs all US state and territory boundaries from US Census Bureau TIGERweb.
@@ -284,6 +450,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IngestBoundaryResponse"
+  /administrative-regions/{id}/members:
+    get:
+      summary: Lists all assigned members of an administrative region.
+      description: Lists all assigned members of an administrative region. Restricted
+        to platform admins and directors of the target region.
+      operationId: getRegionMembers
+      parameters:
+      - name: id
+        in: path
+        description: the unique UUID of the administrative region
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: list of assigned region users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RegionUser"
   /boundaries:
     get:
       summary: Retrieves a paginated list of geographic boundaries.
@@ -4566,6 +4755,49 @@ components:
       - UPDATE
       - DELETE
       - BOUNDARY_INGEST
+    RegionCoordinateResolution:
+      type: object
+      properties:
+        state:
+          type: string
+          nullable: true
+        county:
+          type: string
+          nullable: true
+        city:
+          type: string
+          nullable: true
+        timeZone:
+          type: string
+          nullable: true
+    RegionSpecialist:
+      required:
+      - distanceMeters
+      - regionId
+      - regionName
+      - regionRole
+      - userId
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        regionRole:
+          $ref: "#/components/schemas/RegionUserRole"
+        regionId:
+          type: string
+          format: uuid
+        regionName:
+          type: string
+        regionLevel:
+          type: integer
+          format: int32
+          nullable: true
+        distanceMeters:
+          type: number
+          format: double
+      description: Public summary of an active regional specialist assigned to an
+        administrative region.
     RegionUser:
       required:
       - id

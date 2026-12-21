@@ -10,19 +10,16 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
-import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import jakarta.validation.Valid;
-import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 
 import java.security.Principal;
 import java.util.Optional;
 import java.util.UUID;
 
-import static io.micronaut.http.HttpStatus.NOT_FOUND;
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
 import static lol.pbu.kaiju.security.Permission.REGION_MANAGE_CLAIM;
 import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
@@ -37,15 +34,10 @@ public class RegionUserController {
 
     public static final String DEFAULT_SORT_FIELD = "id.userId";
 
-    private final RegionUserRepository regionUserRepository;
-    private final AuthorizationService authorizationService;
+    private final AdministrativeRegionService administrativeRegionService;
 
-    public RegionUserController(
-            RegionUserRepository regionUserRepository,
-            AuthorizationService authorizationService
-    ) {
-        this.regionUserRepository = regionUserRepository;
-        this.authorizationService = authorizationService;
+    public RegionUserController(AdministrativeRegionService administrativeRegionService) {
+        this.administrativeRegionService = administrativeRegionService;
     }
 
     /**
@@ -57,7 +49,7 @@ public class RegionUserController {
     @Secured(SYSTEM_ADMIN_CLAIM)
     @Get
     public CursoredPage<RegionUser> getRegionUsers(@Nullable @Valid CursoredPageable pageable) {
-        return regionUserRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+        return administrativeRegionService.getRegionUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
     }
 
     /**
@@ -74,9 +66,7 @@ public class RegionUserController {
             @PathVariable UUID regionId,
             Principal principal
     ) {
-        UUID actorId = UUID.fromString(principal.getName());
-        authorizationService.authorizeRegionUserView(actorId, userId, regionId);
-        return regionUserRepository.findById(new RegionUserId(userId, regionId));
+        return administrativeRegionService.getRegionUser(userId, regionId, actorId(principal));
     }
 
     /**
@@ -90,10 +80,7 @@ public class RegionUserController {
     @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM})
     @Post
     public RegionUser addRegionUser(@Valid @Body CreateRegionUserRequest request, Principal principal) {
-        verifyRegionDirectorAuthority(principal, request.regionId());
-        authorizationService.requireActiveUser(request.userId());
-        RegionUserId id = new RegionUserId(request.userId(), request.regionId());
-        return regionUserRepository.save(new RegionUser(id, request.role()));
+        return administrativeRegionService.addRegionUser(request, actorId(principal));
     }
 
     /**
@@ -114,13 +101,7 @@ public class RegionUserController {
             @Valid @Body UpdateRegionUserRequest request,
             Principal principal
     ) {
-        verifyRegionDirectorAuthority(principal, regionId);
-        authorizationService.requireActiveUser(userId);
-        long updatedCount = regionUserRepository.updateRole(userId, regionId, request.role());
-        if (updatedCount == 0) {
-            throw new HttpStatusException(NOT_FOUND, "Region user not found");
-        }
-        return new RegionUser(new RegionUserId(userId, regionId), request.role());
+        return administrativeRegionService.updateRegionUser(userId, regionId, request, actorId(principal));
     }
 
     /**
@@ -138,16 +119,10 @@ public class RegionUserController {
             @PathVariable UUID regionId,
             Principal principal
     ) {
-        verifyRegionDirectorAuthority(principal, regionId);
-        RegionUserId id = new RegionUserId(userId, regionId);
-        long deletedCount = regionUserRepository.removeById(id);
-        if (deletedCount == 0) {
-            throw new HttpStatusException(NOT_FOUND, "Region user not found");
-        }
+        administrativeRegionService.deleteRegionUser(userId, regionId, actorId(principal));
     }
 
-    private void verifyRegionDirectorAuthority(Principal principal, UUID regionId) {
-        UUID actorId = UUID.fromString(principal.getName());
-        authorizationService.authorizeRegionDirector(actorId, regionId);
+    private static UUID actorId(Principal principal) {
+        return UUID.fromString(principal.getName());
     }
 }
