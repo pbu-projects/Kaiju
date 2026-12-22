@@ -34,7 +34,9 @@ public class IllegalArgumentExceptionHandler implements ExceptionHandler<Illegal
         if (SpatialMappingService.isValidationMessage(exception.getMessage())) {
             return HttpResponse.badRequest(new JsonError(exception.getMessage()));
         }
-        LOG.error("Unhandled IllegalArgumentException on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+        if (LOG.isErrorEnabled()) {
+            LOG.error("Unhandled IllegalArgumentException on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+        }
         return HttpResponse.serverError(new JsonError(INTERNAL_ERROR_MESSAGE));
     }
 

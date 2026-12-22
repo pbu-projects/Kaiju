@@ -44,17 +44,23 @@ public class DataAccessExceptionHandler implements ExceptionHandler<DataAccessEx
             return HttpResponse.badRequest(new JsonError(INVALID_CURSOR_MESSAGE));
         }
         if (SqlErrors.isUniqueViolation(exception)) {
-            LOG.debug("Unique constraint violation on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Unique constraint violation on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+            }
             return HttpResponse.status(HttpStatus.CONFLICT).body(new JsonError(DUPLICATE_RESOURCE_MESSAGE));
         }
         if (SqlErrors.isForeignKeyViolation(exception)) {
-            LOG.debug("Foreign key violation on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Foreign key violation on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+            }
             if (request.getMethod() == HttpMethod.DELETE) {
                 return HttpResponse.status(HttpStatus.CONFLICT).body(new JsonError(RESOURCE_IN_USE_MESSAGE));
             }
             return HttpResponse.badRequest(new JsonError(MISSING_REFERENCE_MESSAGE));
         }
-        LOG.error("Database error on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+        if (LOG.isErrorEnabled()) {
+            LOG.error("Database error on {} {}: {}", request.getMethod(), request.getPath(), SqlErrors.summarize(exception));
+        }
         return HttpResponse.serverError(new JsonError(INTERNAL_ERROR_MESSAGE));
     }
 
