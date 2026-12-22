@@ -108,7 +108,7 @@ class ModerationEscalationSpec extends BaseControllerSpec {
 
     @MockBean(EmailSender)
     EmailSender emailSender() {
-        return recordingSender
+        return new RecordingSender(recordingSender.sent)
     }
 
     def setup() {
@@ -689,7 +689,11 @@ class ModerationEscalationSpec extends BaseControllerSpec {
     }
 
     static class RecordingSender implements EmailSender {
-        final List<EmailMessage> sent = new CopyOnWriteArrayList<>()
+        final List<EmailMessage> sent
+
+        RecordingSender(List<EmailMessage> sent = new CopyOnWriteArrayList<>()) {
+            this.sent = sent
+        }
 
         @Override
         void send(EmailMessage message) {

@@ -124,7 +124,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
 
     @MockBean(EmailSender)
     EmailSender emailSender() {
-        return recordingSender
+        return new RecordingSender(recordingSender.sent)
     }
 
     def setup() {
@@ -1149,33 +1149,9 @@ class ModerationServiceSpec extends BaseControllerSpec {
             }
         }
         if (expectedNotification == "none") {
-            Thread.sleep(150)
-            verifyAll {
-                recordingSender.sent.isEmpty()
-                findAndTrackOutboxByRecipients([orgAdmin.email(), orgManager.email(), volunteer.email()]).isEmpty()
-            }
+            assertNoRejectionEmailsSent([orgAdmin.email(), orgManager.email(), volunteer.email()])
         } else {
-            List<String> expectedOrgs = [orgAdmin.email(), orgManager.email()]
-            List<String> expectedRecipients = signup != null ? expectedOrgs + [volunteer.email()] : expectedOrgs
-            List<NotificationOutbox> outboxRows = []
-            conditions.eventually {
-                assert expectedRecipients.every { email -> recordingSender.sent.count { it.recipientEmail() == email } == 1 }
-                outboxRows = findAndTrackOutboxByRecipients(expectedRecipients)
-                assert outboxRows.size() == expectedRecipients.size()
-                assert outboxRows.every { it.status() == NotificationStatus.SENT }
-            }
-            verifyAll {
-                expectedOrgs.every { email ->
-                    recordingSender.sent.find { it.recipientEmail() == email }.with {
-                        bodyText().contains("Rejection reason:") && bodyText().contains("Matrix rejection reason")
-                    }
-                }
-                if (signup != null) {
-                    recordingSender.sent.find { it.recipientEmail() == volunteer.email() }.with {
-                        bodyText().contains("Update from Volunteer Monster:") && !bodyText().contains("Matrix rejection reason")
-                    }
-                }
-            }
+            assertRejectionEmailsSent(conditions, [orgAdmin.email(), orgManager.email()], volunteer.email(), signup != null)
         }
 
         where:
@@ -1184,6 +1160,49 @@ class ModerationServiceSpec extends BaseControllerSpec {
                 ["has-upcoming-signup", "no-signup"]
         ].combinations()
         expectedNotification = (initialStatus == ProjectStatus.PENDING && signupPresence == "no-signup") ? "none" : "sent"
+    }
+
+    private void assertNoRejectionEmailsSent(List<String> recipients) {
+        Thread.sleep(150)
+        verifyAll {
+            recordingSender.sent.isEmpty()
+            findAndTrackOutboxByRecipients(recipients).isEmpty()
+        }
+    }
+
+    private void assertRejectionEmailsSent(
+            PollingConditions conditions,
+            List<String> expectedOrgs,
+            String volunteerEmail,
+            boolean hasSignup
+    ) {
+        List<String> expectedRecipients = hasSignup ? expectedOrgs + [volunteerEmail] : expectedOrgs
+        conditions.eventually {
+            assert allRecipientsSentOnce(expectedRecipients)
+            List<NotificationOutbox> outboxRows = findAndTrackOutboxByRecipients(expectedRecipients)
+            assert outboxRows.size() == expectedRecipients.size()
+            assert outboxRows.every { it.status() == NotificationStatus.SENT }
+        }
+        verifyAll {
+            expectedOrgs.every { hasRejectionReasonEmail(it) }
+            !hasSignup || hasNeutralVolunteerEmail(volunteerEmail)
+        }
+    }
+
+    private boolean allRecipientsSentOnce(List<String> expectedRecipients) {
+        return expectedRecipients.every { String email ->
+            recordingSender.sent.count { it.recipientEmail() == email } == 1
+        }
+    }
+
+    private boolean hasRejectionReasonEmail(String email) {
+        EmailMessage msg = recordingSender.sent.find { it.recipientEmail() == email }
+        return msg != null && msg.bodyText().contains("Rejection reason:") && msg.bodyText().contains("Matrix rejection reason")
+    }
+
+    private boolean hasNeutralVolunteerEmail(String volunteerEmail) {
+        EmailMessage msg = recordingSender.sent.find { it.recipientEmail() == volunteerEmail }
+        return msg != null && msg.bodyText().contains("Update from Volunteer Monster:") && !msg.bodyText().contains("Matrix rejection reason")
     }
 
     def "REJECT CONCURRENCY | rejectProject and createSignup serialize with zero surviving REGISTERED signups"() {
@@ -1340,7 +1359,11 @@ class ModerationServiceSpec extends BaseControllerSpec {
     }
 
     static class RecordingSender implements EmailSender {
-        final List<EmailMessage> sent = new CopyOnWriteArrayList<>()
+        final List<EmailMessage> sent
+
+        RecordingSender(List<EmailMessage> sent = new CopyOnWriteArrayList<>()) {
+            this.sent = sent
+        }
 
         @Override
         void send(EmailMessage message) {
