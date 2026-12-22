@@ -10,21 +10,15 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
-import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import jakarta.validation.Valid;
-import lol.pbu.kaiju.security.AuthorizationService;
-import lol.pbu.kaiju.shared.PageRequests;
-import lol.pbu.kaiju.shared.SpatialMappingService;
-import org.locationtech.jts.geom.Geometry;
 
 import java.security.Principal;
 import java.util.Optional;
 import java.util.UUID;
 
-import static io.micronaut.http.HttpStatus.NOT_FOUND;
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
 import static lol.pbu.kaiju.security.Permission.REGION_MANAGE_CLAIM;
 import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
@@ -37,21 +31,12 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 @Controller("/boundaries")
 public class BoundaryController {
 
-    public static final String DEFAULT_SORT_FIELD = "name";
-    private static final String BOUNDARY_NOT_FOUND = "Boundary not found";
+    public static final String DEFAULT_SORT_FIELD = BoundaryService.DEFAULT_SORT_FIELD;
 
-    private final BoundaryRepository boundaryRepository;
-    private final SpatialMappingService spatialMappingService;
-    private final AuthorizationService authorizationService;
+    private final BoundaryService boundaryService;
 
-    public BoundaryController(
-            BoundaryRepository boundaryRepository,
-            SpatialMappingService spatialMappingService,
-            AuthorizationService authorizationService
-    ) {
-        this.boundaryRepository = boundaryRepository;
-        this.spatialMappingService = spatialMappingService;
-        this.authorizationService = authorizationService;
+    public BoundaryController(BoundaryService boundaryService) {
+        this.boundaryService = boundaryService;
     }
 
     /**
@@ -62,7 +47,7 @@ public class BoundaryController {
      */
     @Get
     public CursoredPage<Boundary> getBoundaries(@Nullable @Valid CursoredPageable pageable) {
-        return boundaryRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+        return boundaryService.getBoundaries(pageable);
     }
 
     /**
@@ -73,7 +58,7 @@ public class BoundaryController {
      */
     @Get("/{id}")
     public Optional<Boundary> getBoundary(@PathVariable UUID id) {
-        return boundaryRepository.findById(id);
+        return boundaryService.getBoundary(id);
     }
 
     /**
@@ -87,10 +72,7 @@ public class BoundaryController {
     @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM})
     @Post
     public Boundary addBoundary(@Valid @Body CreateBoundaryRequest request, Principal principal) {
-        Geometry polygon = spatialMappingService.toPolygon(request.coordinates());
-        authorizationService.authorizeBoundaryCreate(UUID.fromString(principal.getName()), polygon);
-        Boundary boundary = Boundary.forCreation(request.name(), polygon);
-        return boundaryRepository.save(boundary);
+        return boundaryService.createBoundary(request, UUID.fromString(principal.getName()));
     }
 
     /**
@@ -108,13 +90,7 @@ public class BoundaryController {
             @Valid @Body UpdateBoundaryRequest request,
             Principal principal
     ) {
-        Geometry polygon = spatialMappingService.toPolygon(request.coordinates());
-        authorizationService.authorizeBoundaryUpdate(UUID.fromString(principal.getName()), id, polygon);
-        long updatedCount = boundaryRepository.updateBoundary(id, request.name(), polygon);
-        if (updatedCount == 0) {
-            throw new HttpStatusException(NOT_FOUND, BOUNDARY_NOT_FOUND);
-        }
-        return Boundary.forUpdate(id, request.name(), polygon);
+        return boundaryService.updateBoundary(id, request, UUID.fromString(principal.getName()));
     }
 
     /**
@@ -126,11 +102,6 @@ public class BoundaryController {
     @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM})
     @Delete("/{id}")
     public void deleteBoundary(@PathVariable UUID id, Principal principal) {
-        UUID actorId = UUID.fromString(principal.getName());
-        authorizationService.authorizeBoundaryDelete(actorId, id);
-        long deletedCount = boundaryRepository.removeById(id);
-        if (deletedCount == 0) {
-            throw new HttpStatusException(NOT_FOUND, BOUNDARY_NOT_FOUND);
-        }
+        boundaryService.deleteBoundary(id, UUID.fromString(principal.getName()));
     }
 }

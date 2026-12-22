@@ -195,6 +195,51 @@ class BoundaryControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.UNAUTHORIZED
     }
 
+    @Unroll
+    def "#method /boundaries rejects #scenario with #expectedStatus"() {
+        given: "a target boundary when updating and an invalid geometry payload"
+        String path = method == "POST"
+                ? BASE_PATH
+                : "${BASE_PATH}/${dataBuilder.boundary().withName("Geometry Check Target").withGeometry(createPolygon()).persist().id()}"
+        def payload = [name: "Invalid Geometry Boundary", coordinates: coords]
+        def request = method == "POST"
+                ? HttpRequest.POST(path, payload)
+                : HttpRequest.PUT(path, payload)
+
+        when: "sending the request as a global admin"
+        client.exchange(asGlobalAdmin(request), Boundary)
+
+        then: "the expected HTTP error status is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == expectedStatus
+
+        where:
+        [method, scenario, coords, expectedStatus] << [
+                ["POST", "PUT"],
+                [
+                        [
+                                "self-intersecting bowtie polygon",
+                                [
+                                        [longitude: 0.0, latitude: 0.0],
+                                        [longitude: 1.0, latitude: 1.0],
+                                        [longitude: 1.0, latitude: 0.0],
+                                        [longitude: 0.0, latitude: 1.0]
+                                ],
+                                HttpStatus.UNPROCESSABLE_ENTITY
+                        ],
+                        [
+                                "degenerate closed 3-point ring",
+                                [
+                                        [longitude: 0.0, latitude: 0.0],
+                                        [longitude: 1.0, latitude: 1.0],
+                                        [longitude: 0.0, latitude: 0.0]
+                                ],
+                                HttpStatus.BAD_REQUEST
+                        ]
+                ]
+        ].combinations().collect { m, c -> [m, c[0], c[1], c[2]] }
+    }
+
     /********** READ Tests **********/
 
     def "READ | should retrieve an existing boundary by ID"() {
