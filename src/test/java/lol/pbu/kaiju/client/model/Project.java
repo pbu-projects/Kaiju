@@ -24,6 +24,7 @@ import java.util.UUID;
 import lol.pbu.kaiju.client.model.AdministrativeRegion;
 import lol.pbu.kaiju.client.model.Boundary;
 import lol.pbu.kaiju.client.model.Location;
+import lol.pbu.kaiju.client.model.ModerationTier;
 import lol.pbu.kaiju.client.model.Organization;
 import lol.pbu.kaiju.client.model.PhysicalDemand;
 import lol.pbu.kaiju.client.model.ProjectContribution;
@@ -60,6 +61,10 @@ import jakarta.annotation.Generated;
     Project.JSON_PROPERTY_PHYSICAL_DEMAND,
     Project.JSON_PROPERTY_PREPARATION_NOTES,
     Project.JSON_PROPERTY_CONTRIBUTIONS,
+    Project.JSON_PROPERTY_REJECTION_REASON,
+    Project.JSON_PROPERTY_MODERATION_TIER,
+    Project.JSON_PROPERTY_ESCALATION_DEADLINE_AT,
+    Project.JSON_PROPERTY_ESCALATED_AT,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -84,6 +89,10 @@ public class Project {
     public static final String JSON_PROPERTY_PHYSICAL_DEMAND = "physicalDemand";
     public static final String JSON_PROPERTY_PREPARATION_NOTES = "preparationNotes";
     public static final String JSON_PROPERTY_CONTRIBUTIONS = "contributions";
+    public static final String JSON_PROPERTY_REJECTION_REASON = "rejectionReason";
+    public static final String JSON_PROPERTY_MODERATION_TIER = "moderationTier";
+    public static final String JSON_PROPERTY_ESCALATION_DEADLINE_AT = "escalationDeadlineAt";
+    public static final String JSON_PROPERTY_ESCALATED_AT = "escalatedAt";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -183,6 +192,27 @@ public class Project {
     @JsonProperty(JSON_PROPERTY_CONTRIBUTIONS)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private List<@Valid ProjectContribution> contributions;
+
+    @Nullable
+    @Size(max = 1000, message = "Rejection reason must be at most 1000 characters.")
+    @JsonProperty(JSON_PROPERTY_REJECTION_REASON)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String rejectionReason;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_MODERATION_TIER)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private ModerationTier moderationTier;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_ESCALATION_DEADLINE_AT)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private ZonedDateTime escalationDeadlineAt;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_ESCALATED_AT)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private ZonedDateTime escalatedAt;
 
     public Project() {
     }
@@ -730,6 +760,110 @@ public class Project {
         return this;
     }
 
+    /**
+     * @return the rejectionReason property value
+     */
+    public String getRejectionReason() {
+        return rejectionReason;
+    }
+
+    /**
+     * Set the rejectionReason property value
+     *
+     * @param rejectionReason property value to set
+     */
+    public void setRejectionReason(String rejectionReason) {
+        this.rejectionReason = rejectionReason;
+    }
+
+    /**
+     * Set rejectionReason in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project rejectionReason(String rejectionReason) {
+        this.rejectionReason = rejectionReason;
+        return this;
+    }
+
+    /**
+     * @return the moderationTier property value
+     */
+    public ModerationTier getModerationTier() {
+        return moderationTier;
+    }
+
+    /**
+     * Set the moderationTier property value
+     *
+     * @param moderationTier property value to set
+     */
+    public void setModerationTier(ModerationTier moderationTier) {
+        this.moderationTier = moderationTier;
+    }
+
+    /**
+     * Set moderationTier in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project moderationTier(ModerationTier moderationTier) {
+        this.moderationTier = moderationTier;
+        return this;
+    }
+
+    /**
+     * @return the escalationDeadlineAt property value
+     */
+    public ZonedDateTime getEscalationDeadlineAt() {
+        return escalationDeadlineAt;
+    }
+
+    /**
+     * Set the escalationDeadlineAt property value
+     *
+     * @param escalationDeadlineAt property value to set
+     */
+    public void setEscalationDeadlineAt(ZonedDateTime escalationDeadlineAt) {
+        this.escalationDeadlineAt = escalationDeadlineAt;
+    }
+
+    /**
+     * Set escalationDeadlineAt in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project escalationDeadlineAt(ZonedDateTime escalationDeadlineAt) {
+        this.escalationDeadlineAt = escalationDeadlineAt;
+        return this;
+    }
+
+    /**
+     * @return the escalatedAt property value
+     */
+    public ZonedDateTime getEscalatedAt() {
+        return escalatedAt;
+    }
+
+    /**
+     * Set the escalatedAt property value
+     *
+     * @param escalatedAt property value to set
+     */
+    public void setEscalatedAt(ZonedDateTime escalatedAt) {
+        this.escalatedAt = escalatedAt;
+    }
+
+    /**
+     * Set escalatedAt in a chainable fashion.
+     *
+     * @return The same instance of Project for chaining.
+     */
+    public Project escalatedAt(ZonedDateTime escalatedAt) {
+        this.escalatedAt = escalatedAt;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -757,12 +891,16 @@ public class Project {
             && Objects.equals(this.maxGroupSize, project.maxGroupSize)
             && Objects.equals(this.physicalDemand, project.physicalDemand)
             && Objects.equals(this.preparationNotes, project.preparationNotes)
-            && Objects.equals(this.contributions, project.contributions);
+            && Objects.equals(this.contributions, project.contributions)
+            && Objects.equals(this.rejectionReason, project.rejectionReason)
+            && Objects.equals(this.moderationTier, project.moderationTier)
+            && Objects.equals(this.escalationDeadlineAt, project.escalationDeadlineAt)
+            && Objects.equals(this.escalatedAt, project.escalatedAt);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, organization, title, description, projectType, status, createdAt, managingRegion, deletedAt, deletedBy, locations, boundaries, imageUrl, slug, minAge, maxGroupSize, physicalDemand, preparationNotes, contributions);
+        return Objects.hash(id, organization, title, description, projectType, status, createdAt, managingRegion, deletedAt, deletedBy, locations, boundaries, imageUrl, slug, minAge, maxGroupSize, physicalDemand, preparationNotes, contributions, rejectionReason, moderationTier, escalationDeadlineAt, escalatedAt);
     }
 
     @Override
@@ -786,7 +924,11 @@ public class Project {
             + "maxGroupSize: " + getMaxGroupSize() + ", "
             + "physicalDemand: " + getPhysicalDemand() + ", "
             + "preparationNotes: " + getPreparationNotes() + ", "
-            + "contributions: " + getContributions()
+            + "contributions: " + getContributions() + ", "
+            + "rejectionReason: " + getRejectionReason() + ", "
+            + "moderationTier: " + getModerationTier() + ", "
+            + "escalationDeadlineAt: " + getEscalationDeadlineAt() + ", "
+            + "escalatedAt: " + getEscalatedAt()
             + ")";
     }
 

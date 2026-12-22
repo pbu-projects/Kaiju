@@ -107,3 +107,16 @@ kaiju:
       window-seconds: ${KAIJU_SIGNUP_RATE_LIMIT_WINDOW_SECONDS:60}
       trust-forwarded-headers: ${KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS:false}
       trusted-proxy-count: ${KAIJU_SIGNUP_RATE_LIMIT_TRUSTED_PROXY_COUNT:1}
+  moderation:
+    scheduler-enabled: ${KAIJU_MODERATION_SCHEDULER_ENABLED:true}
+    tier1-window: ${KAIJU_MODERATION_TIER1_WINDOW:48h}
+    tier2-window: ${KAIJU_MODERATION_TIER2_WINDOW:48h}
+    escalation-poll-interval: ${KAIJU_MODERATION_ESCALATION_POLL_INTERVAL:1h}
+    escalation-batch-size: ${KAIJU_MODERATION_ESCALATION_BATCH_SIZE:100}
+    escalation-max-batches: ${KAIJU_MODERATION_ESCALATION_MAX_BATCHES:20}
+    contact-rate-limit:
+      enabled: ${KAIJU_MODERATION_CONTACT_RATE_LIMIT_ENABLED:true}
+      max-requests: ${KAIJU_MODERATION_CONTACT_RATE_LIMIT_MAX_REQUESTS:60}
+      window-seconds: ${KAIJU_MODERATION_CONTACT_RATE_LIMIT_WINDOW_SECONDS:60}
+      trust-forwarded-headers: ${KAIJU_MODERATION_CONTACT_RATE_LIMIT_TRUST_FORWARDED_HEADERS:false}
+      trusted-proxy-count: ${KAIJU_MODERATION_CONTACT_RATE_LIMIT_TRUSTED_PROXY_COUNT:1}

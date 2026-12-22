@@ -15,6 +15,7 @@ import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.notification.NotificationService
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationRepository
@@ -49,6 +50,9 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
 
     @Inject
     ProjectService projectService
+
+    @Inject
+    ModerationService moderationService
 
     @Inject
     OrganizationService organizationService
@@ -191,7 +195,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 .persist()
 
         when: "approving the project"
-        def approved = projectService.approveProject(pendingProject.id(), admin.id())
+        def approved = moderationService.approveProject(pendingProject.id(), admin.id())
 
         then: "status is updated to ACTIVE"
         approved.status() == ProjectStatus.ACTIVE
@@ -209,7 +213,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 .persist()
 
         when: "rejecting the project"
-        def rejected = projectService.rejectProject(pendingProject.id(), admin.id())
+        def rejected = moderationService.rejectProject(pendingProject.id(), "Missing details", admin.id())
 
         then: "status is updated to REJECTED"
         rejected.status() == ProjectStatus.REJECTED
@@ -221,7 +225,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         def org = dataBuilder.organization().withName("Unverified Org").unverified().persist()
 
         when: "updating verification status"
-        def updated = organizationService.updateVerificationStatus(org.id(), VerificationStatus.REVOKED, "Failed audit", admin.id())
+        def updated = moderationService.updateOrganizationVerificationStatus(org.id(), VerificationStatus.REVOKED, "Failed audit", admin.id())
 
         then: "status is updated and audit record created"
         updated.verificationStatus() == VerificationStatus.REVOKED
@@ -292,6 +296,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 unitAccessService,
                 mockAudit,
                 notificationService,
+                moderationService,
                 mockTxOps
         )
 
@@ -480,7 +485,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         }
 
         when: "rejecting the project"
-        projectService.rejectProject(projectId, ctx.admin.id())
+        moderationService.rejectProject(projectId, "Missing details", ctx.admin.id())
 
         then: "the expected HTTP error is thrown"
         HttpStatusException ex = thrown()

@@ -21,7 +21,7 @@ Plain-language definitions of domain words used in Kaiju's code and docs. For ta
 
 ## Projects, Shifts & Sign-Ups
 
-- **Project (`Project`):** A volunteer effort owned by an organization and optionally overseen by a managing administrative region. Projects use soft deletes (`deletedAt`, `deletedBy`), meaning they are marked as deleted instead of removed so history stays, and track a `ProjectStatus`: `DRAFT`, `PENDING`, `PENDING_UPDATE`, `ACTIVE`, `FLAGGED`, or `REJECTED`.
+- **Project (`Project`):** A volunteer effort owned by an organization and optionally overseen by a managing administrative region. Projects use soft deletes (`deletedAt`, `deletedBy`), meaning they are marked as deleted instead of removed so history stays, and track a `ProjectStatus` (`DRAFT`, `PENDING`, `PENDING_UPDATE`, `ACTIVE`, `FLAGGED`, or `REJECTED`), an optional `rejectionReason`, and a `ModerationTier` (`TIER_1`, `TIER_2`, or `HQ`) with escalation timestamps (`escalationDeadlineAt`, `escalatedAt`) while waiting for review.
 - **Project Type (`ProjectType`):** Sets how a project handles places and schedules (see [Project Discriminator](../database/Project_Discriminator.md)):
   - `STANDARD`: Scheduled tasks at exact locations using shifts and sign-ups.
   - `OPEN_DOOR`: Flexible drop-in or donation opportunities at exact locations without shifts.

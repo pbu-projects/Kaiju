@@ -40,6 +40,7 @@ Holds the main details for a volunteer project, whether it happens at one addres
 
 - Uses a `project_type` [discriminator] (`STANDARD`, `OPEN_DOOR`, `REGIONAL`) so we do not need separate tables for each kind of project.
 - Uses soft deletes (`deleted_at`, `deleted_by`) so deleted projects are hidden from normal reads while keeping their history.
+- Tracks review routing and escalation with `moderation_tier` (`TIER_1`, `TIER_2`, `HQ`), `escalation_deadline_at`, `escalated_at`, and `rejection_reason`, plus a partial index (`idx_projects_moderation_escalation_due`) for overdue pending items.
 - **Reading**: [Single Table Inheritance Pattern]
 
 ### `project_locations` Join Table
@@ -76,7 +77,7 @@ Holds app profiles and roles (`GLOBAL_ADMIN`, `REGION_DIRECTOR`, `REGION_AGENT`,
 
 Three audit tables track changes so moderators and admins can see what happened and when:
 
-- **`project_audit_logs`**: Records `CREATED`, `APPROVED`, `REJECTED`, and `EDITED` actions by `actor_id` (kept for soft-deleted projects).
+- **`project_audit_logs`**: Records `CREATED`, `APPROVED`, `REJECTED`, and `EDITED` actions by `actor_id` with an optional `reason` (kept for soft-deleted projects).
 - **`organization_audit_logs`**: Records `previous_status`, `new_status`, and `reason` by `actor_id`.
 - **`administrative_region_audit_logs`**: Records `CREATE`, `UPDATE`, `DELETE`, and `BOUNDARY_INGEST` actions with `JSONB` metadata, and keeps rows even if the region is deleted.
 - **Reading**: [Event Sourcing & Audit Logs]

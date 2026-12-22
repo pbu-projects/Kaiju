@@ -167,6 +167,9 @@ public class ProjectAccessService {
         if (requestedRegionId != null) {
             return assignManagingRegion(actor, effectiveOrgId, requestedRegionId);
         }
+        if (existing.status() == ProjectStatus.PENDING || existing.status() == ProjectStatus.PENDING_UPDATE) {
+            return existing.managingRegion();
+        }
         unassignManagingRegion(actor, effectiveOrgId, existingRegionId);
         return null;
     }
@@ -195,6 +198,10 @@ public class ProjectAccessService {
 
     public void authorizeProjectLocationUpdate(@NonNull User actor, @NonNull Project candidate) {
         authorizationService.authorizeProjectLocationUpdate(actor, candidate);
+    }
+
+    public boolean areAllLocationsInRegion(@NonNull Project candidate, @NonNull UUID regionId) {
+        return authorizationService.areAllLocationsInRegion(candidate, regionId);
     }
 
     public void validateLocationsInRegion(
@@ -234,10 +241,5 @@ public class ProjectAccessService {
             return ProjectStatus.PENDING;
         }
         return existing.status();
-    }
-
-    @NonNull
-    public User authorizeRegionalAdminApproval(@NonNull UUID actorUserId, @NonNull UUID projectId) {
-        return authorizationService.authorizeRegionalAdminApproval(actorUserId, projectId);
     }
 }

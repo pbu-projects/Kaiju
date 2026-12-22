@@ -12,6 +12,7 @@ import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.shared.RateLimitError
 import lol.pbu.kaiju.shift.Shift
 
 import java.time.OffsetDateTime

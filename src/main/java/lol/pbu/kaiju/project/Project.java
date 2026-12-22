@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.project;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.micronaut.core.annotation.Creator;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
 import io.micronaut.data.annotation.MappedEntity;
@@ -15,10 +16,12 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.boundary.Boundary;
 import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.moderation.ModerationTier;
 import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
+import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
@@ -104,8 +107,29 @@ public record Project(
         @Relation(value = ONE_TO_MANY, mappedBy = "project")
         @Nullable
         @JsonInclude(NON_NULL)
-        List<ProjectContribution> contributions
+        List<ProjectContribution> contributions,
+
+        @Nullable
+        @JsonInclude(NON_NULL)
+        @Size(max = 1000, message = "Rejection reason must be at most 1000 characters.")
+        String rejectionReason,
+
+        @Nullable
+        @JsonInclude(NON_NULL)
+        ModerationTier moderationTier,
+
+        @Nullable
+        @JsonInclude(NON_NULL)
+        OffsetDateTime escalationDeadlineAt,
+
+        @Nullable
+        @JsonInclude(NON_NULL)
+        OffsetDateTime escalatedAt
 ) {
+    @Creator
+    public Project {
+    }
+
     public Project(
             UUID id,
             Organization organization,
@@ -136,6 +160,59 @@ public record Project(
                 null,
                 null,
                 null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    @SuppressWarnings("java:S107")
+    public Project(
+            UUID id,
+            Organization organization,
+            @Nullable AdministrativeRegion managingRegion,
+            String title,
+            String description,
+            ProjectType projectType,
+            ProjectStatus status,
+            OffsetDateTime createdAt,
+            @Nullable OffsetDateTime deletedAt,
+            @Nullable User deletedBy,
+            @Nullable List<Location> locations,
+            @Nullable List<Boundary> boundaries,
+            @Nullable String imageUrl,
+            @Nullable String slug,
+            @Nullable Integer minAge,
+            @Nullable Integer maxGroupSize,
+            @Nullable PhysicalDemand physicalDemand,
+            @Nullable String preparationNotes,
+            @Nullable List<ProjectContribution> contributions
+    ) {
+        this(
+                id,
+                organization,
+                managingRegion,
+                title,
+                description,
+                projectType,
+                status,
+                createdAt,
+                deletedAt,
+                deletedBy,
+                locations,
+                boundaries,
+                imageUrl,
+                slug,
+                minAge,
+                maxGroupSize,
+                physicalDemand,
+                preparationNotes,
+                contributions,
                 null,
                 null,
                 null,
@@ -176,6 +253,7 @@ public record Project(
         );
     }
 
+    @SuppressWarnings("java:S107")
     public static Project forCreation(
             @Nullable Organization organization,
             @Nullable AdministrativeRegion managingRegion,
@@ -212,7 +290,11 @@ public record Project(
                 maxGroupSize,
                 physicalDemand,
                 Text.normalize(preparationNotes),
-                contributions
+                contributions,
+                null,
+                null,
+                null,
+                null
         );
     }
 
@@ -245,6 +327,7 @@ public record Project(
         );
     }
 
+    @SuppressWarnings("java:S107")
     public static Project forUpdate(
             @NotNull UUID id,
             @Nullable Organization organization,
@@ -281,7 +364,11 @@ public record Project(
                 maxGroupSize,
                 physicalDemand,
                 Text.normalize(preparationNotes),
-                contributions
+                contributions,
+                null,
+                null,
+                null,
+                null
         );
     }
 
@@ -311,7 +398,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -335,7 +426,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -359,7 +454,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -383,7 +482,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -407,7 +510,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -431,7 +538,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -455,7 +566,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                newContributions
+                newContributions,
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -479,6 +594,7 @@ public record Project(
         );
     }
 
+    @SuppressWarnings("java:S107")
     public Project withCreationDetails(
             @NotNull Organization newOrganization,
             @Nullable AdministrativeRegion newManagingRegion,
@@ -508,7 +624,11 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 Text.normalize(this.preparationNotes()),
-                newContributions
+                newContributions,
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -532,6 +652,7 @@ public record Project(
         );
     }
 
+    @SuppressWarnings("java:S107")
     public Project withUpdatedDetails(
             @Nullable Organization newOrganization,
             @Nullable AdministrativeRegion newManagingRegion,
@@ -561,7 +682,11 @@ public record Project(
                 source.maxGroupSize(),
                 source.physicalDemand(),
                 Text.normalize(source.preparationNotes()),
-                newContributions
+                newContributions,
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
         );
     }
 
@@ -585,7 +710,101 @@ public record Project(
                 this.maxGroupSize(),
                 this.physicalDemand(),
                 this.preparationNotes(),
-                this.contributions()
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
+        );
+    }
+
+    public Project withModerationState(
+            @Nullable AdministrativeRegion newManagingRegion,
+            @Nullable String newRejectionReason,
+            @Nullable ModerationTier newModerationTier,
+            @Nullable OffsetDateTime newEscalationDeadlineAt,
+            @Nullable OffsetDateTime newEscalatedAt
+    ) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                newManagingRegion,
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions(),
+                newRejectionReason,
+                newModerationTier,
+                newEscalationDeadlineAt,
+                newEscalatedAt
+        );
+    }
+
+    public Project withApproved() {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                ProjectStatus.ACTIVE,
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions(),
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    public Project withRejected(@NonNull String reason) {
+        return new Project(
+                this.id(),
+                this.organization(),
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                ProjectStatus.REJECTED,
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions(),
+                reason,
+                null,
+                null,
+                null
         );
     }
 }

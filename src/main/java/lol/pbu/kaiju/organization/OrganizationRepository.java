@@ -13,12 +13,16 @@ import lol.pbu.kaiju.converter.JtsPointConverter;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 
 @JdbcRepository(dialect = POSTGRES)
 public interface OrganizationRepository extends PageableRepository<Organization, UUID> {
+    @Query("SELECT id FROM organizations WHERE id = :id FOR UPDATE")
+    Optional<UUID> lockByIdForUpdate(@NonNull UUID id);
+
     @NonNull
     CursoredPage<Organization> findAll(@NonNull CursoredPageable pageable);
 

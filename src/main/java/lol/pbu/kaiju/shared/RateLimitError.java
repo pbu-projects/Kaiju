@@ -1,4 +1,4 @@
-package lol.pbu.kaiju.signup;
+package lol.pbu.kaiju.shared;
 
 import io.micronaut.serde.annotation.Serdeable;
 

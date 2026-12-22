@@ -147,8 +147,13 @@ public interface PermissionQueryRepository extends GenericRepository<User, UUID>
 
     @Query("""
         SELECT EXISTS (
-            SELECT 1 FROM region_users 
-            WHERE user_id = :userId AND region_id = :regionId AND role = 'REGION_DIRECTOR'
+            SELECT 1 FROM region_users ru
+            JOIN users u ON u.id = ru.user_id
+            WHERE ru.user_id = :userId
+              AND ru.region_id = :regionId
+              AND ru.role = 'REGION_DIRECTOR'
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
         )
     """)
     boolean isRegionDirector(UUID userId, UUID regionId);
@@ -177,7 +182,10 @@ public interface PermissionQueryRepository extends GenericRepository<User, UUID>
         SELECT EXISTS (
             SELECT 1 FROM projects p
             JOIN region_users ru ON ru.user_id = :regionalAdminId AND ru.role = 'REGION_DIRECTOR'
+            JOIN users u ON u.id = ru.user_id
             WHERE p.id = :projectId
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
               AND (
                   (p.managing_region_id IS NOT NULL AND ru.region_id = p.managing_region_id)
                   OR (

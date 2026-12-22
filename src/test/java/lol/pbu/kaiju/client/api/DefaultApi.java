@@ -20,10 +20,12 @@ import lol.pbu.kaiju.client.model.AdministrativeRegionAuditLog;
 import lol.pbu.kaiju.client.model.Boundary;
 import lol.pbu.kaiju.client.model.CancelSignupRequest;
 import lol.pbu.kaiju.client.model.ClaimSignupsResult;
+import lol.pbu.kaiju.client.model.ContactRoute;
 import lol.pbu.kaiju.client.model.ContributionType;
 import lol.pbu.kaiju.client.model.CreateAdministrativeRegionRequest;
 import lol.pbu.kaiju.client.model.CreateBoundaryRequest;
 import lol.pbu.kaiju.client.model.CreateLocationRequest;
+import lol.pbu.kaiju.client.model.CreateOrganizationEndorsementRequest;
 import lol.pbu.kaiju.client.model.CreateOrganizationRequest;
 import lol.pbu.kaiju.client.model.CreateOrganizationUserRequest;
 import lol.pbu.kaiju.client.model.CreateProjectRequest;
@@ -56,6 +58,7 @@ import lol.pbu.kaiju.client.model.ManageSignupRequest;
 import lol.pbu.kaiju.client.model.ManagedSignupView;
 import lol.pbu.kaiju.client.model.Organization;
 import lol.pbu.kaiju.client.model.OrganizationAuditLog;
+import lol.pbu.kaiju.client.model.OrganizationEndorsement;
 import lol.pbu.kaiju.client.model.OrganizationUser;
 import lol.pbu.kaiju.client.model.PageOrganization;
 import lol.pbu.kaiju.client.model.PagePersonalPlanView;
@@ -69,20 +72,28 @@ import lol.pbu.kaiju.client.model.ProjectAuditLog;
 import lol.pbu.kaiju.client.model.ProjectDetailView;
 import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.ProjectSearchSort;
+import lol.pbu.kaiju.client.model.RegionCoordinateResolution;
+import lol.pbu.kaiju.client.model.RegionSpecialist;
 import lol.pbu.kaiju.client.model.RegionUser;
+import lol.pbu.kaiju.client.model.RejectProjectRequest;
 import lol.pbu.kaiju.client.model.ResendManagementLinkRequest;
 import lol.pbu.kaiju.client.model.ResendManagementLinkResponse;
 import lol.pbu.kaiju.client.model.Shift;
+import lol.pbu.kaiju.client.model.ShiftRosterEntryView;
 import lol.pbu.kaiju.client.model.ShiftSignupView;
 import lol.pbu.kaiju.client.model.ShiftSlotView;
 import lol.pbu.kaiju.client.model.ShiftView;
+import lol.pbu.kaiju.client.model.SignupStatus;
 import lol.pbu.kaiju.client.model.Tag;
+import lol.pbu.kaiju.client.model.TransferLeadOrgAdminRequest;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.UpdateAdministrativeRegionRequest;
 import lol.pbu.kaiju.client.model.UpdateBoundaryRequest;
 import lol.pbu.kaiju.client.model.UpdateLocationRequest;
+import lol.pbu.kaiju.client.model.UpdateOrganizationEndorsementRequest;
 import lol.pbu.kaiju.client.model.UpdateOrganizationRequest;
 import lol.pbu.kaiju.client.model.UpdateOrganizationUserRequest;
+import lol.pbu.kaiju.client.model.UpdateOrganizationVerificationRequest;
 import lol.pbu.kaiju.client.model.UpdateProjectRequest;
 import lol.pbu.kaiju.client.model.UpdateRegionUserRequest;
 import lol.pbu.kaiju.client.model.UpdateShiftRequest;
@@ -205,8 +216,8 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Adds a new time slot inside an active shift.}
-     * Adds a new time slot inside an active shift. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist.
+     * {@summary Adds a new time slot inside a shift on a draft, pending, or active project.}
+     * Adds a new time slot inside a shift on a draft, pending, or active project. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist.
      *
      * @param id the shift ID (required)
      * @param createShiftSlotRequest the new slot details (required)
@@ -314,6 +325,22 @@ public interface DefaultApi {
     );
 
     /**
+     * decideEndorsement
+     *
+     * @param id (required)
+     * @param endorsementId (required)
+     * @param updateOrganizationEndorsementRequest (required)
+     *
+     * @return decideEndorsement 200 response (status code 200)
+     */
+    @Put("/organizations/{id}/endorsements/{endorsementId}")
+    OrganizationEndorsement decideEndorsement(
+        @PathVariable("id") @NotNull UUID id,
+        @PathVariable("endorsementId") @NotNull UUID endorsementId,
+        @Body @NotNull @Valid UpdateOrganizationEndorsementRequest updateOrganizationEndorsementRequest
+    );
+
+    /**
      * {@summary Deletes an administrative region by its unique identifier.}
      * Deletes an administrative region by its unique identifier. Restricted to platform administrators.
      *
@@ -408,7 +435,7 @@ public interface DefaultApi {
 
     /**
      * {@summary Deletes a time slot from a shift when it has no active volunteer signups.}
-     * Deletes a time slot from a shift when it has no active volunteer signups. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist. Throws 409 CONFLICT if volunteers are currently signed up for the slot.
+     * Deletes a time slot from a shift when it has no active volunteer signups. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist. Throws 409 CONFLICT if volunteers are currently signed up for the slot.
      *
      * @param id the shift ID (required)
      * @param slotId the slot ID to delete (required)
@@ -439,6 +466,19 @@ public interface DefaultApi {
     @Delete("/users/{id}")
     void deleteUser(
         @PathVariable("id") @NotNull UUID id
+    );
+
+    /**
+     * {@summary Finds a state or territory region by two-letter code or name.}
+     * Finds a state or territory region by two-letter code or name.
+     *
+     * @param state two-letter code, full name, or prefix (required)
+     *
+     * @return the matching state region, or empty if not found (status code 200)
+     */
+    @Get("/administrative-regions/states/{state}")
+    AdministrativeRegion findState(
+        @PathVariable("state") @NotNull String state
     );
 
     /**
@@ -520,12 +560,52 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Lists cities, optionally filtered by state and county.}
+     * Lists cities, optionally filtered by state and county.
+     *
+     * @param state optional state code or name filter (optional)
+     * @param county optional county name filter (optional)
+     *
+     * @return list of matching city regions (status code 200)
+     */
+    @Get("/administrative-regions/cities")
+    List<@Valid AdministrativeRegion> getCities(
+        @QueryValue("state") @Nullable String state,
+        @QueryValue("county") @Nullable String county
+    );
+
+    /**
+     * {@summary Lists counties, optionally filtered by state code or name.}
+     * Lists counties, optionally filtered by state code or name.
+     *
+     * @param state optional two-letter code or state name filter (optional)
+     *
+     * @return list of matching county regions (status code 200)
+     */
+    @Get("/administrative-regions/counties")
+    List<@Valid AdministrativeRegion> getCounties(
+        @QueryValue("state") @Nullable String state
+    );
+
+    /**
      * getCurrentUser
      *
      * @return getCurrentUser 200 response (status code 200)
      */
     @Get("/users/me")
     User getCurrentUser();
+
+    /**
+     * getEndorsements
+     *
+     * @param id (required)
+     *
+     * @return getEndorsements 200 response (status code 200)
+     */
+    @Get("/organizations/{id}/endorsements")
+    List<@Valid OrganizationEndorsement> getEndorsements(
+        @PathVariable("id") @NotNull UUID id
+    );
 
     /**
      * getLocation
@@ -567,6 +647,23 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Finds active regional specialists nearest to the given coordinates.}
+     * Finds active regional specialists nearest to the given coordinates. Covering regions are ranked ahead of nearby regions outside the point.
+     *
+     * @param lat latitude in degrees (-90 to 90) (required)
+     * @param lon longitude in degrees (-180 to 180) (required)
+     * @param limit maximum number of specialists to return (1 to 50) (optional, default to 10)
+     *
+     * @return ordered list of active regional specialists (status code 200)
+     */
+    @Get("/administrative-regions/specialists/nearest")
+    List<@Valid RegionSpecialist> getNearestSpecialists(
+        @QueryValue("lat") @NotNull @DecimalMin("-90") @DecimalMax("90") Double lat,
+        @QueryValue("lon") @NotNull @DecimalMin("-180") @DecimalMax("180") Double lon,
+        @QueryValue(value = "limit", defaultValue = "10") @Nullable @Min(1) @Max(50) Integer limit
+    );
+
+    /**
      * getOrganization
      *
      * @param id (required)
@@ -600,6 +697,18 @@ public interface DefaultApi {
     @Get("/organization-audit-logs")
     CursoredPageOrganizationAuditLog getOrganizationAuditLogs(
         @QueryValue("pageable") @Nullable @Valid CursoredPageable pageable
+    );
+
+    /**
+     * getOrganizationMembers
+     *
+     * @param id (required)
+     *
+     * @return getOrganizationMembers 200 response (status code 200)
+     */
+    @Get("/organizations/{id}/members")
+    List<@Valid OrganizationUser> getOrganizationMembers(
+        @PathVariable("id") @NotNull UUID id
     );
 
     /**
@@ -751,6 +860,19 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Lists all assigned members of an administrative region.}
+     * Lists all assigned members of an administrative region. Restricted to platform admins and directors of the target region.
+     *
+     * @param id the unique UUID of the administrative region (required)
+     *
+     * @return list of assigned region users (status code 200)
+     */
+    @Get("/administrative-regions/{id}/members")
+    List<@Valid RegionUser> getRegionMembers(
+        @PathVariable("id") @NotNull UUID id
+    );
+
+    /**
      * {@summary Retrieves a specific region-user association by composite identifier.}
      * Retrieves a specific region-user association by composite identifier.
      *
@@ -804,6 +926,21 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Lists volunteer and guest signups for a shift, optionally filtered by status.}
+     * Lists volunteer and guest signups for a shift, optionally filtered by status. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 401 UNAUTHORIZED if the caller is not signed in. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist or belongs to a soft-deleted project.
+     *
+     * @param id the shift ID (required)
+     * @param status optional signup status filter (optional)
+     *
+     * @return the matching roster entries in signup order (status code 200)
+     */
+    @Get("/shifts/{id}/signups")
+    List<@Valid ShiftRosterEntryView> getShiftSignups(
+        @PathVariable("id") @NotNull UUID id,
+        @QueryValue("status") @Nullable SignupStatus status
+    );
+
+    /**
      * {@summary Lists the time slots for a shift in start-time order.}
      * Lists the time slots for a shift in start-time order. Matches the same viewing rules as the shift itself. Throws 403 FORBIDDEN if a signed-in caller cannot view the shift. Throws 404 NOT_FOUND if the shift does not exist or is hidden from the caller.
      *
@@ -829,6 +966,15 @@ public interface DefaultApi {
         @QueryValue("projectId") @Nullable UUID projectId,
         @QueryValue("pageable") @Nullable @Valid CursoredPageable pageable
     );
+
+    /**
+     * {@summary Lists all state and territory regions sorted by name.}
+     * Lists all state and territory regions sorted by name.
+     *
+     * @return list of level-1 administrative regions (status code 200)
+     */
+    @Get("/administrative-regions/states")
+    List<@Valid AdministrativeRegion> getStates();
 
     /**
      * {@summary Retrieves a specific tag by its identifier.}
@@ -911,6 +1057,21 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Endpoint for Regional Admins to reject a project with a required reason.}
+     * Endpoint for Regional Admins to reject a project with a required reason.
+     *
+     * @param id (required)
+     * @param rejectProjectRequest (required)
+     *
+     * @return rejectProject 200 response (status code 200)
+     */
+    @Post("/projects/{id}/reject")
+    Project rejectProject(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid RejectProjectRequest rejectProjectRequest
+    );
+
+    /**
      * {@summary Removes a saved project for the signed-in user.}
      * Removes a saved project for the signed-in user.
      *
@@ -921,6 +1082,35 @@ public interface DefaultApi {
     @Delete("/users/me/saved-projects/{projectId}")
     HttpResponse<Void> removeSavedProject(
         @PathVariable("projectId") @NotNull UUID projectId
+    );
+
+    /**
+     * {@summary Removes a volunteer or guest signup from a shift by marking it cancelled and freeing its booked spots.}
+     * Removes a volunteer or guest signup from a shift by marking it cancelled and freeing its booked spots. Calling this again on an already cancelled signup returns the cancelled entry without error. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 401 UNAUTHORIZED if the caller is not signed in. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or signup does not exist. Throws 409 CONFLICT if the signup status cannot be cancelled.
+     *
+     * @param id the shift ID (required)
+     * @param signupId the signup ID to remove (required)
+     *
+     * @return the updated roster entry (status code 200)
+     */
+    @Delete("/shifts/{id}/signups/{signupId}")
+    ShiftRosterEntryView removeShiftSignup(
+        @PathVariable("id") @NotNull UUID id,
+        @PathVariable("signupId") @NotNull UUID signupId
+    );
+
+    /**
+     * requestEndorsement
+     *
+     * @param id (required)
+     * @param createOrganizationEndorsementRequest (required)
+     *
+     * @return requestEndorsement 200 response (status code 200)
+     */
+    @Post("/organizations/{id}/endorsement-requests")
+    OrganizationEndorsement requestEndorsement(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid CreateOrganizationEndorsementRequest createOrganizationEndorsementRequest
     );
 
     /**
@@ -936,6 +1126,36 @@ public interface DefaultApi {
     HttpResponse<@Valid ResendManagementLinkResponse> resendManagementLink(
         @PathVariable("id") @NotNull UUID id,
         @Body @NotNull @Valid ResendManagementLinkRequest resendManagementLinkRequest
+    );
+
+    /**
+     * {@summary Resolves latitude and longitude coordinates to state, county, city, and timezone names.}
+     * Resolves latitude and longitude coordinates to state, county, city, and timezone names.
+     *
+     * @param lat latitude in degrees (-90 to 90) (required)
+     * @param lon longitude in degrees (-180 to 180) (required)
+     *
+     * @return the resolved region details, or empty if no region covers the point (status code 200)
+     */
+    @Get("/administrative-regions/resolve")
+    RegionCoordinateResolution resolveCoordinates(
+        @QueryValue("lat") @NotNull @DecimalMin("-90") @DecimalMax("90") Double lat,
+        @QueryValue("lon") @NotNull @DecimalMin("-180") @DecimalMax("180") Double lon
+    );
+
+    /**
+     * {@summary Routes a visitor or organizer question to the nearest active regional specialist or HQ.}
+     * Routes a visitor or organizer question to the nearest active regional specialist or HQ.
+     *
+     * @param lat optional latitude in degrees (-90 to 90) (optional)
+     * @param lon optional longitude in degrees (-180 to 180) (optional)
+     *
+     * @return the routing target and matched region metadata without personal specialist identifiers (status code 200)
+     */
+    @Get("/contact")
+    ContactRoute routeContact(
+        @QueryValue("lat") @Nullable @DecimalMin("-90") @DecimalMax("90") Double lat,
+        @QueryValue("lon") @Nullable @DecimalMin("-180") @DecimalMax("180") Double lon
     );
 
     /**
@@ -1110,6 +1330,20 @@ public interface DefaultApi {
     UsSyncResult syncUsStates();
 
     /**
+     * transferLeadOrgAdmin
+     *
+     * @param id (required)
+     * @param transferLeadOrgAdminRequest (required)
+     *
+     * @return transferLeadOrgAdmin 200 response (status code 200)
+     */
+    @Post("/organizations/{id}/lead-admin/transfer")
+    OrganizationUser transferLeadOrgAdmin(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid TransferLeadOrgAdminRequest transferLeadOrgAdminRequest
+    );
+
+    /**
      * {@summary Updates an existing administrative region by ID.}
      * Updates an existing administrative region by ID. Restricted to platform administrators.
      *
@@ -1219,7 +1453,7 @@ public interface DefaultApi {
 
     /**
      * {@summary Updates an existing shift by its ID after validating that it exists.}
-     * Updates an existing shift by its ID after validating that it exists. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 403 FORBIDDEN if the caller is not allowed to manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist.
+     * Updates an existing shift by its ID after validating that it exists. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project is not DRAFT, PENDING, or ACTIVE, the shift times, location, or timezone are invalid, or existing appointment slots fall outside the updated time window. Throws 403 FORBIDDEN if the caller is not allowed to manage shifts for the project. Throws 404 NOT_FOUND if the shift does not exist. Throws 409 CONFLICT if the new capacity is lower than active booked spots.
      *
      * @param id the ID of the shift to update (required)
      * @param updateShiftRequest the updated shift details (required)
@@ -1234,7 +1468,7 @@ public interface DefaultApi {
 
     /**
      * {@summary Updates an existing time slot on a shift.}
-     * Updates an existing time slot on a shift. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not active. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist.
+     * Updates an existing time slot on a shift. Allows system admins, organization managers or admins, regional admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are invalid or the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the shift or slot does not exist. Throws 409 CONFLICT if the new capacity is lower than active booked spots.
      *
      * @param id the shift ID (required)
      * @param slotId the slot ID to update (required)
@@ -1292,5 +1526,19 @@ public interface DefaultApi {
     User updateUserRole(
         @PathVariable("id") @NotNull UUID id,
         @Body @NotNull @Valid UpdateUserRoleRequest updateUserRoleRequest
+    );
+
+    /**
+     * updateVerificationStatus
+     *
+     * @param id (required)
+     * @param updateOrganizationVerificationRequest (required)
+     *
+     * @return updateVerificationStatus 200 response (status code 200)
+     */
+    @Put("/organizations/{id}/verification")
+    Organization updateVerificationStatus(
+        @PathVariable("id") @NotNull UUID id,
+        @Body @NotNull @Valid UpdateOrganizationVerificationRequest updateOrganizationVerificationRequest
     );
 }

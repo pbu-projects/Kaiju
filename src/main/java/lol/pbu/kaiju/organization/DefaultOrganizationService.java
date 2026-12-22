@@ -7,8 +7,6 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
-import lol.pbu.kaiju.audit.AuditService;
-import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.shared.PublicUrls;
@@ -42,32 +40,6 @@ public class DefaultOrganizationService implements OrganizationService {
     private static final int MAX_LOGO_URL_LENGTH = 500;
     private static final int MAX_SLUG_LENGTH = 120;
 
-    private static final Map<VerificationStatus, Set<VerificationStatus>> VALID_STATUS_TRANSITIONS = Map.of(
-            VerificationStatus.UNVERIFIED, Set.of(
-                    VerificationStatus.PENDING_REVIEW,
-                    VerificationStatus.VERIFIED,
-                    VerificationStatus.SUSPENDED,
-                    VerificationStatus.REVOKED
-            ),
-            VerificationStatus.PENDING_REVIEW, Set.of(
-                    VerificationStatus.UNVERIFIED,
-                    VerificationStatus.VERIFIED,
-                    VerificationStatus.SUSPENDED,
-                    VerificationStatus.REVOKED
-            ),
-            VerificationStatus.VERIFIED, Set.of(
-                    VerificationStatus.PENDING_REVIEW,
-                    VerificationStatus.SUSPENDED,
-                    VerificationStatus.REVOKED
-            ),
-            VerificationStatus.SUSPENDED, Set.of(
-                    VerificationStatus.PENDING_REVIEW,
-                    VerificationStatus.VERIFIED,
-                    VerificationStatus.REVOKED
-            ),
-            VerificationStatus.REVOKED, Set.of()
-    );
-
     private static final Map<OrganizationEndorsementStatus, Set<OrganizationEndorsementStatus>> VALID_ENDORSEMENT_TRANSITIONS = Map.of(
             OrganizationEndorsementStatus.PENDING, Set.of(
                     OrganizationEndorsementStatus.APPROVED,
@@ -83,25 +55,19 @@ public class DefaultOrganizationService implements OrganizationService {
     private final OrganizationEndorsementRepository organizationEndorsementRepository;
     private final UserRepository userRepository;
     private final AuthorizationService authorizationService;
-    private final AuditService auditService;
-    private final NotificationService notificationService;
 
     public DefaultOrganizationService(
             OrganizationRepository organizationRepository,
             OrganizationUserRepository organizationUserRepository,
             OrganizationEndorsementRepository organizationEndorsementRepository,
             UserRepository userRepository,
-            AuthorizationService authorizationService,
-            AuditService auditService,
-            NotificationService notificationService
+            AuthorizationService authorizationService
     ) {
         this.organizationRepository = organizationRepository;
         this.organizationUserRepository = organizationUserRepository;
         this.organizationEndorsementRepository = organizationEndorsementRepository;
         this.userRepository = userRepository;
         this.authorizationService = authorizationService;
-        this.auditService = auditService;
-        this.notificationService = notificationService;
     }
 
     @Override
@@ -231,43 +197,6 @@ public class DefaultOrganizationService implements OrganizationService {
         if (count == 0) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
         }
-    }
-
-    @Override
-    @Transactional
-    @NonNull
-    public Organization updateVerificationStatus(
-            @NonNull UUID id,
-            @NonNull VerificationStatus newStatus,
-            @Nullable String reason,
-            @NonNull UUID actorUserId
-    ) {
-        User actor = authorizationService.authorizeOrganizationVerification(actorUserId, id);
-
-        Organization existing = organizationRepository.findById(id)
-                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND));
-
-        if (existing.organizationType() == OrganizationType.PERSONAL_WORKSPACE) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Personal workspaces cannot be verified");
-        }
-
-        VerificationStatus currentStatus = existing.verificationStatus() != null
-                ? existing.verificationStatus()
-                : VerificationStatus.UNVERIFIED;
-
-        Set<VerificationStatus> allowedTargets = VALID_STATUS_TRANSITIONS.getOrDefault(currentStatus, Set.of());
-        if (!allowedTargets.contains(newStatus)) {
-            throw new HttpStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invalid verification status transition from " + currentStatus + " to " + newStatus
-            );
-        }
-
-        Organization updated = existing.withVerificationStatus(newStatus);
-        Organization saved = organizationRepository.update(updated);
-        auditService.recordOrganizationAudit(saved, actor, currentStatus.name(), newStatus.name(), reason);
-        notificationService.queueOrgEndorsementNotices(saved, currentStatus, newStatus, reason);
-        return saved;
     }
 
     @Override

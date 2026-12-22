@@ -33,7 +33,7 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
                 .persist()
         def user = dataBuilder.user().asAdmin().persist()
         def log1 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.CREATED, OffsetDateTime.now()))
-        def log2 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.EDITED, OffsetDateTime.now()))
+        def log2 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.REJECTED, "Needs clearer meeting address", OffsetDateTime.now()))
         createdLogId = log1.id()
         createdLogIds = [log1.id(), log2.id()]
     }
@@ -45,18 +45,26 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
 
     /********** READ Tests **********/
 
-    def "READ | should retrieve an existing project audit log by ID"() {
-        given: "an existing project audit log"
-        UUID id = createdLogId
+    def "READ | should retrieve an existing project audit log by ID including optional reason"() {
+        given: "existing project audit logs with and without a reason"
+        UUID idWithoutReason = createdLogIds[0]
+        UUID idWithReason = createdLogIds[1]
 
-        when: "the project audit log is requested by its ID via HTTP GET"
-        def response = client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs/${id}")), ProjectAuditLog)
-        ProjectAuditLog result = response.body()
+        when: "both project audit logs are requested by ID via HTTP GET"
+        def respWithout = client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs/${idWithoutReason}")), ProjectAuditLog)
+        def respWith = client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs/${idWithReason}")), ProjectAuditLog)
+        ProjectAuditLog logWithout = respWithout.body()
+        ProjectAuditLog logWith = respWith.body()
 
-        then: "200 OK is returned with the correct project audit log"
+        then: "200 OK is returned with expected reason values"
         verifyAll {
-            response.status == HttpStatus.OK
-            result.id() == id
+            respWithout.status == HttpStatus.OK
+            logWithout.id() == idWithoutReason
+            logWithout.reason() == null
+            respWith.status == HttpStatus.OK
+            logWith.id() == idWithReason
+            logWith.action() == AuditAction.REJECTED
+            logWith.reason() == "Needs clearer meeting address"
         }
     }
 

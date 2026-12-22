@@ -85,6 +85,25 @@ public class NotificationRecipientRepository {
             ORDER BY email ASC
             """.formatted(VALID_USER_EMAIL_PREDICATE);
 
+    private static final String FIND_REGION_DIRECTOR_EMAILS_SQL = """
+            SELECT DISTINCT BTRIM(u.email) AS email
+            FROM region_users ru
+            JOIN users u ON u.id = ru.user_id
+            WHERE ru.region_id = ?
+              AND ru.role = 'REGION_DIRECTOR'
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+              AND %s
+            ORDER BY email ASC
+            """.formatted(VALID_USER_EMAIL_PREDICATE);
+
+    private static final String FIND_GLOBAL_ADMIN_EMAILS_SQL = """
+            SELECT DISTINCT BTRIM(u.email) AS email
+            FROM users u
+            WHERE u.role = 'GLOBAL_ADMIN'
+              AND %s
+            ORDER BY email ASC
+            """.formatted(VALID_USER_EMAIL_PREDICATE);
+
     private final JdbcOperations jdbcOperations;
 
     public NotificationRecipientRepository(JdbcOperations jdbcOperations) {
@@ -123,6 +142,17 @@ public class NotificationRecipientRepository {
             return List.of();
         }
         return queryEmails(FIND_REGION_REVIEWER_EMAILS_SQL, regionId);
+    }
+
+    public List<String> findRegionDirectorEmails(@Nullable UUID regionId) {
+        if (regionId == null) {
+            return List.of();
+        }
+        return queryEmails(FIND_REGION_DIRECTOR_EMAILS_SQL, regionId);
+    }
+
+    public List<String> findGlobalAdminEmails() {
+        return queryEmails(FIND_GLOBAL_ADMIN_EMAILS_SQL);
     }
 
     private List<String> queryEmails(String sql, UUID... params) {

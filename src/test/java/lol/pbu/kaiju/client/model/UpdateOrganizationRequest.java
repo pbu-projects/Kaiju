@@ -33,6 +33,10 @@ import jakarta.annotation.Generated;
     UpdateOrganizationRequest.JSON_PROPERTY_WEBSITE_URL,
     UpdateOrganizationRequest.JSON_PROPERTY_LOGO_URL,
     UpdateOrganizationRequest.JSON_PROPERTY_PARENT_ID,
+    UpdateOrganizationRequest.JSON_PROPERTY_SLUG,
+    UpdateOrganizationRequest.JSON_PROPERTY_DESCRIPTION,
+    UpdateOrganizationRequest.JSON_PROPERTY_CONTACT_EMAIL,
+    UpdateOrganizationRequest.JSON_PROPERTY_CONTACT_PHONE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -43,6 +47,10 @@ public class UpdateOrganizationRequest {
     public static final String JSON_PROPERTY_WEBSITE_URL = "websiteUrl";
     public static final String JSON_PROPERTY_LOGO_URL = "logoUrl";
     public static final String JSON_PROPERTY_PARENT_ID = "parentId";
+    public static final String JSON_PROPERTY_SLUG = "slug";
+    public static final String JSON_PROPERTY_DESCRIPTION = "description";
+    public static final String JSON_PROPERTY_CONTACT_EMAIL = "contactEmail";
+    public static final String JSON_PROPERTY_CONTACT_PHONE = "contactPhone";
 
     @NotNull
     @Size(min = 1, max = 255, message = "Organization name must be between 1 and 255 characters.")
@@ -71,6 +79,31 @@ public class UpdateOrganizationRequest {
     @JsonProperty(JSON_PROPERTY_PARENT_ID)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private UUID parentId;
+
+    @Nullable
+    @Size(max = 120, message = "Organization slug must be at most 120 characters.")
+    @JsonProperty(JSON_PROPERTY_SLUG)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String slug;
+
+    @Nullable
+    @Size(max = 4000, message = "Organization description must be at most 4000 characters.")
+    @JsonProperty(JSON_PROPERTY_DESCRIPTION)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String description;
+
+    @Nullable
+    @Size(max = 255, message = "Contact email must be at most 255 characters.")
+    @Email(message = "Contact email must be a valid email address.")
+    @JsonProperty(JSON_PROPERTY_CONTACT_EMAIL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String contactEmail;
+
+    @Nullable
+    @Size(max = 50, message = "Contact phone must be at most 50 characters.")
+    @JsonProperty(JSON_PROPERTY_CONTACT_PHONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String contactPhone;
 
     public UpdateOrganizationRequest() {
     }
@@ -210,6 +243,110 @@ public class UpdateOrganizationRequest {
         return this;
     }
 
+    /**
+     * @return the slug property value
+     */
+    public String getSlug() {
+        return slug;
+    }
+
+    /**
+     * Set the slug property value
+     *
+     * @param slug property value to set
+     */
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    /**
+     * Set slug in a chainable fashion.
+     *
+     * @return The same instance of UpdateOrganizationRequest for chaining.
+     */
+    public UpdateOrganizationRequest slug(String slug) {
+        this.slug = slug;
+        return this;
+    }
+
+    /**
+     * @return the description property value
+     */
+    public String getDescription() {
+        return description;
+    }
+
+    /**
+     * Set the description property value
+     *
+     * @param description property value to set
+     */
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    /**
+     * Set description in a chainable fashion.
+     *
+     * @return The same instance of UpdateOrganizationRequest for chaining.
+     */
+    public UpdateOrganizationRequest description(String description) {
+        this.description = description;
+        return this;
+    }
+
+    /**
+     * @return the contactEmail property value
+     */
+    public String getContactEmail() {
+        return contactEmail;
+    }
+
+    /**
+     * Set the contactEmail property value
+     *
+     * @param contactEmail property value to set
+     */
+    public void setContactEmail(String contactEmail) {
+        this.contactEmail = contactEmail;
+    }
+
+    /**
+     * Set contactEmail in a chainable fashion.
+     *
+     * @return The same instance of UpdateOrganizationRequest for chaining.
+     */
+    public UpdateOrganizationRequest contactEmail(String contactEmail) {
+        this.contactEmail = contactEmail;
+        return this;
+    }
+
+    /**
+     * @return the contactPhone property value
+     */
+    public String getContactPhone() {
+        return contactPhone;
+    }
+
+    /**
+     * Set the contactPhone property value
+     *
+     * @param contactPhone property value to set
+     */
+    public void setContactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+    }
+
+    /**
+     * Set contactPhone in a chainable fashion.
+     *
+     * @return The same instance of UpdateOrganizationRequest for chaining.
+     */
+    public UpdateOrganizationRequest contactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -223,12 +360,16 @@ public class UpdateOrganizationRequest {
             && Objects.equals(this.isPublic, updateOrganizationRequest.isPublic)
             && Objects.equals(this.websiteUrl, updateOrganizationRequest.websiteUrl)
             && Objects.equals(this.logoUrl, updateOrganizationRequest.logoUrl)
-            && Objects.equals(this.parentId, updateOrganizationRequest.parentId);
+            && Objects.equals(this.parentId, updateOrganizationRequest.parentId)
+            && Objects.equals(this.slug, updateOrganizationRequest.slug)
+            && Objects.equals(this.description, updateOrganizationRequest.description)
+            && Objects.equals(this.contactEmail, updateOrganizationRequest.contactEmail)
+            && Objects.equals(this.contactPhone, updateOrganizationRequest.contactPhone);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, isPublic, websiteUrl, logoUrl, parentId);
+        return Objects.hash(name, isPublic, websiteUrl, logoUrl, parentId, slug, description, contactEmail, contactPhone);
     }
 
     @Override
@@ -238,7 +379,11 @@ public class UpdateOrganizationRequest {
             + "isPublic: " + getIsPublic() + ", "
             + "websiteUrl: " + getWebsiteUrl() + ", "
             + "logoUrl: " + getLogoUrl() + ", "
-            + "parentId: " + getParentId()
+            + "parentId: " + getParentId() + ", "
+            + "slug: " + getSlug() + ", "
+            + "description: " + getDescription() + ", "
+            + "contactEmail: " + getContactEmail() + ", "
+            + "contactPhone: " + getContactPhone()
             + ")";
     }
 

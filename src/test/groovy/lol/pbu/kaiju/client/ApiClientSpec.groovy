@@ -7,6 +7,8 @@ import jakarta.inject.Inject
 import lol.pbu.kaiju.client.api.DefaultApi
 import lol.pbu.kaiju.client.model.AdministrativeRegion
 import lol.pbu.kaiju.client.model.AvailabilityUnit
+import lol.pbu.kaiju.client.model.ContactRoute
+import lol.pbu.kaiju.client.model.ContactRoutingTarget
 import lol.pbu.kaiju.client.model.ContributionType
 import lol.pbu.kaiju.client.model.Coordinates
 import lol.pbu.kaiju.client.model.CreateProjectRequest
@@ -46,6 +48,7 @@ import lol.pbu.kaiju.client.model.ProjectSearchSort
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionUser
+import lol.pbu.kaiju.client.model.RejectProjectRequest
 import lol.pbu.kaiju.client.model.ShiftSignupView
 import lol.pbu.kaiju.client.model.ShiftSlotView
 import lol.pbu.kaiju.client.model.SignupStatus
@@ -1112,6 +1115,46 @@ class ApiClientSpec extends BaseControllerSpec {
             pastAfter.totalSize == 1L
             pastAfter.content[0].id == created.id
             pastAfter.content[0].status == SignupStatus.CANCELLED
+        }
+    }
+
+    def "can reject a pending project and route contact via DefaultApi"() {
+        given: "a pending project and an active Denver regional specialist"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        def org = dataBuilder.organization()
+                .withName("Client Reject Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .unverified()
+                .persist()
+        def pending = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Client Reject Project ${UUID.randomUUID().toString().take(8)}")
+                .withDescription("Project used to test rejectProject and contact routing in DefaultApi.")
+                .withStatus(DomainProjectStatus.PENDING)
+                .persist()
+
+        when: "rejecting the project with a reason via DefaultApi"
+        Project rejected = defaultApi.rejectProject(pending.id(), new RejectProjectRequest("Needs clearer safety plan"))
+
+        then: "project is REJECTED with rejectionReason"
+        verifyAll(rejected) {
+            id == pending.id()
+            status == ProjectStatus.REJECTED
+            rejectionReason == "Needs clearer safety plan"
+        }
+
+        when: "routing contact anonymously without coordinates and with Denver coordinates"
+        clientAuthFilter.clear()
+        ContactRoute hqRoute = defaultApi.routeContact(null, null)
+        ContactRoute regionalRoute = defaultApi.routeContact(39.7392d, -104.9903d)
+
+        then: "both routes return expected targets"
+        verifyAll {
+            hqRoute.target == ContactRoutingTarget.HQ
+            hqRoute.regionId == null
+            regionalRoute.target == ContactRoutingTarget.REGIONAL_SPECIALIST
+            regionalRoute.regionId != null
+            regionalRoute.insideRegion == true
         }
     }
 }

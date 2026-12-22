@@ -11,6 +11,7 @@ import lol.pbu.kaiju.boundary.UpdateBoundaryRequest
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.location.UpdateLocationRequest
+import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationService
 import lol.pbu.kaiju.organization.VerificationStatus
@@ -38,6 +39,9 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
 
     @Inject
     OrganizationService organizationService
+
+    @Inject
+    ModerationService moderationService
 
     @Inject
     AuthorizationService authorizationService
@@ -332,7 +336,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
                 .persist()
 
         when: "a region director tries to reject the project"
-        projectService.rejectProject(project.id(), TestPersonas.DANIEL_COUNTY_DIRECTOR.id)
+        moderationService.rejectProject(project.id(), "Not ready", TestPersonas.DANIEL_COUNTY_DIRECTOR.id)
 
         then: "400 BAD_REQUEST is thrown"
         def e = thrown(HttpStatusException)
@@ -515,7 +519,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
                 .persist()
 
         when: "attempting to change verification status from REVOKED to VERIFIED"
-        organizationService.updateVerificationStatus(org.id(), VerificationStatus.VERIFIED, "Attempt restore", TestPersonas.SARAH_ADMIN.id)
+        moderationService.updateOrganizationVerificationStatus(org.id(), VerificationStatus.VERIFIED, "Attempt restore", TestPersonas.SARAH_ADMIN.id)
 
         then: "400 BAD_REQUEST is thrown"
         def e = thrown(HttpStatusException)

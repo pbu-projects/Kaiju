@@ -31,13 +31,19 @@ import jakarta.annotation.Generated;
 public enum OrganizationUserRole {
 
     @JsonProperty("ORG_MEMBER")
-    MEMBER("ORG_MEMBER"),
+    ORG_MEMBER("ORG_MEMBER"),
+
+    @JsonProperty("ORG_SPONSOR")
+    ORG_SPONSOR("ORG_SPONSOR"),
 
     @JsonProperty("ORG_MANAGER")
-    MANAGER("ORG_MANAGER"),
+    ORG_MANAGER("ORG_MANAGER"),
 
     @JsonProperty("ORG_ADMIN")
-    ADMIN("ORG_ADMIN"),
+    ORG_ADMIN("ORG_ADMIN"),
+
+    @JsonProperty("LEAD_ORG_ADMIN")
+    LEAD_ORG_ADMIN("LEAD_ORG_ADMIN"),
     ;
 
     public static final Map<String, OrganizationUserRole> VALUE_MAPPING = Map.copyOf(Arrays.stream(values())

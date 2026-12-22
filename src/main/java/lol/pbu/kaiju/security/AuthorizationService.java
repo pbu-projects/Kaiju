@@ -2,6 +2,7 @@ package lol.pbu.kaiju.security;
 
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.boundary.BoundaryRepository;
 import lol.pbu.kaiju.location.Location;
@@ -11,6 +12,7 @@ import lol.pbu.kaiju.organization.OrganizationType;
 import lol.pbu.kaiju.organization.VerificationStatus;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.project.ProjectStatus;
+import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.user.User;
 import lol.pbu.kaiju.user.UserRepository;
@@ -18,9 +20,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
-import org.locationtech.jts.geom.MultiPoint;
 import org.locationtech.jts.geom.Point;
-import org.locationtech.jts.io.WKBWriter;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -49,7 +49,22 @@ public class AuthorizationService {
     private final UserRepository userRepository;
     private final LocationRepository locationRepository;
     private final BoundaryRepository boundaryRepository;
-    private final GeometryFactory geometryFactory;
+    private final SpatialMappingService spatialMappingService;
+
+    @Inject
+    public AuthorizationService(
+            PermissionQueryRepository queryRepository,
+            UserRepository userRepository,
+            LocationRepository locationRepository,
+            BoundaryRepository boundaryRepository,
+            SpatialMappingService spatialMappingService
+    ) {
+        this.queryRepository = queryRepository;
+        this.userRepository = userRepository;
+        this.locationRepository = locationRepository;
+        this.boundaryRepository = boundaryRepository;
+        this.spatialMappingService = spatialMappingService;
+    }
 
     public AuthorizationService(
             PermissionQueryRepository queryRepository,
@@ -58,11 +73,13 @@ public class AuthorizationService {
             BoundaryRepository boundaryRepository,
             GeometryFactory geometryFactory
     ) {
-        this.queryRepository = queryRepository;
-        this.userRepository = userRepository;
-        this.locationRepository = locationRepository;
-        this.boundaryRepository = boundaryRepository;
-        this.geometryFactory = geometryFactory;
+        this(
+                queryRepository,
+                userRepository,
+                locationRepository,
+                boundaryRepository,
+                new SpatialMappingService(geometryFactory)
+        );
     }
 
     public record CreationAuthority(
@@ -180,16 +197,14 @@ public class AuthorizationService {
 
     private Optional<byte[]> buildMultiPointWkb(@NonNull Project project) {
         List<Location> locations = project.locations();
-        if (locations == null || locations.isEmpty() || locations.stream().anyMatch(loc -> loc.geom() == null)) {
+        if (locations == null || locations.isEmpty()) {
             return Optional.empty();
         }
-        Point[] points = locations.stream()
-                .map(Location::geom)
-                .toArray(Point[]::new);
-        MultiPoint multiPoint = geometryFactory.createMultiPoint(points);
-        multiPoint.setSRID(4326);
-        WKBWriter writer = new WKBWriter(2, true);
-        return Optional.of(writer.write(multiPoint));
+        return spatialMappingService.buildMultiPointWkb(
+                locations.stream()
+                        .map(loc -> loc != null ? loc.geom() : null)
+                        .toList()
+        );
     }
 
     /**

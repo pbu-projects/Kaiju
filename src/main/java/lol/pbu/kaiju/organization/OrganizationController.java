@@ -19,6 +19,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import lol.pbu.kaiju.moderation.ModerationService;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
@@ -48,17 +49,20 @@ public class OrganizationController {
     private final OrganizationRepository organizationRepository;
     private final SpatialMappingService spatialMappingService;
     private final AuthorizationService authorizationService;
+    private final ModerationService moderationService;
 
     public OrganizationController(
             OrganizationService organizationService,
             OrganizationRepository organizationRepository,
             SpatialMappingService spatialMappingService,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ModerationService moderationService
     ) {
         this.organizationService = organizationService;
         this.organizationRepository = organizationRepository;
         this.spatialMappingService = spatialMappingService;
         this.authorizationService = authorizationService;
+        this.moderationService = moderationService;
     }
 
     @Secured(SYSTEM_ADMIN_CLAIM)
@@ -254,7 +258,7 @@ public class OrganizationController {
             Principal principal
     ) {
         UUID actorUserId = UUID.fromString(principal.getName());
-        return organizationService.updateVerificationStatus(id, request.status(), request.reason(), actorUserId);
+        return moderationService.updateOrganizationVerificationStatus(id, request.status(), request.reason(), actorUserId);
     }
 
     @Get("/{id}/members")

@@ -26,14 +26,6 @@ public interface OrganizationService {
     void deleteOrganization(@NonNull UUID id, @NonNull UUID actorUserId);
 
     @NonNull
-    Organization updateVerificationStatus(
-            @NonNull UUID id,
-            @NonNull VerificationStatus newStatus,
-            @Nullable String reason,
-            @NonNull UUID actorUserId
-    );
-
-    @NonNull
     CursoredPage<OrganizationUser> getOrganizationUsers(@NonNull CursoredPageable pageable);
 
     @NonNull

@@ -37,11 +37,24 @@ public class DefaultAuditService implements AuditService {
             @NonNull User actor,
             @NonNull AuditAction action
     ) {
+        return recordProjectAudit(project, actor, action, null);
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ProjectAuditLog recordProjectAudit(
+            @NonNull Project project,
+            @NonNull User actor,
+            @NonNull AuditAction action,
+            @Nullable String reason
+    ) {
         ProjectAuditLog log = new ProjectAuditLog(
                 null,
                 project,
                 actor,
                 action,
+                reason,
                 OffsetDateTime.now(ZoneOffset.UTC)
         );
         return projectAuditLogRepository.save(log);

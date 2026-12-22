@@ -7,11 +7,10 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.audit.AuditService
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.location.LocationRepository
-import lol.pbu.kaiju.notification.NotificationService
+import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.security.AuthorizationService
 import lol.pbu.kaiju.security.PermissionQueryRepository
 import lol.pbu.kaiju.user.User
@@ -38,7 +37,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
     OrganizationUserRepository organizationUserRepository
 
     @Inject
-    NotificationService notificationService
+    ModerationService moderationService
 
     @Unroll
     def "createOrganization fails with #expectedStatus when #scenario"() {
@@ -304,7 +303,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         UUID targetId = missingOrg ? UUID.randomUUID() : verifiedOrg.id()
 
         when: "updating verification status"
-        organizationService.updateVerificationStatus(targetId, targetStatus, reason, admin.id())
+        moderationService.updateOrganizationVerificationStatus(targetId, targetStatus, reason, admin.id())
 
         then: "the expected error is thrown"
         HttpStatusException ex = thrown()
@@ -322,7 +321,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         def org = dataBuilder.organization().withName("Unverified Org").asPublic().unverified().persist()
 
         when: "updating verification status to VERIFIED"
-        Organization verified = organizationService.updateVerificationStatus(org.id(), VerificationStatus.VERIFIED, "Verified ok", admin.id())
+        Organization verified = moderationService.updateOrganizationVerificationStatus(org.id(), VerificationStatus.VERIFIED, "Verified ok", admin.id())
 
         then: "status is updated to VERIFIED"
         verified.verificationStatus() == VerificationStatus.VERIFIED
@@ -350,55 +349,6 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         then: "the organization no longer exists"
         !organizationRepository.existsById(org.id())
-    }
-
-    def "updateVerificationStatus defaults null current verification status to UNVERIFIED"() {
-        given: "a unit-tested DefaultOrganizationService whose repository returns an organization with null verificationStatus"
-        OrganizationRepository mockOrgRepo = Mock(OrganizationRepository)
-        UserRepository mockUserRepo = Mock(UserRepository)
-        PermissionQueryRepository mockPermRepo = Mock(PermissionQueryRepository)
-        AuthorizationService unitAuth = new AuthorizationService(
-                mockPermRepo,
-                mockUserRepo,
-                Mock(LocationRepository),
-                Mock(BoundaryRepository),
-                new GeometryFactory()
-        )
-        AuditService mockAudit = Mock(AuditService)
-        DefaultOrganizationService unitService = new DefaultOrganizationService(
-                mockOrgRepo,
-                Mock(OrganizationUserRepository),
-                Mock(OrganizationEndorsementRepository),
-                mockUserRepo,
-                unitAuth,
-                mockAudit,
-                notificationService
-        )
-
-        UUID actorId = UUID.randomUUID()
-        UUID orgId = UUID.randomUUID()
-        User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
-        Organization nullStatusOrg = new Organization(orgId, "Null Status Org", null, null, null, true, null, null, [])
-
-        mockUserRepo.findById(actorId) >> Optional.of(admin)
-        mockOrgRepo.findById(orgId) >> Optional.of(nullStatusOrg)
-        mockOrgRepo.update(_ as Organization) >> { Organization o -> o }
-
-        when: "updating verification status to VERIFIED"
-        Organization result = unitService.updateVerificationStatus(orgId, VerificationStatus.VERIFIED, "Defaulted from null", actorId)
-
-        then: "status transitions from UNVERIFIED to VERIFIED and audit is recorded"
-        verifyAll(result) {
-            id() == orgId
-            verificationStatus() == VerificationStatus.VERIFIED
-        }
-        1 * mockAudit.recordOrganizationAudit(
-                { Organization o -> o.id() == orgId && o.verificationStatus() == VerificationStatus.VERIFIED },
-                admin,
-                "UNVERIFIED",
-                "VERIFIED",
-                "Defaulted from null"
-        )
     }
 
     def "createOrganization assigns creator as LEAD_ORG_ADMIN so they can update and delete immediately"() {
@@ -663,7 +613,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         when: "global admin attempts to verify the personal workspace"
         def admin = dataBuilder.user().asAdmin().persist()
-        organizationService.updateVerificationStatus(workspace.id(), VerificationStatus.VERIFIED, "Should fail", admin.id())
+        moderationService.updateOrganizationVerificationStatus(workspace.id(), VerificationStatus.VERIFIED, "Should fail", admin.id())
 
         then: "BAD_REQUEST is thrown"
         HttpStatusException verifyEx = thrown()
@@ -689,9 +639,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 mockOrgUserRepo,
                 mockEndorseRepo,
                 mockUserRepo,
-                unitAuth,
-                Mock(AuditService),
-                notificationService
+                unitAuth
         )
 
         UUID actorId = UUID.randomUUID()
@@ -783,9 +731,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 mockOrgUserRepo,
                 Mock(OrganizationEndorsementRepository),
                 mockUserRepo,
-                unitAuth,
-                Mock(AuditService),
-                notificationService
+                unitAuth
         )
 
         UUID actorId = UUID.randomUUID()

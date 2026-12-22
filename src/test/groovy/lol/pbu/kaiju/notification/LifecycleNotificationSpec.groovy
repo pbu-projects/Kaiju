@@ -12,6 +12,7 @@ import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationService
 import lol.pbu.kaiju.organization.VerificationStatus
@@ -58,6 +59,9 @@ class LifecycleNotificationSpec extends BaseControllerSpec {
 
     @Inject
     OrganizationService organizationService
+
+    @Inject
+    ModerationService moderationService
 
     RecordingSender recordingSender = new RecordingSender()
 
@@ -666,7 +670,7 @@ class LifecycleNotificationSpec extends BaseControllerSpec {
         def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
 
         when: "updating the organization's verification status"
-        organizationService.updateVerificationStatus(org.id(), VerificationStatus.VERIFIED, reason, globalAdmin.id())
+        moderationService.updateOrganizationVerificationStatus(org.id(), VerificationStatus.VERIFIED, reason, globalAdmin.id())
 
         then: "active org admins and managers receive endorsement update notices with the reason"
         List<String> expectedRecipients = [orgAdmin.email(), orgManager.email()]

@@ -13,6 +13,7 @@ import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.organization.VerificationStatus;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.region.AdministrativeRegion;
+import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.signup.ShiftSignup;
 import org.jspecify.annotations.Nullable;
@@ -193,13 +194,26 @@ public class NotificationService {
             AdministrativeRegion region,
             boolean reassigned
     ) {
+        queueReviewAssignmentNotices(project, region, reassigned, null);
+    }
+
+    public void queueReviewAssignmentNotices(
+            Project project,
+            AdministrativeRegion region,
+            boolean reassigned,
+            @Nullable String dedupeToken
+    ) {
         if (!properties.enabled()) {
             return;
         }
         Objects.requireNonNull(project, "Project is required.");
         Objects.requireNonNull(region, "Region is required.");
-        List<String> recipients = recipientRepository.findRegionReviewerEmails(region.id());
-        UUID eventId = UUID.randomUUID();
+        boolean virtualProject = project.locations() == null || project.locations().isEmpty();
+        List<String> recipients = virtualProject
+                ? recipientRepository.findRegionDirectorEmails(region.id())
+                : recipientRepository.findRegionReviewerEmails(region.id());
+        String normalizedToken = Text.normalize(dedupeToken);
+        String token = normalizedToken != null ? normalizedToken : UUID.randomUUID().toString();
         String regionName = Objects.requireNonNullElse(
                 EmailTemplateRenderer.sanitizeHeaderText(region.name()),
                 "Assigned Region"
@@ -216,9 +230,41 @@ public class NotificationService {
                                 + ":"
                                 + email.toLowerCase(Locale.ROOT)
                                 + ":"
-                                + eventId
+                                + token
                         : null,
                 email -> templateRenderer.renderReviewAssignment(email, project, regionName, reassigned)
+        );
+    }
+
+    public void queueHqReviewAssignmentNotices(Project project, boolean escalated) {
+        queueHqReviewAssignmentNotices(project, escalated, null);
+    }
+
+    public void queueHqReviewAssignmentNotices(
+            Project project,
+            boolean escalated,
+            @Nullable String dedupeToken
+    ) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(project, "Project is required.");
+        List<String> recipients = recipientRepository.findGlobalAdminEmails();
+        String normalizedToken = Text.normalize(dedupeToken);
+        String token = normalizedToken != null ? normalizedToken : UUID.randomUUID().toString();
+        queueBatch(
+                NotificationEventType.REVIEW_ASSIGNED,
+                null,
+                recipients,
+                email -> project.id() != null
+                        ? "REVIEW_ASSIGNED:"
+                                + project.id()
+                                + ":HQ:"
+                                + email.toLowerCase(Locale.ROOT)
+                                + ":"
+                                + token
+                        : null,
+                email -> templateRenderer.renderReviewAssignment(email, project, "HQ Review Queue", escalated)
         );
     }
 

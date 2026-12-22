@@ -37,6 +37,7 @@ import jakarta.annotation.Generated;
     ProjectAuditLog.JSON_PROPERTY_ACTOR,
     ProjectAuditLog.JSON_PROPERTY_ACTION,
     ProjectAuditLog.JSON_PROPERTY_CREATED_AT,
+    ProjectAuditLog.JSON_PROPERTY_REASON,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -47,6 +48,7 @@ public class ProjectAuditLog {
     public static final String JSON_PROPERTY_ACTOR = "actor";
     public static final String JSON_PROPERTY_ACTION = "action";
     public static final String JSON_PROPERTY_CREATED_AT = "createdAt";
+    public static final String JSON_PROPERTY_REASON = "reason";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -69,6 +71,11 @@ public class ProjectAuditLog {
     @NotNull
     @JsonProperty(JSON_PROPERTY_CREATED_AT)
     private ZonedDateTime createdAt;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_REASON)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String reason;
 
     public ProjectAuditLog() {
     }
@@ -211,6 +218,32 @@ public class ProjectAuditLog {
         return this;
     }
 
+    /**
+     * @return the reason property value
+     */
+    public String getReason() {
+        return reason;
+    }
+
+    /**
+     * Set the reason property value
+     *
+     * @param reason property value to set
+     */
+    public void setReason(String reason) {
+        this.reason = reason;
+    }
+
+    /**
+     * Set reason in a chainable fashion.
+     *
+     * @return The same instance of ProjectAuditLog for chaining.
+     */
+    public ProjectAuditLog reason(String reason) {
+        this.reason = reason;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -224,12 +257,13 @@ public class ProjectAuditLog {
             && Objects.equals(this.project, projectAuditLog.project)
             && Objects.equals(this.actor, projectAuditLog.actor)
             && Objects.equals(this.action, projectAuditLog.action)
-            && Objects.equals(this.createdAt, projectAuditLog.createdAt);
+            && Objects.equals(this.createdAt, projectAuditLog.createdAt)
+            && Objects.equals(this.reason, projectAuditLog.reason);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, project, actor, action, createdAt);
+        return Objects.hash(id, project, actor, action, createdAt, reason);
     }
 
     @Override
@@ -239,7 +273,8 @@ public class ProjectAuditLog {
             + "project: " + getProject() + ", "
             + "actor: " + getActor() + ", "
             + "action: " + getAction() + ", "
-            + "createdAt: " + getCreatedAt()
+            + "createdAt: " + getCreatedAt() + ", "
+            + "reason: " + getReason()
             + ")";
     }
 

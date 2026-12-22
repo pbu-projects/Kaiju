@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import lol.pbu.kaiju.client.model.Location;
+import lol.pbu.kaiju.client.model.OrganizationType;
 import lol.pbu.kaiju.client.model.VerificationStatus;
 import com.fasterxml.jackson.annotation.*;
 import io.micronaut.serde.annotation.Serdeable;
@@ -38,11 +39,16 @@ import jakarta.annotation.Generated;
     Organization.JSON_PROPERTY_NAME,
     Organization.JSON_PROPERTY_IS_PUBLIC,
     Organization.JSON_PROPERTY_VERIFICATION_STATUS,
+    Organization.JSON_PROPERTY_ORGANIZATION_TYPE,
     Organization.JSON_PROPERTY_LOCATIONS,
     Organization.JSON_PROPERTY_WEBSITE_URL,
     Organization.JSON_PROPERTY_LOGO_URL,
     Organization.JSON_PROPERTY_PARENT_ID,
     Organization.JSON_PROPERTY_VERIFICATION_EXPIRES_AT,
+    Organization.JSON_PROPERTY_SLUG,
+    Organization.JSON_PROPERTY_DESCRIPTION,
+    Organization.JSON_PROPERTY_CONTACT_EMAIL,
+    Organization.JSON_PROPERTY_CONTACT_PHONE,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -52,11 +58,16 @@ public class Organization {
     public static final String JSON_PROPERTY_NAME = "name";
     public static final String JSON_PROPERTY_IS_PUBLIC = "isPublic";
     public static final String JSON_PROPERTY_VERIFICATION_STATUS = "verificationStatus";
+    public static final String JSON_PROPERTY_ORGANIZATION_TYPE = "organizationType";
     public static final String JSON_PROPERTY_LOCATIONS = "locations";
     public static final String JSON_PROPERTY_WEBSITE_URL = "websiteUrl";
     public static final String JSON_PROPERTY_LOGO_URL = "logoUrl";
     public static final String JSON_PROPERTY_PARENT_ID = "parentId";
     public static final String JSON_PROPERTY_VERIFICATION_EXPIRES_AT = "verificationExpiresAt";
+    public static final String JSON_PROPERTY_SLUG = "slug";
+    public static final String JSON_PROPERTY_DESCRIPTION = "description";
+    public static final String JSON_PROPERTY_CONTACT_EMAIL = "contactEmail";
+    public static final String JSON_PROPERTY_CONTACT_PHONE = "contactPhone";
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_ID)
@@ -74,6 +85,10 @@ public class Organization {
     @NotNull
     @JsonProperty(JSON_PROPERTY_VERIFICATION_STATUS)
     private VerificationStatus verificationStatus;
+
+    @NotNull
+    @JsonProperty(JSON_PROPERTY_ORGANIZATION_TYPE)
+    private OrganizationType organizationType;
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_LOCATIONS)
@@ -101,14 +116,40 @@ public class Organization {
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private ZonedDateTime verificationExpiresAt;
 
+    @Nullable
+    @Size(max = 120, message = "Organization slug must be at most 120 characters.")
+    @JsonProperty(JSON_PROPERTY_SLUG)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String slug;
+
+    @Nullable
+    @Size(max = 4000, message = "Organization description must be at most 4000 characters.")
+    @JsonProperty(JSON_PROPERTY_DESCRIPTION)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String description;
+
+    @Nullable
+    @Size(max = 255, message = "Contact email must be at most 255 characters.")
+    @Email(message = "Contact email must be a valid email address.")
+    @JsonProperty(JSON_PROPERTY_CONTACT_EMAIL)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String contactEmail;
+
+    @Nullable
+    @Size(max = 50, message = "Contact phone must be at most 50 characters.")
+    @JsonProperty(JSON_PROPERTY_CONTACT_PHONE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String contactPhone;
+
     public Organization() {
     }
 
-    public Organization(UUID id, String name, Boolean isPublic, VerificationStatus verificationStatus, List<@Valid Location> locations) {
+    public Organization(UUID id, String name, Boolean isPublic, VerificationStatus verificationStatus, OrganizationType organizationType, List<@Valid Location> locations) {
         this.id = id;
         this.name = name;
         this.isPublic = isPublic;
         this.verificationStatus = verificationStatus;
+        this.organizationType = organizationType;
         this.locations = locations;
     }
 
@@ -213,6 +254,32 @@ public class Organization {
      */
     public Organization verificationStatus(VerificationStatus verificationStatus) {
         this.verificationStatus = verificationStatus;
+        return this;
+    }
+
+    /**
+     * @return the organizationType property value
+     */
+    public OrganizationType getOrganizationType() {
+        return organizationType;
+    }
+
+    /**
+     * Set the organizationType property value
+     *
+     * @param organizationType property value to set
+     */
+    public void setOrganizationType(OrganizationType organizationType) {
+        this.organizationType = organizationType;
+    }
+
+    /**
+     * Set organizationType in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization organizationType(OrganizationType organizationType) {
+        this.organizationType = organizationType;
         return this;
     }
 
@@ -356,6 +423,110 @@ public class Organization {
         return this;
     }
 
+    /**
+     * @return the slug property value
+     */
+    public String getSlug() {
+        return slug;
+    }
+
+    /**
+     * Set the slug property value
+     *
+     * @param slug property value to set
+     */
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    /**
+     * Set slug in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization slug(String slug) {
+        this.slug = slug;
+        return this;
+    }
+
+    /**
+     * @return the description property value
+     */
+    public String getDescription() {
+        return description;
+    }
+
+    /**
+     * Set the description property value
+     *
+     * @param description property value to set
+     */
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    /**
+     * Set description in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization description(String description) {
+        this.description = description;
+        return this;
+    }
+
+    /**
+     * @return the contactEmail property value
+     */
+    public String getContactEmail() {
+        return contactEmail;
+    }
+
+    /**
+     * Set the contactEmail property value
+     *
+     * @param contactEmail property value to set
+     */
+    public void setContactEmail(String contactEmail) {
+        this.contactEmail = contactEmail;
+    }
+
+    /**
+     * Set contactEmail in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization contactEmail(String contactEmail) {
+        this.contactEmail = contactEmail;
+        return this;
+    }
+
+    /**
+     * @return the contactPhone property value
+     */
+    public String getContactPhone() {
+        return contactPhone;
+    }
+
+    /**
+     * Set the contactPhone property value
+     *
+     * @param contactPhone property value to set
+     */
+    public void setContactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+    }
+
+    /**
+     * Set contactPhone in a chainable fashion.
+     *
+     * @return The same instance of Organization for chaining.
+     */
+    public Organization contactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -369,16 +540,21 @@ public class Organization {
             && Objects.equals(this.name, organization.name)
             && Objects.equals(this.isPublic, organization.isPublic)
             && Objects.equals(this.verificationStatus, organization.verificationStatus)
+            && Objects.equals(this.organizationType, organization.organizationType)
             && Objects.equals(this.locations, organization.locations)
             && Objects.equals(this.websiteUrl, organization.websiteUrl)
             && Objects.equals(this.logoUrl, organization.logoUrl)
             && Objects.equals(this.parentId, organization.parentId)
-            && Objects.equals(this.verificationExpiresAt, organization.verificationExpiresAt);
+            && Objects.equals(this.verificationExpiresAt, organization.verificationExpiresAt)
+            && Objects.equals(this.slug, organization.slug)
+            && Objects.equals(this.description, organization.description)
+            && Objects.equals(this.contactEmail, organization.contactEmail)
+            && Objects.equals(this.contactPhone, organization.contactPhone);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, isPublic, verificationStatus, locations, websiteUrl, logoUrl, parentId, verificationExpiresAt);
+        return Objects.hash(id, name, isPublic, verificationStatus, organizationType, locations, websiteUrl, logoUrl, parentId, verificationExpiresAt, slug, description, contactEmail, contactPhone);
     }
 
     @Override
@@ -388,11 +564,16 @@ public class Organization {
             + "name: " + getName() + ", "
             + "isPublic: " + getIsPublic() + ", "
             + "verificationStatus: " + getVerificationStatus() + ", "
+            + "organizationType: " + getOrganizationType() + ", "
             + "locations: " + getLocations() + ", "
             + "websiteUrl: " + getWebsiteUrl() + ", "
             + "logoUrl: " + getLogoUrl() + ", "
             + "parentId: " + getParentId() + ", "
-            + "verificationExpiresAt: " + getVerificationExpiresAt()
+            + "verificationExpiresAt: " + getVerificationExpiresAt() + ", "
+            + "slug: " + getSlug() + ", "
+            + "description: " + getDescription() + ", "
+            + "contactEmail: " + getContactEmail() + ", "
+            + "contactPhone: " + getContactPhone()
             + ")";
     }
 

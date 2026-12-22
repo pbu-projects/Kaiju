@@ -9,12 +9,15 @@ import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LinearRing;
+import org.locationtech.jts.geom.MultiPoint;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.io.WKBWriter;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Singleton
 public class SpatialMappingService {
@@ -46,6 +49,16 @@ public class SpatialMappingService {
         }
         validateCoordinate(longitude, latitude);
         return geometryFactory.createPoint(new Coordinate(longitude, latitude));
+    }
+
+    public Optional<byte[]> buildMultiPointWkb(@Nullable List<Point> points) {
+        if (points == null || points.isEmpty() || points.stream().anyMatch(Objects::isNull)) {
+            return Optional.empty();
+        }
+        MultiPoint multiPoint = geometryFactory.createMultiPoint(points.toArray(Point[]::new));
+        multiPoint.setSRID(4326);
+        WKBWriter writer = new WKBWriter(2, true);
+        return Optional.of(writer.write(multiPoint));
     }
 
     public Polygon toPolygon(List<Coordinates> coordinates) {

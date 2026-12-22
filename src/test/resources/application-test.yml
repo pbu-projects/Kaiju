@@ -58,4 +58,8 @@ kaiju:
       booking-max-requests: 1000
       manage-max-requests: 1000
       resend-max-requests: 1000
+  moderation:
+    scheduler-enabled: false
+    contact-rate-limit:
+      max-requests: 1000
 

@@ -70,10 +70,4 @@ public interface ProjectService {
     void deleteProject(@NonNull UUID id, @NonNull UUID actorUserId);
 
     void deleteProject(@NonNull UUID id, @NonNull UUID actorUserId, @Nullable String cancellationMessage);
-
-    @NonNull
-    Project approveProject(@NonNull UUID id, @NonNull UUID actorUserId);
-
-    @NonNull
-    Project rejectProject(@NonNull UUID id, @NonNull UUID actorUserId);
 }

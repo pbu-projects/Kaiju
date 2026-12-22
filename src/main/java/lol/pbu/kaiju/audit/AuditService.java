@@ -18,6 +18,14 @@ public interface AuditService {
     );
 
     @NonNull
+    ProjectAuditLog recordProjectAudit(
+            @NonNull Project project,
+            @NonNull User actor,
+            @NonNull AuditAction action,
+            @Nullable String reason
+    );
+
+    @NonNull
     OrganizationAuditLog recordOrganizationAudit(
             @NonNull Organization organization,
             @NonNull User actor,

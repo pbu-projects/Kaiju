@@ -12,6 +12,7 @@ import lol.pbu.kaiju.audit.AuditAction
 import lol.pbu.kaiju.audit.ProjectAuditLogRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.shared.Coordinates
 import net.datafaker.Faker
@@ -37,6 +38,9 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
 
     @Inject
     ProjectService projectService
+
+    @Inject
+    ModerationService moderationService
 
     @Inject
     ProjectAuditLogRepository projectAuditLogRepository
@@ -525,7 +529,7 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
         def targetId = targetCase == "missing" ? UUID.randomUUID() : deletedOutOfRegion.id()
 
         when: "Denver County director tries to reject the project"
-        projectService.rejectProject(targetId, TestPersonas.DANIEL_COUNTY_DIRECTOR.id)
+        moderationService.rejectProject(targetId, "Out of region", TestPersonas.DANIEL_COUNTY_DIRECTOR.id)
 
         then: "403 Forbidden is thrown"
         def err = thrown(HttpStatusException)
@@ -537,7 +541,7 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
 
     def "APPROVE | throws 401 Unauthorized when approving with a missing actor"() {
         when: "calling approveProject with a missing actor UUID"
-        projectService.approveProject(UUID.randomUUID(), UUID.randomUUID())
+        moderationService.approveProject(UUID.randomUUID(), UUID.randomUUID())
 
         then: "401 Unauthorized is thrown"
         def approveErr = thrown(HttpStatusException)
@@ -546,7 +550,7 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
 
     def "REJECT | throws 401 Unauthorized when rejecting with a missing actor"() {
         when: "calling rejectProject with a missing actor UUID"
-        projectService.rejectProject(UUID.randomUUID(), UUID.randomUUID())
+        moderationService.rejectProject(UUID.randomUUID(), "Missing actor", UUID.randomUUID())
 
         then: "401 Unauthorized is thrown"
         def rejectErr = thrown(HttpStatusException)

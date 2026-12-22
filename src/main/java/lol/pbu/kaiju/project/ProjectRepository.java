@@ -341,6 +341,9 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
             Pageable pageable
     );
 
+    @Query("SELECT id FROM projects WHERE id = :id FOR UPDATE")
+    Optional<UUID> lockByIdForUpdate(@NonNull UUID id);
+
     @Query("SELECT EXISTS (SELECT 1 FROM project_locations WHERE project_id = :projectId)")
     boolean hasAnyProjectLocation(@NonNull UUID projectId);
 

@@ -14,6 +14,7 @@ import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import lol.pbu.kaiju.notification.EmailSender
 import lol.pbu.kaiju.notification.NoopEmailSender
+import lol.pbu.kaiju.shared.RateLimitError
 import lol.pbu.kaiju.shift.Shift
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber

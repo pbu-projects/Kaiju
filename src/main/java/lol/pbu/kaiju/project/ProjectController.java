@@ -24,6 +24,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.boundary.Boundary;
 import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.moderation.ModerationService;
 import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.security.AuthorizationService;
@@ -57,15 +58,18 @@ public class ProjectController {
     private final ProjectService projectService;
     private final SpatialMappingService spatialMappingService;
     private final AuthorizationService authorizationService;
+    private final ModerationService moderationService;
 
     public ProjectController(
             ProjectService projectService,
             SpatialMappingService spatialMappingService,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ModerationService moderationService
     ) {
         this.projectService = projectService;
         this.spatialMappingService = spatialMappingService;
         this.authorizationService = authorizationService;
+        this.moderationService = moderationService;
     }
 
     @Secured(IS_ANONYMOUS)
@@ -356,7 +360,22 @@ public class ProjectController {
     @NonNull
     public Project approveProject(@PathVariable @NonNull UUID id, @NonNull Principal principal) {
         UUID regionalAdminId = UUID.fromString(principal.getName());
-        return projectService.approveProject(id, regionalAdminId);
+        return moderationService.approveProject(id, regionalAdminId);
+    }
+
+    /**
+     * Endpoint for Regional Admins to reject a project with a required reason.
+     */
+    @Post("/{id}/reject")
+    @Secured(PROJECT_APPROVE_CLAIM)
+    @NonNull
+    public Project rejectProject(
+            @PathVariable @NonNull UUID id,
+            @Valid @Body @NonNull RejectProjectRequest request,
+            @NonNull Principal principal
+    ) {
+        UUID regionalAdminId = UUID.fromString(principal.getName());
+        return moderationService.rejectProject(id, request.reason(), regionalAdminId);
     }
 
     @Nullable

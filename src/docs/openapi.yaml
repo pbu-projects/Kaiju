@@ -15,20 +15,15 @@ security:
 paths:
   /admin/users/{id}/role:
     put:
-      summary: Updates a user's role.
-      description: Updates a user's role. Only accepts an UpdateUserRoleRequest so
-        other user fields cannot be changed.
       operationId: updateUserRole
       parameters:
       - name: id
         in: path
-        description: the ID of the user to promote or demote
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the requested role
         content:
           application/json:
             schema:
@@ -36,7 +31,7 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated user
+          description: updateUserRole 200 response
           content:
             application/json:
               schema:
@@ -85,15 +80,10 @@ paths:
                 $ref: "#/components/schemas/AdministrativeRegionAuditLog"
   /administrative-regions:
     get:
-      summary: Retrieves a paginated list of administrative regions using cursor-based
-        pagination.
-      description: Retrieves a paginated list of administrative regions using cursor-based
-        pagination. Accessible to all authenticated platform roles.
       operationId: getAdministrativeRegions
       parameters:
       - name: pageable
         in: query
-        description: "cursor pagination parameters (cursor, limit, sort)"
         explode: false
         schema:
           nullable: true
@@ -101,19 +91,14 @@ paths:
           - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
-          description: a page containing administrative region entities and next cursor
-            details
+          description: getAdministrativeRegions 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CursoredPage_AdministrativeRegion_"
     post:
-      summary: Creates and persists a new administrative region polygon.
-      description: Creates and persists a new administrative region polygon. Restricted
-        to platform administrators.
       operationId: addAdministrativeRegion
       requestBody:
-        description: the administrative region creation request
         content:
           application/json:
             schema:
@@ -121,34 +106,30 @@ paths:
         required: true
       responses:
         "200":
-          description: the persisted administrative region
+          description: addAdministrativeRegion 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/cities:
     get:
-      summary: "Lists cities, optionally filtered by state and county."
-      description: "Lists cities, optionally filtered by state and county."
       operationId: getCities
       parameters:
       - name: state
         in: query
-        description: optional state code or name filter
         explode: false
         schema:
           type: string
           nullable: true
       - name: county
         in: query
-        description: optional county name filter
         explode: false
         schema:
           type: string
           nullable: true
       responses:
         "200":
-          description: list of matching city regions
+          description: getCities 200 response
           content:
             application/json:
               schema:
@@ -157,20 +138,17 @@ paths:
                   $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/counties:
     get:
-      summary: "Lists counties, optionally filtered by state code or name."
-      description: "Lists counties, optionally filtered by state code or name."
       operationId: getCounties
       parameters:
       - name: state
         in: query
-        description: optional two-letter code or state name filter
         explode: false
         schema:
           type: string
           nullable: true
       responses:
         "200":
-          description: list of matching county regions
+          description: getCounties 200 response
           content:
             application/json:
               schema:
@@ -179,15 +157,10 @@ paths:
                   $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/resolve:
     get:
-      summary: "Resolves latitude and longitude coordinates to state, county, city,\
-        \ and timezone names."
-      description: "Resolves latitude and longitude coordinates to state, county,\
-        \ city, and timezone names."
       operationId: resolveCoordinates
       parameters:
       - name: lat
         in: query
-        description: latitude in degrees (-90 to 90)
         required: true
         explode: false
         schema:
@@ -197,7 +170,6 @@ paths:
           format: double
       - name: lon
         in: query
-        description: longitude in degrees (-180 to 180)
         required: true
         explode: false
         schema:
@@ -207,22 +179,17 @@ paths:
           format: double
       responses:
         "200":
-          description: "the resolved region details, or empty if no region covers\
-            \ the point"
+          description: resolveCoordinates 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegionCoordinateResolution"
   /administrative-regions/specialists/nearest:
     get:
-      summary: Finds active regional specialists nearest to the given coordinates.
-      description: Finds active regional specialists nearest to the given coordinates.
-        Covering regions are ranked ahead of nearby regions outside the point.
       operationId: getNearestSpecialists
       parameters:
       - name: lat
         in: query
-        description: latitude in degrees (-90 to 90)
         required: true
         explode: false
         schema:
@@ -232,7 +199,6 @@ paths:
           format: double
       - name: lon
         in: query
-        description: longitude in degrees (-180 to 180)
         required: true
         explode: false
         schema:
@@ -242,7 +208,6 @@ paths:
           format: double
       - name: limit
         in: query
-        description: maximum number of specialists to return (1 to 50)
         explode: false
         schema:
           maximum: 50
@@ -252,7 +217,7 @@ paths:
           default: 10
       responses:
         "200":
-          description: ordered list of active regional specialists
+          description: getNearestSpecialists 200 response
           content:
             application/json:
               schema:
@@ -261,12 +226,10 @@ paths:
                   $ref: "#/components/schemas/RegionSpecialist"
   /administrative-regions/states:
     get:
-      summary: Lists all state and territory regions sorted by name.
-      description: Lists all state and territory regions sorted by name.
       operationId: getStates
       responses:
         "200":
-          description: list of level-1 administrative regions
+          description: getStates 200 response
           content:
             application/json:
               schema:
@@ -275,123 +238,95 @@ paths:
                   $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/states/{state}:
     get:
-      summary: Finds a state or territory region by two-letter code or name.
-      description: Finds a state or territory region by two-letter code or name.
       operationId: findState
       parameters:
       - name: state
         in: path
-        description: "two-letter code, full name, or prefix"
         required: true
         schema:
           type: string
       responses:
         "200":
-          description: "the matching state region, or empty if not found"
+          description: findState 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/sync/us/states:
     post:
-      summary: Syncs all US state and territory boundaries from US Census Bureau TIGERweb.
-      description: Syncs all US state and territory boundaries from US Census Bureau
-        TIGERweb. Restricted strictly to platform administrators.
       operationId: syncUsStates
       responses:
         "200":
-          description: the sync summary response
+          description: syncUsStates 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsSyncResult"
   /administrative-regions/sync/us/states/{stateCode}/counties:
     post:
-      summary: Syncs county boundaries for a US state or territory from US Census
-        Bureau TIGERweb.
-      description: Syncs county boundaries for a US state or territory from US Census
-        Bureau TIGERweb. Restricted strictly to platform administrators.
       operationId: syncUsCounties
       parameters:
       - name: stateCode
         in: path
-        description: the two-letter USPS state or territory code
         required: true
         schema:
           type: string
       responses:
         "200":
-          description: the sync summary response
+          description: syncUsCounties 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsSyncResult"
   /administrative-regions/sync/us/states/{stateCode}/places:
     post:
-      summary: Syncs place boundaries for a US state or territory from US Census Bureau
-        TIGERweb.
-      description: Syncs place boundaries for a US state or territory from US Census
-        Bureau TIGERweb. Restricted strictly to platform administrators.
       operationId: syncUsPlaces
       parameters:
       - name: stateCode
         in: path
-        description: the two-letter USPS state or territory code
         required: true
         schema:
           type: string
       - name: includeCdps
         in: query
-        description: whether to include Census Designated Places in addition to incorporated
-          places
         explode: false
         schema:
           type: boolean
           nullable: true
       responses:
         "200":
-          description: the sync summary response
+          description: syncUsPlaces 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsSyncResult"
   /administrative-regions/{id}:
     get:
-      summary: Retrieves an administrative region by its unique identifier.
-      description: Retrieves an administrative region by its unique identifier. Accessible
-        to all authenticated platform roles.
       operationId: getAdministrativeRegion
       parameters:
       - name: id
         in: path
-        description: the unique UUID of the administrative region
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: "an Optional containing the matching administrative region,\
-            \ or empty if not found"
+          description: getAdministrativeRegion 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdministrativeRegion"
     put:
-      summary: Updates an existing administrative region by ID.
-      description: Updates an existing administrative region by ID. Restricted to
-        platform administrators.
       operationId: updateAdministrativeRegion
       parameters:
       - name: id
         in: path
-        description: the unique UUID of the administrative region to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated region request data
         content:
           application/json:
             schema:
@@ -399,20 +334,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated administrative region
+          description: updateAdministrativeRegion 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdministrativeRegion"
     delete:
-      summary: Deletes an administrative region by its unique identifier.
-      description: Deletes an administrative region by its unique identifier. Restricted
-        to platform administrators.
       operationId: deleteAdministrativeRegion
       parameters:
       - name: id
         in: path
-        description: the unique UUID of the administrative region to delete
         required: true
         schema:
           type: string
@@ -422,22 +353,15 @@ paths:
           description: deleteAdministrativeRegion 200 response
   /administrative-regions/{id}/boundary/ingest:
     post:
-      summary: "Ingests, simplifies, and validates a geographic boundary for an administrative\
-        \ region from an authoritative external source such as US Census Bureau TIGERweb."
-      description: "Ingests, simplifies, and validates a geographic boundary for an\
-        \ administrative region from an authoritative external source such as US Census\
-        \ Bureau TIGERweb. Restricted strictly to platform administrators."
       operationId: ingestBoundary
       parameters:
       - name: id
         in: path
-        description: the unique UUID of the administrative region to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the boundary ingestion request
         content:
           application/json:
             schema:
@@ -445,28 +369,24 @@ paths:
         required: true
       responses:
         "200":
-          description: the ingestion summary response
+          description: ingestBoundary 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/IngestBoundaryResponse"
   /administrative-regions/{id}/members:
     get:
-      summary: Lists all assigned members of an administrative region.
-      description: Lists all assigned members of an administrative region. Restricted
-        to platform admins and directors of the target region.
       operationId: getRegionMembers
       parameters:
       - name: id
         in: path
-        description: the unique UUID of the administrative region
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: list of assigned region users
+          description: getRegionMembers 200 response
           content:
             application/json:
               schema:
@@ -475,13 +395,10 @@ paths:
                   $ref: "#/components/schemas/RegionUser"
   /boundaries:
     get:
-      summary: Retrieves a paginated list of geographic boundaries.
-      description: Retrieves a paginated list of geographic boundaries.
       operationId: getBoundaries
       parameters:
       - name: pageable
         in: query
-        description: pagination and sorting parameters
         explode: false
         schema:
           nullable: true
@@ -489,18 +406,14 @@ paths:
           - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
-          description: a cursored page of Boundary records
+          description: getBoundaries 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CursoredPage_Boundary_"
     post:
-      summary: Creates a new boundary polygon.
-      description: Creates a new boundary polygon. Restricted to platform administrators
-        and directors of an intersecting region.
       operationId: addBoundary
       requestBody:
-        description: the payload containing boundary name and polygon coordinates
         content:
           application/json:
             schema:
@@ -508,47 +421,38 @@ paths:
         required: true
       responses:
         "200":
-          description: the persisted Boundary
+          description: addBoundary 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Boundary"
   /boundaries/{id}:
     get:
-      summary: Retrieves a specific boundary by its identifier.
-      description: Retrieves a specific boundary by its identifier.
       operationId: getBoundary
       parameters:
       - name: id
         in: path
-        description: the unique identifier of the boundary
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: an optional containing the Boundary if found
+          description: getBoundary 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Boundary"
     put:
-      summary: Updates an existing boundary after checking caller permission and region
-        access.
-      description: Updates an existing boundary after checking caller permission and
-        region access.
       operationId: updateBoundary
       parameters:
       - name: id
         in: path
-        description: the ID of the boundary to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated boundary details
         content:
           application/json:
             schema:
@@ -556,21 +460,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated boundary
+          description: updateBoundary 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Boundary"
     delete:
-      summary: Deletes a boundary by its ID after checking caller permission and region
-        access.
-      description: Deletes a boundary by its ID after checking caller permission and
-        region access.
       operationId: deleteBoundary
       parameters:
       - name: id
         in: path
-        description: the ID of the boundary to delete
         required: true
         schema:
           type: string
@@ -578,6 +477,42 @@ paths:
       responses:
         "200":
           description: deleteBoundary 200 response
+  /contact:
+    get:
+      summary: Routes a visitor or organizer question to the nearest active regional
+        specialist or HQ.
+      description: Routes a visitor or organizer question to the nearest active regional
+        specialist or HQ.
+      operationId: routeContact
+      parameters:
+      - name: lat
+        in: query
+        description: optional latitude in degrees (-90 to 90)
+        explode: false
+        schema:
+          maximum: 90
+          minimum: -90
+          type: number
+          format: double
+          nullable: true
+      - name: lon
+        in: query
+        description: optional longitude in degrees (-180 to 180)
+        explode: false
+        schema:
+          maximum: 180
+          minimum: -180
+          type: number
+          format: double
+          nullable: true
+      responses:
+        "200":
+          description: the routing target and matched region metadata without personal
+            specialist identifiers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContactRoute"
   /locations:
     get:
       operationId: getLocations
@@ -597,12 +532,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/CursoredPage_Location_"
     post:
-      summary: Creates a new location.
-      description: Creates a new location. Restricted to platform administrators and
-        directors of the enclosing region.
       operationId: addLocation
       requestBody:
-        description: the payload containing location details
         content:
           application/json:
             schema:
@@ -610,7 +541,7 @@ paths:
         required: true
       responses:
         "200":
-          description: the persisted location
+          description: addLocation 200 response
           content:
             application/json:
               schema:
@@ -633,21 +564,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Location"
     put:
-      summary: Updates an existing location after checking caller permission and region
-        access.
-      description: Updates an existing location after checking caller permission and
-        region access.
       operationId: updateLocation
       parameters:
       - name: id
         in: path
-        description: the ID of the location to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated location details
         content:
           application/json:
             schema:
@@ -655,21 +580,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated location
+          description: updateLocation 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Location"
     delete:
-      summary: Deletes a location by its ID after checking caller permission and region
-        access.
-      description: Deletes a location by its ID after checking caller permission and
-        region access.
       operationId: deleteLocation
       parameters:
       - name: id
         in: path
-        description: the ID of the location to delete
         required: true
         schema:
           type: string
@@ -1639,6 +1559,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectLocationsView"
+  /projects/{id}/reject:
+    post:
+      summary: Endpoint for Regional Admins to reject a project with a required reason.
+      description: Endpoint for Regional Admins to reject a project with a required
+        reason.
+      operationId: rejectProject
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RejectProjectRequest"
+        required: true
+      responses:
+        "200":
+          description: rejectProject 200 response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
   /projects/{id}/status:
     put:
       summary: Endpoint for Regional Admins to approve a pending project.
@@ -1661,13 +1607,10 @@ paths:
                 $ref: "#/components/schemas/Project"
   /region-users:
     get:
-      summary: Retrieves a paginated list of regional user associations.
-      description: Retrieves a paginated list of regional user associations.
       operationId: getRegionUsers
       parameters:
       - name: pageable
         in: query
-        description: pagination and sorting parameters
         explode: false
         schema:
           nullable: true
@@ -1675,19 +1618,14 @@ paths:
           - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
-          description: a cursored page of RegionUser records
+          description: getRegionUsers 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CursoredPage_RegionUser_"
     post:
-      summary: Associates a user with an administrative region under a designated
-        role.
-      description: Associates a user with an administrative region under a designated
-        role. Restricted to platform administrators and directors of the target region.
       operationId: addRegionUser
       requestBody:
-        description: "the payload containing the target user ID, region ID, and role"
         content:
           application/json:
             schema:
@@ -1695,61 +1633,50 @@ paths:
         required: true
       responses:
         "200":
-          description: the persisted RegionUser relationship
+          description: addRegionUser 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegionUser"
   /region-users/{userId}/{regionId}:
     get:
-      summary: Retrieves a specific region-user association by composite identifier.
-      description: Retrieves a specific region-user association by composite identifier.
       operationId: getRegionUser
       parameters:
       - name: userId
         in: path
-        description: the unique identifier of the user
         required: true
         schema:
           type: string
           format: uuid
       - name: regionId
         in: path
-        description: the unique identifier of the region
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: an optional containing the RegionUser if found
+          description: getRegionUser 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegionUser"
     put:
-      summary: Updates an existing user role assignment within an administrative region.
-      description: Updates an existing user role assignment within an administrative
-        region. Restricted to platform administrators and directors of the target
-        region.
       operationId: updateRegionUser
       parameters:
       - name: userId
         in: path
-        description: the unique identifier of the user
         required: true
         schema:
           type: string
           format: uuid
       - name: regionId
         in: path
-        description: the unique identifier of the region
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the payload containing the new role assignment
         content:
           application/json:
             schema:
@@ -1757,27 +1684,22 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated RegionUser relationship
+          description: updateRegionUser 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegionUser"
     delete:
-      summary: Removes a user role assignment from an administrative region.
-      description: Removes a user role assignment from an administrative region. Restricted
-        to platform administrators and directors of the target region.
       operationId: deleteRegionUser
       parameters:
       - name: userId
         in: path
-        description: the unique identifier of the user to remove
         required: true
         schema:
           type: string
           format: uuid
       - name: regionId
         in: path
-        description: the unique identifier of the region
         required: true
         schema:
           type: string
@@ -1843,26 +1765,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/ShiftView"
     put:
-      summary: Updates an existing shift by its ID after validating that it exists.
-      description: "Updates an existing shift by its ID after validating that it exists.\
-        \ Allows system admins, organization managers or admins, regional admins with\
-        \ jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if the project\
-        \ is not DRAFT, PENDING, or ACTIVE, the shift times, location, or timezone\
-        \ are invalid, or existing appointment slots fall outside the updated time\
-        \ window. Throws 403 FORBIDDEN if the caller is not allowed to manage shifts\
-        \ for the project. Throws 404 NOT_FOUND if the shift does not exist. Throws\
-        \ 409 CONFLICT if the new capacity is lower than active booked spots."
       operationId: updateShift
       parameters:
       - name: id
         in: path
-        description: the ID of the shift to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated shift details
         content:
           application/json:
             schema:
@@ -1870,23 +1781,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated shift
+          description: updateShift 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Shift"
     delete:
-      summary: Deletes a shift by its ID after validating that it exists.
-      description: "Deletes a shift by its ID after validating that it exists. Allows\
-        \ system admins, organization managers or admins, regional admins with jurisdiction,\
-        \ and project sponsors. Throws 403 FORBIDDEN if the caller is not allowed\
-        \ to manage shifts for the project. Throws 404 NOT_FOUND if the shift does\
-        \ not exist."
       operationId: deleteShift
       parameters:
       - name: id
         in: path
-        description: the ID of the shift to delete
         required: true
         schema:
           type: string
@@ -1896,26 +1800,16 @@ paths:
           description: deleteShift 200 response
   /shifts/{id}/signups:
     get:
-      summary: "Lists volunteer and guest signups for a shift, optionally filtered\
-        \ by status."
-      description: "Lists volunteer and guest signups for a shift, optionally filtered\
-        \ by status. Allows system admins, organization managers or admins, regional\
-        \ admins with jurisdiction, and project sponsors. Throws 401 UNAUTHORIZED\
-        \ if the caller is not signed in. Throws 403 FORBIDDEN if the caller cannot\
-        \ manage shifts for the project. Throws 404 NOT_FOUND if the shift does not\
-        \ exist or belongs to a soft-deleted project."
       operationId: getShiftSignups
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       - name: status
         in: query
-        description: optional signup status filter
         explode: false
         schema:
           nullable: true
@@ -1923,7 +1817,7 @@ paths:
           - $ref: "#/components/schemas/SignupStatus"
       responses:
         "200":
-          description: the matching roster entries in signup order
+          description: getShiftSignups 200 response
           content:
             application/json:
               schema:
@@ -1931,33 +1825,20 @@ paths:
                 items:
                   $ref: "#/components/schemas/ShiftRosterEntryView"
     post:
-      summary: Signs up a signed-in volunteer or guest for a shift or one of its time
-        slots.
-      description: "Signs up a signed-in volunteer or guest for a shift or one of\
-        \ its time slots. Returns 201 CREATED for a new signup, or 200 OK when retrying\
-        \ with the same Idempotency-Key and request. Throws 400 BAD_REQUEST if the\
-        \ input is invalid, the project is not open, or the shift or slot has ended.\
-        \ Throws 401 UNAUTHORIZED if the signed-in user account cannot be found. Throws\
-        \ 404 NOT_FOUND if the shift or slot does not exist or is hidden from the\
-        \ caller. Throws 409 CONFLICT if an active signup already exists, spots are\
-        \ full, or the Idempotency-Key was used for a different request."
       operationId: createSignup
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       - name: Idempotency-Key
         in: header
-        description: optional key to safely retry the same signup
         schema:
           type: string
           nullable: true
       requestBody:
-        description: the signup details
         content:
           application/json:
             schema:
@@ -1965,31 +1846,22 @@ paths:
         required: true
       responses:
         "200":
-          description: the created or matching signup
+          description: createSignup 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftSignupView"
   /shifts/{id}/signups/resend-link:
     post:
-      summary: Requests a new private management link email for active guest signups
-        on a shift.
-      description: Requests a new private management link email for active guest signups
-        on a shift. Always returns 202 ACCEPTED with the same message when notifications
-        are enabled so callers cannot tell whether an email has a signup. Throws 400
-        BAD_REQUEST if the email address is missing or invalid. Throws 503 SERVICE_UNAVAILABLE
-        if email notifications are disabled.
       operationId: resendManagementLink
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the guest email address
         content:
           application/json:
             schema:
@@ -1997,65 +1869,47 @@ paths:
         required: true
       responses:
         "202":
-          description: a generic confirmation message
+          description: resendManagementLink 202 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResendManagementLinkResponse"
   /shifts/{id}/signups/{signupId}:
     delete:
-      summary: Removes a volunteer or guest signup from a shift by marking it cancelled
-        and freeing its booked spots.
-      description: "Removes a volunteer or guest signup from a shift by marking it\
-        \ cancelled and freeing its booked spots. Calling this again on an already\
-        \ cancelled signup returns the cancelled entry without error. Allows system\
-        \ admins, organization managers or admins, regional admins with jurisdiction,\
-        \ and project sponsors. Throws 401 UNAUTHORIZED if the caller is not signed\
-        \ in. Throws 403 FORBIDDEN if the caller cannot manage shifts for the project.\
-        \ Throws 404 NOT_FOUND if the shift or signup does not exist. Throws 409 CONFLICT\
-        \ if the signup status cannot be cancelled."
       operationId: removeShiftSignup
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       - name: signupId
         in: path
-        description: the signup ID to remove
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: the updated roster entry
+          description: removeShiftSignup 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftRosterEntryView"
   /shifts/{id}/slots:
     get:
-      summary: Lists the time slots for a shift in start-time order.
-      description: Lists the time slots for a shift in start-time order. Matches the
-        same viewing rules as the shift itself. Throws 403 FORBIDDEN if a signed-in
-        caller cannot view the shift. Throws 404 NOT_FOUND if the shift does not exist
-        or is hidden from the caller.
       operationId: getShiftSlots
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: the ordered list of slots for the shift
+          description: getShiftSlots 200 response
           content:
             application/json:
               schema:
@@ -2063,25 +1917,15 @@ paths:
                 items:
                   $ref: "#/components/schemas/ShiftSlotView"
     post:
-      summary: "Adds a new time slot inside a shift on a draft, pending, or active\
-        \ project."
-      description: "Adds a new time slot inside a shift on a draft, pending, or active\
-        \ project. Allows system admins, organization managers or admins, regional\
-        \ admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if\
-        \ the slot times or capacity are invalid or the project is not DRAFT, PENDING,\
-        \ or ACTIVE. Throws 403 FORBIDDEN if the caller cannot manage shifts for the\
-        \ project. Throws 404 NOT_FOUND if the shift does not exist."
       operationId: addShiftSlot
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the new slot details
         content:
           application/json:
             schema:
@@ -2089,39 +1933,28 @@ paths:
         required: true
       responses:
         "200":
-          description: the created slot with its open spot count
+          description: addShiftSlot 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftSlotView"
   /shifts/{id}/slots/{slotId}:
     put:
-      summary: Updates an existing time slot on a shift.
-      description: "Updates an existing time slot on a shift. Allows system admins,\
-        \ organization managers or admins, regional admins with jurisdiction, and\
-        \ project sponsors. Throws 400 BAD_REQUEST if the slot times or capacity are\
-        \ invalid or the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN\
-        \ if the caller cannot manage shifts for the project. Throws 404 NOT_FOUND\
-        \ if the shift or slot does not exist. Throws 409 CONFLICT if the new capacity\
-        \ is lower than active booked spots."
       operationId: updateShiftSlot
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       - name: slotId
         in: path
-        description: the slot ID to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated slot details
         content:
           application/json:
             schema:
@@ -2129,32 +1962,22 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated slot with its current open spot count
+          description: updateShiftSlot 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftSlotView"
     delete:
-      summary: Deletes a time slot from a shift when it has no active volunteer signups.
-      description: "Deletes a time slot from a shift when it has no active volunteer\
-        \ signups. Allows system admins, organization managers or admins, regional\
-        \ admins with jurisdiction, and project sponsors. Throws 400 BAD_REQUEST if\
-        \ the project is not DRAFT, PENDING, or ACTIVE. Throws 403 FORBIDDEN if the\
-        \ caller cannot manage shifts for the project. Throws 404 NOT_FOUND if the\
-        \ shift or slot does not exist. Throws 409 CONFLICT if volunteers are currently\
-        \ signed up for the slot."
       operationId: deleteShiftSlot
       parameters:
       - name: id
         in: path
-        description: the shift ID
         required: true
         schema:
           type: string
           format: uuid
       - name: slotId
         in: path
-        description: the slot ID to delete
         required: true
         schema:
           type: string
@@ -2164,115 +1987,79 @@ paths:
           description: deleteShiftSlot 200 response
   /signups/manage:
     get:
-      summary: Looks up a guest signup and its shift details using its private management
-        token.
-      description: "Looks up a guest signup and its shift details using its private\
-        \ management token. Accepts the token from the `X-Signup-Management-Token`\
-        \ header first, or from the `token` query parameter. Throws 400 BAD_REQUEST\
-        \ if the token is missing, blank, or longer than 256 characters. Throws 404\
-        \ NOT_FOUND if no active project signup matches the token."
       operationId: getManagedSignup
       parameters:
       - name: X-Signup-Management-Token
         in: header
-        description: optional management token from the `X-Signup-Management-Token`
-          header
         schema:
           type: string
           nullable: true
       - name: token
         in: query
-        description: optional management token from the query string
         explode: false
         schema:
           type: string
           nullable: true
       responses:
         "200":
-          description: the signup and shift details
+          description: getManagedSignup 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ManagedSignupView"
     post:
-      summary: Looks up a guest signup and its shift details without placing the private
-        token in the URL.
-      description: "Looks up a guest signup and its shift details without placing\
-        \ the private token in the URL. Accepts the token from the `X-Signup-Management-Token`\
-        \ header first, or from the JSON request body. Throws 400 BAD_REQUEST if the\
-        \ token is missing, blank, or longer than 256 characters. Throws 404 NOT_FOUND\
-        \ if no active project signup matches the token."
       operationId: lookupManagedSignup
       parameters:
       - name: X-Signup-Management-Token
         in: header
-        description: optional management token from the `X-Signup-Management-Token`
-          header
         schema:
           type: string
           nullable: true
       requestBody:
-        description: optional request body holding the management token
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ManageSignupRequest"
       responses:
         "200":
-          description: the signup and shift details
+          description: lookupManagedSignup 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ManagedSignupView"
   /signups/manage/cancel:
     post:
-      summary: Cancels a guest signup using its private management token.
-      description: "Cancels a guest signup using its private management token. Accepts\
-        \ the token from the `X-Signup-Management-Token` header first, then the `token`\
-        \ query parameter, and finally the JSON request body. Calling cancel again\
-        \ on an already cancelled signup returns the cancelled signup without error.\
-        \ Throws 400 BAD_REQUEST if the token is missing, blank, longer than 256 characters,\
-        \ or the shift or slot has already ended. Throws 404 NOT_FOUND if no active\
-        \ project signup matches the token. Throws 409 CONFLICT if the signup status\
-        \ cannot be cancelled."
       operationId: cancelManagedSignup
       parameters:
       - name: X-Signup-Management-Token
         in: header
-        description: optional management token from the `X-Signup-Management-Token`
-          header
         schema:
           type: string
           nullable: true
       - name: token
         in: query
-        description: optional management token from the query string
         explode: false
         schema:
           type: string
           nullable: true
       requestBody:
-        description: optional request body holding the management token
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/CancelSignupRequest"
       responses:
         "200":
-          description: the updated signup details
+          description: cancelManagedSignup 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ManagedSignupView"
   /tags:
     get:
-      summary: Retrieves a paginated list of tags.
-      description: Retrieves a paginated list of tags.
       operationId: getTags
       parameters:
       - name: pageable
         in: query
-        description: pagination and sorting parameters
         explode: false
         schema:
           nullable: true
@@ -2280,18 +2067,14 @@ paths:
           - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
-          description: a cursored page of tags
+          description: getTags 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CursoredPage_Tag_"
     post:
-      summary: Creates a new tag.
-      description: Creates a new tag. Restricted to platform administrators and regional
-        managers.
       operationId: addTag
       requestBody:
-        description: the payload containing tag details
         content:
           application/json:
             schema:
@@ -2299,46 +2082,38 @@ paths:
         required: true
       responses:
         "200":
-          description: the persisted tag
+          description: addTag 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Tag"
   /tags/{id}:
     get:
-      summary: Retrieves a specific tag by its identifier.
-      description: Retrieves a specific tag by its identifier.
       operationId: getTag
       parameters:
       - name: id
         in: path
-        description: the unique identifier of the tag
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: an optional containing the tag if found
+          description: getTag 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Tag"
     put:
-      summary: Updates an existing tag by its ID.
-      description: Updates an existing tag by its ID. Restricted to platform administrators
-        and regional managers. Throws 404 NOT_FOUND if the tag does not exist.
       operationId: updateTag
       parameters:
       - name: id
         in: path
-        description: the ID of the tag to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated tag details
         content:
           application/json:
             schema:
@@ -2346,21 +2121,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated tag
+          description: updateTag 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Tag"
     delete:
-      summary: Deletes a tag by its ID after validating that it exists.
-      description: Deletes a tag by its ID after validating that it exists. Restricted
-        to platform administrators and regional managers. Throws 404 NOT_FOUND if
-        the tag does not exist.
       operationId: deleteTag
       parameters:
       - name: id
         in: path
-        description: the ID of the tag to delete
         required: true
         schema:
           type: string
@@ -2413,31 +2183,20 @@ paths:
                 $ref: "#/components/schemas/User"
   /users/me/claim-signups:
     post:
-      summary: Links any unclaimed guest signups with the signed-in user's verified
-        email to their account.
-      description: Links any unclaimed guest signups with the signed-in user's verified
-        email to their account. Skips active guest signups that conflict with an existing
-        active signup on the same shift or slot. Throws 403 FORBIDDEN if the caller's
-        email is not verified.
       operationId: claimSignups
       responses:
         "200":
-          description: counts of claimed and skipped signups along with the claimed
-            signup views
+          description: claimSignups 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClaimSignupsResult"
   /users/me/plans:
     get:
-      summary: Lists the signed-in user's volunteer shift signups.
-      description: Lists the signed-in user's volunteer shift signups. Scope `PAST`
-        includes ended shifts or slots as well as non-`REGISTERED` signups.
       operationId: getPersonalPlans
       parameters:
       - name: scope
         in: query
-        description: "filter scope (`UPCOMING`, `PAST`, or `ALL`), defaulting to `UPCOMING`"
         explode: false
         schema:
           nullable: true
@@ -2445,7 +2204,6 @@ paths:
           - $ref: "#/components/schemas/PlanScope"
       - name: pageable
         in: query
-        description: pagination settings
         explode: false
         schema:
           nullable: true
@@ -2453,41 +2211,34 @@ paths:
           - $ref: "#/components/schemas/Pageable"
       responses:
         "200":
-          description: a page of personal plan items
+          description: getPersonalPlans 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_PersonalPlanView_"
   /users/me/plans/{signupId}/cancel:
     post:
-      summary: Cancels one of the signed-in user's volunteer shift signups.
-      description: Cancels one of the signed-in user's volunteer shift signups.
       operationId: cancelPersonalPlan
       parameters:
       - name: signupId
         in: path
-        description: the signup ID to cancel
         required: true
         schema:
           type: string
           format: uuid
       responses:
         "200":
-          description: the updated personal plan item
+          description: cancelPersonalPlan 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PersonalPlanView"
   /users/me/saved-projects:
     get:
-      summary: "Lists public projects saved by the signed-in user, newest saved first."
-      description: "Lists public projects saved by the signed-in user, newest saved\
-        \ first."
       operationId: getSavedProjects
       parameters:
       - name: pageable
         in: query
-        description: pagination settings
         explode: false
         schema:
           nullable: true
@@ -2495,20 +2246,17 @@ paths:
           - $ref: "#/components/schemas/Pageable"
       responses:
         "200":
-          description: a page of saved project cards
+          description: getSavedProjects 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_ProjectSearchCard_"
   /users/me/saved-projects/{projectId}:
     put:
-      summary: Saves a public project for the signed-in user.
-      description: Saves a public project for the signed-in user.
       operationId: saveProject
       parameters:
       - name: projectId
         in: path
-        description: the project ID to save
         required: true
         schema:
           type: string
@@ -2517,13 +2265,10 @@ paths:
         "204":
           description: saveProject 204 response
     delete:
-      summary: Removes a saved project for the signed-in user.
-      description: Removes a saved project for the signed-in user.
       operationId: removeSavedProject
       parameters:
       - name: projectId
         in: path
-        description: the project ID to remove
         required: true
         schema:
           type: string
@@ -2549,24 +2294,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/User"
     put:
-      summary: Updates an existing user by ID.
-      description: Updates an existing user by ID. Keeps the existing user's role
-        and createdAt timestamp unchanged. Only a user manager or system admin can
-        update an account. Throws 403 FORBIDDEN if the caller lacks user management
-        permission. Throws 404 NOT_FOUND if the user does not exist or is deleted.
-        Throws 409 CONFLICT if the account is externally managed or the email is already
-        in use.
       operationId: updateUser
       parameters:
       - name: id
         in: path
-        description: the ID of the user to update
         required: true
         schema:
           type: string
           format: uuid
       requestBody:
-        description: the updated user details
         content:
           application/json:
             schema:
@@ -2574,22 +2310,16 @@ paths:
         required: true
       responses:
         "200":
-          description: the updated user
+          description: updateUser 200 response
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
     delete:
-      summary: Deletes a user by ID after checking that it exists.
-      description: Deletes a user by ID after checking that it exists. Only the user
-        themselves or a user manager can delete an account. Throws 403 FORBIDDEN if
-        the caller tries to delete another account without user management permission.
-        Throws 404 NOT_FOUND if the user does not exist.
       operationId: deleteUser
       parameters:
       - name: id
         in: path
-        description: the ID of the user to delete
         required: true
         schema:
           type: string
@@ -2699,8 +2429,6 @@ components:
         token:
           type: string
           nullable: true
-      description: Request body for cancelling a guest signup using its private management
-        token.
     ClaimSignupsResult:
       required:
       - claimedCount
@@ -2718,6 +2446,36 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ShiftSignupView"
+    ContactRoute:
+      required:
+      - target
+      type: object
+      properties:
+        target:
+          $ref: "#/components/schemas/ContactRoutingTarget"
+        regionId:
+          type: string
+          format: uuid
+          nullable: true
+        regionName:
+          type: string
+          nullable: true
+        regionLevel:
+          type: integer
+          format: int32
+          nullable: true
+        distanceMeters:
+          type: number
+          format: double
+          nullable: true
+        insideRegion:
+          type: boolean
+          nullable: true
+    ContactRoutingTarget:
+      type: string
+      enum:
+      - REGIONAL_SPECIALIST
+      - HQ
     ContributionType:
       type: string
       enum:
@@ -3214,9 +2972,6 @@ components:
           nullable: true
           allOf:
           - $ref: "#/components/schemas/UserRole"
-      description: Input for creating a new user account. The `role` field is optional
-        and defaults to `STANDARD_USER`. Only callers with user-management permission
-        can assign a higher role.
     CursoredPage_AdministrativeRegionAuditLog_:
       required:
       - cursors
@@ -3793,8 +3548,6 @@ components:
         token:
           type: string
           nullable: true
-      description: Request body for looking up a guest signup using its private management
-        token.
     ManagedSignupView:
       required:
       - createdAt
@@ -3894,8 +3647,12 @@ components:
         preparationNotes:
           type: string
           nullable: true
-      description: Safe booking details returned when a guest views or cancels a signup
-        using a management token.
+    ModerationTier:
+      type: string
+      enum:
+      - TIER_1
+      - TIER_2
+      - HQ
     Organization:
       required:
       - id
@@ -4465,8 +4222,6 @@ components:
         preparationNotes:
           type: string
           nullable: true
-      description: Shift signup summary shown in a signed-in user's personal volunteer
-        plan.
     PhysicalDemand:
       type: string
       enum:
@@ -4634,6 +4389,23 @@ components:
           nullable: true
           items:
             $ref: "#/components/schemas/ProjectContribution"
+        rejectionReason:
+          maxLength: 1000
+          type: string
+          nullable: true
+          x-size-message: Rejection reason must be at most 1000 characters.
+        moderationTier:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/ModerationTier"
+        escalationDeadlineAt:
+          type: string
+          format: date-time
+          nullable: true
+        escalatedAt:
+          type: string
+          format: date-time
+          nullable: true
     ProjectAuditLog:
       required:
       - action
@@ -4652,6 +4424,9 @@ components:
           $ref: "#/components/schemas/User"
         action:
           $ref: "#/components/schemas/AuditAction"
+        reason:
+          type: string
+          nullable: true
         createdAt:
           type: string
           format: date-time
@@ -4674,8 +4449,6 @@ components:
             $ref: "#/components/schemas/Coordinates"
           x-size-message: A polygon boundary must contain between 3 and 5000 coordinates.
           x-not-null-message: Boundary coordinates are required.
-      description: Boundary details sent inside a project create or update request.
-        Excludes `id` so callers cannot overwrite existing boundary records directly.
     ProjectContribution:
       required:
       - availabilityUnit
@@ -4876,8 +4649,6 @@ components:
           type: string
           nullable: true
           x-size-message: Location accessibility notes must be at most 2000 characters.
-      description: Location details sent inside a project create or update request.
-        Excludes `id` so callers cannot overwrite existing location records directly.
     ProjectLocationsView:
       required:
       - locations
@@ -4988,7 +4759,6 @@ components:
           nullable: true
     ProjectSearchSort:
       type: string
-      description: Sort options for public project search results.
       enum:
       - NEAREST
       - SOONEST
@@ -5056,8 +4826,6 @@ components:
         distanceMeters:
           type: number
           format: double
-      description: Public summary of an active regional specialist assigned to an
-        administrative region.
     RegionUser:
       required:
       - id
@@ -5085,6 +4853,16 @@ components:
       enum:
       - REGION_AGENT
       - REGION_DIRECTOR
+    RejectProjectRequest:
+      required:
+      - reason
+      type: object
+      properties:
+        reason:
+          maxLength: 1000
+          minLength: 1
+          type: string
+          x-size-message: Rejection reason must be at most 1000 characters.
     ResendManagementLinkRequest:
       required:
       - email
@@ -5195,7 +4973,6 @@ components:
           type: string
           format: date-time
           nullable: true
-      description: Safe volunteer or guest signup entry shown to shift organizers.
     ShiftSignupView:
       required:
       - createdAt
@@ -6221,9 +5998,6 @@ components:
           format: email
           x-pattern-message: User email must be a valid email address.
           x-size-message: User email must be between 1 and 255 characters.
-      description: Input for updating a user's profile. Excludes `role` so users cannot
-        raise their own access level during profile edits. Roles can only be changed
-        by a system admin through the user role endpoint.
     UpdateUserRoleRequest:
       required:
       - role
@@ -6263,8 +6037,6 @@ components:
           type: array
           items:
             type: string
-      description: Summary of a US Census TIGERweb boundary sync run for a state or
-        country level.
     User:
       required:
       - createdAt
