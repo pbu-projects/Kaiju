@@ -150,6 +150,145 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.UNAUTHORIZED
     }
 
+    @Unroll
+    def "#method /administrative-regions rejects #scenario with #expectedStatus"(
+            String method,
+            String scenario,
+            List coordinates,
+            HttpStatus expectedStatus,
+            String expectedMessageFragment
+    ) {
+        given: "a target region when updating and an invalid geometry payload"
+        Geometry originalGeom = createTestPolygon()
+        AdministrativeRegion target = method == "PUT"
+                ? dataBuilder.region().withName("Original Region Name").withGeometry(originalGeom).persist()
+                : null
+        String path = method == "POST"
+                ? "/administrative-regions"
+                : "/administrative-regions/${target.id()}"
+        Map payload = [name: "Invalid Geometry Region", coordinates: coordinates]
+        def request = method == "POST"
+                ? HttpRequest.POST(path, payload)
+                : HttpRequest.PUT(path, payload)
+
+        when: "sending the request as a global admin"
+        client.exchange(asGlobalAdmin(request), AdministrativeRegion)
+
+        then: "the expected HTTP status and JSON error message are returned without modifying persisted PUT targets"
+        HttpClientResponseException e = thrown(HttpClientResponseException)
+        Map parsedError = e.response.getBody(Map).orElse([:])
+        String topMessage = parsedError?.message?.toString() ?: ""
+        List<String> embeddedMessages = ((parsedError?._embedded?.errors ?: []) as List<Map>)
+                .collect { it.message?.toString() ?: "" }
+        String rawBody = e.response.getBody(String).orElse("")
+        AdministrativeRegion reloaded = target != null
+                ? administrativeRegionRepository.findById(target.id()).orElse(null)
+                : null
+        verifyAll {
+            e.status == expectedStatus
+            topMessage.contains(expectedMessageFragment) ||
+                    embeddedMessages.any { it.contains(expectedMessageFragment) } ||
+                    rawBody.contains(expectedMessageFragment)
+            target == null || (reloaded != null && reloaded.name() == "Original Region Name" && reloaded.geom().equalsExact(originalGeom))
+        }
+
+        where:
+        [method, geomCase] << [
+                ["POST", "PUT"],
+                [
+                        [
+                                scenario: "closed 3-point ring",
+                                coords  : [[longitude: 0.0, latitude: 0.0], [longitude: 1.0, latitude: 1.0], [longitude: 0.0, latitude: 0.0]],
+                                status  : HttpStatus.BAD_REQUEST,
+                                message : "A polygon requires at least 3 vertices forming a closed ring."
+                        ],
+                        [
+                                scenario: "null entry inside coordinates",
+                                coords  : [[longitude: 0.0, latitude: 0.0], null, [longitude: 1.0, latitude: 1.0]],
+                                status  : HttpStatus.BAD_REQUEST,
+                                message : "Polygon coordinates must not contain null elements."
+                        ],
+                        [
+                                scenario: "fractional out-of-bounds longitude",
+                                coords  : [[longitude: 180.5, latitude: 39.0], [longitude: -104.0, latitude: 39.0], [longitude: -104.0, latitude: 40.0]],
+                                status  : HttpStatus.BAD_REQUEST,
+                                message : "Coordinate out of WGS84 bounds"
+                        ],
+                        [
+                                scenario: "self-intersecting bowtie",
+                                coords  : [[longitude: 0.0, latitude: 0.0], [longitude: 2.0, latitude: 2.0], [longitude: 2.0, latitude: 0.0], [longitude: 0.0, latitude: 2.0], [longitude: 0.0, latitude: 0.0]],
+                                status  : HttpStatus.UNPROCESSABLE_ENTITY,
+                                message : "Region geometry is topologically invalid"
+                        ],
+                        [
+                                scenario: "collinear triangle",
+                                coords  : [[longitude: 0.0, latitude: 0.0], [longitude: 1.0, latitude: 1.0], [longitude: 2.0, latitude: 2.0]],
+                                status  : HttpStatus.UNPROCESSABLE_ENTITY,
+                                message : "Region geometry is topologically invalid"
+                        ],
+                        [
+                                scenario: "4-point collapsed ring",
+                                coords  : [[longitude: 0.0, latitude: 0.0], [longitude: 1.0, latitude: 0.0], [longitude: 1.0, latitude: 0.0], [longitude: 0.0, latitude: 0.0]],
+                                status  : HttpStatus.UNPROCESSABLE_ENTITY,
+                                message : "Region geometry is topologically invalid"
+                        ]
+                ]
+        ].combinations()
+        scenario = geomCase.scenario
+        coordinates = geomCase.coords
+        expectedStatus = geomCase.status
+        expectedMessageFragment = geomCase.message
+    }
+
+    @Unroll
+    def "#callerLabel gets #expectedStatus on #method /administrative-regions with bad geometry before validation"(
+            String callerLabel,
+            String method,
+            HttpStatus expectedStatus
+    ) {
+        given: "a persisted target region when updating and a closed 3-point ring payload"
+        UUID targetId = method == "PUT"
+                ? dataBuilder.region().withName("Auth Check Region").withGeometry(createTestPolygon()).persist().id()
+                : null
+        String path = method == "POST"
+                ? "/administrative-regions"
+                : "/administrative-regions/${targetId}"
+        Map payload = [
+                name       : "Blocked Region",
+                coordinates: [[longitude: 0.0, latitude: 0.0], [longitude: 1.0, latitude: 1.0], [longitude: 0.0, latitude: 0.0]]
+        ]
+        def baseRequest = method == "POST"
+                ? HttpRequest.POST(path, payload)
+                : HttpRequest.PUT(path, payload)
+        def request = switch (callerLabel) {
+            case "unauthenticated" -> baseRequest
+            case "standardVolunteer" -> asVolunteer(baseRequest)
+            case "regionAgent" -> asRegionAgent(baseRequest)
+            case "regionDirector" -> asRegionDirector(baseRequest)
+            default -> throw new IllegalArgumentException("Unknown caller: ${callerLabel}")
+        }
+
+        when: "sending the bad-geometry request as #callerLabel"
+        client.exchange(request, AdministrativeRegion)
+
+        then: "security annotation rejects the caller before geometry validation"
+        HttpClientResponseException e = thrown(HttpClientResponseException)
+        e.status == expectedStatus
+
+        where:
+        [callerSpec, method] << [
+                [
+                        [label: "unauthenticated", status: HttpStatus.UNAUTHORIZED],
+                        [label: "standardVolunteer", status: HttpStatus.FORBIDDEN],
+                        [label: "regionAgent", status: HttpStatus.FORBIDDEN],
+                        [label: "regionDirector", status: HttpStatus.FORBIDDEN]
+                ],
+                ["POST", "PUT"]
+        ].combinations()
+        callerLabel = callerSpec.label
+        expectedStatus = callerSpec.status
+    }
+
     /********** READ Tests **********/
 
     def "READ | should retrieve an existing administrative region by ID"() {

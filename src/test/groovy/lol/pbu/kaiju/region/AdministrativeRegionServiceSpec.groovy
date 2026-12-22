@@ -26,6 +26,9 @@ import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.Polygon
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -98,7 +101,7 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         ]
     }
 
-    private List<Coordinates> bowtieCoordinates() {
+    private static List<Coordinates> bowtieCoordinates() {
         // Self-intersecting figure-8 bowtie polygon (topologically invalid)
         [
                 new Coordinates(0.0, 0.0),
@@ -107,6 +110,16 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
                 new Coordinates(0.0, 2.0),
                 new Coordinates(0.0, 0.0)
         ]
+    }
+
+    private long countAuditLogsForActor(UUID actorId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM administrative_region_audit_logs WHERE actor_id = ?")) {
+            ps.setObject(1, actorId)
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L
+            }
+        }
     }
 
     def "CONSTRUCTOR | should create administrative region via 4-argument constructor with null metadata"() {
@@ -201,18 +214,90 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         }
     }
 
-    def "CREATE | should fail when geometry is topologically invalid"() {
-        given: "a request with a self-intersecting polygon"
-        def request = new CreateAdministrativeRegionRequest("Invalid Region", null, bowtieCoordinates())
+    @Unroll
+    def "#operation | rejects invalid coordinates (#scenario) with 400 BAD_REQUEST without recording audit log"(
+            String operation,
+            String scenario,
+            List<Coordinates> coords,
+            String expectedMessageFragment
+    ) {
+        given: "a seeded target region when updating"
+        UUID targetId = operation == "updateAdministrativeRegion"
+                ? dataBuilder.region().withName("Target Region").persist().id()
+                : null
 
-        when: "attempting to create the region"
-        regionService.createAdministrativeRegion(request, testAdminUser.id())
+        when: "calling the region write operation"
+        if (operation == "createAdministrativeRegion") {
+            regionService.createAdministrativeRegion(new CreateAdministrativeRegionRequest("Bad Coord Region", null, coords), testAdminUser.id())
+        } else {
+            regionService.updateAdministrativeRegion(targetId, new UpdateAdministrativeRegionRequest("Bad Coord Region", null, coords), testAdminUser.id())
+        }
 
-        then: "HTTP 422 Unprocessable Entity is thrown"
-        def e = thrown(HttpStatusException)
+        then: "HTTP 400 Bad Request is thrown with expected message and no audit log is recorded"
+        HttpStatusException e = thrown(HttpStatusException)
+        verifyAll {
+            e.status == HttpStatus.BAD_REQUEST
+            e.message?.trim()
+            e.message.contains(expectedMessageFragment)
+            countAuditLogsForActor(testAdminUser.id()) == 0L
+        }
+
+        where:
+        [operation, coordCase] << [
+                ["createAdministrativeRegion", "updateAdministrativeRegion"],
+                [
+                        [scenario: "null list", coords: null, msg: "A polygon requires at least 3 coordinates."],
+                        [scenario: "fewer than 3 points", coords: [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0)], msg: "A polygon requires at least 3 coordinates."],
+                        [scenario: "closed 3-point ring", coords: [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(0.0, 0.0)], msg: "A polygon requires at least 3 vertices forming a closed ring."],
+                        [scenario: "null coordinate entry", coords: [new Coordinates(0.0, 0.0), null, new Coordinates(1.0, 1.0)], msg: "Polygon coordinates must not contain null elements."],
+                        [scenario: "fractional longitude out of bounds (180.5)", coords: [new Coordinates(180.5, 39.0), new Coordinates(-104.0, 39.0), new Coordinates(-104.0, 40.0)], msg: "Coordinate out of WGS84 bounds"],
+                        [scenario: "fractional latitude out of bounds (-90.5)", coords: [new Coordinates(-105.0, -90.5), new Coordinates(-104.0, 39.0), new Coordinates(-104.0, 40.0)], msg: "Coordinate out of WGS84 bounds"],
+                        [scenario: "NaN coordinate", coords: [new Coordinates(Double.NaN, 39.0), new Coordinates(-104.0, 39.0), new Coordinates(-104.0, 40.0)], msg: "Coordinate values must be finite numbers."],
+                        [scenario: "Infinity coordinate", coords: [new Coordinates(Double.POSITIVE_INFINITY, 39.0), new Coordinates(-104.0, 39.0), new Coordinates(-104.0, 40.0)], msg: "Coordinate values must be finite numbers."]
+                ]
+        ].combinations()
+        scenario = coordCase.scenario
+        coords = coordCase.coords
+        expectedMessageFragment = coordCase.msg
+    }
+
+    @Unroll
+    def "#operation | rejects topologically invalid #scenario with 422 UNPROCESSABLE_ENTITY without recording audit log"(
+            String operation,
+            String scenario,
+            List<Coordinates> coords
+    ) {
+        given: "a seeded target region when updating"
+        UUID targetId = operation == "updateAdministrativeRegion"
+                ? dataBuilder.region().withName("Valid Region Before Update").persist().id()
+                : null
+
+        when: "calling the region write operation with topologically invalid geometry"
+        if (operation == "createAdministrativeRegion") {
+            regionService.createAdministrativeRegion(new CreateAdministrativeRegionRequest("Invalid Region", null, coords), testAdminUser.id())
+        } else {
+            regionService.updateAdministrativeRegion(targetId, new UpdateAdministrativeRegionRequest("Updated Region", null, coords), testAdminUser.id())
+        }
+
+        then: "HTTP 422 Unprocessable Entity is thrown without recording an audit log"
+        HttpStatusException e = thrown(HttpStatusException)
         verifyAll {
             e.status == HttpStatus.UNPROCESSABLE_ENTITY
+            e.message == "Region geometry is topologically invalid"
+            countAuditLogsForActor(testAdminUser.id()) == 0L
         }
+
+        where:
+        [operation, geomCase] << [
+                ["createAdministrativeRegion", "updateAdministrativeRegion"],
+                [
+                        [scenario: "self-intersecting bowtie", coords: bowtieCoordinates()],
+                        [scenario: "collinear triangle", coords: [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(2.0, 2.0)]],
+                        [scenario: "4-point collapsed repeated-vertex ring", coords: [new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 0.0)]]
+                ]
+        ].combinations()
+        scenario = geomCase.scenario
+        coords = geomCase.coords
     }
 
     def "CREATE | should fail when actor user does not exist"() {
@@ -326,25 +411,6 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         def e = thrown(HttpStatusException)
         verifyAll {
             e.status == HttpStatus.NOT_FOUND
-        }
-    }
-
-    def "UPDATE | should fail when updating with topologically invalid geometry"() {
-        given: "an existing administrative region"
-        def createRequest = new CreateAdministrativeRegionRequest("Valid Region Before Update", null, validCoordinates())
-        AdministrativeRegion initial = regionService.createAdministrativeRegion(createRequest, testAdminUser.id())
-        track(initial)
-
-        and: "an update request with a self-intersecting polygon"
-        def updateRequest = new UpdateAdministrativeRegionRequest("Updated Region", null, bowtieCoordinates())
-
-        when: "attempting to update the region"
-        regionService.updateAdministrativeRegion(initial.id(), updateRequest, testAdminUser.id())
-
-        then: "HTTP 422 Unprocessable Entity is thrown"
-        def e = thrown(HttpStatusException)
-        verifyAll {
-            e.status == HttpStatus.UNPROCESSABLE_ENTITY
         }
     }
 

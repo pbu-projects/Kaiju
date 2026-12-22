@@ -1,6 +1,9 @@
 package lol.pbu.kaiju.shared
 
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.exceptions.HttpStatusException
 import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.geom.PrecisionModel
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -87,5 +90,78 @@ class SpatialMappingServiceSpec extends Specification {
             coordinates.length == 4
             coordinates[0].equals2D(coordinates[3])
         }
+    }
+
+    @Unroll
+    def "toValidPolygon returns valid JTS Polygon with SRID 4326 for #caseLabel"(
+            String caseLabel,
+            List<Coordinates> coords,
+            int expectedPoints
+    ) {
+        when:
+        Polygon polygon = service.toValidPolygon(coords, "Geometry is invalid")
+
+        then:
+        verifyAll(polygon) {
+            it != null
+            valid
+            SRID == 4326
+            exteriorRing.numPoints == expectedPoints
+        }
+
+        where:
+        caseLabel             | coords                                                                                                                                  | expectedPoints
+        "valid open triangle" | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(0.5, 1.0)]                                                       | 4
+        "valid closed square" | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(0.0, 1.0), new Coordinates(0.0, 0.0)] | 5
+    }
+
+    @Unroll
+    def "toValidPolygon rejects #caseLabel with 400 BAD_REQUEST"(
+            String caseLabel,
+            List<Coordinates> coords,
+            String expectedMessage
+    ) {
+        when:
+        service.toValidPolygon(coords, "Geometry is invalid")
+
+        then:
+        HttpStatusException e = thrown(HttpStatusException)
+        verifyAll(e) {
+            status == HttpStatus.BAD_REQUEST
+            message == expectedMessage
+        }
+
+        where:
+        caseLabel                  | coords                                                                                                                            | expectedMessage
+        "null list"                | null                                                                                                                              | "A polygon requires at least 3 coordinates."
+        "fewer than 3 points"      | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0)]                                                                            | "A polygon requires at least 3 coordinates."
+        "null element"             | [new Coordinates(0.0, 0.0), null, new Coordinates(1.0, 1.0)]                                                                      | "Polygon coordinates must not contain null elements."
+        "fractional out of bounds" | [new Coordinates(180.5, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 1.0)]                                               | "Coordinate out of WGS84 bounds: longitude must be in [-180, 180] and latitude in [-90, 90]."
+        "NaN coordinate"           | [new Coordinates(Double.NaN, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 1.0)]                                          | "Coordinate values must be finite numbers."
+        "more than 10000 vertices" | (0..<10_001).collect { int i -> new Coordinates(Math.cos(2.0 * Math.PI * i / 10_001.0), Math.sin(2.0 * Math.PI * i / 10_001.0)) } | "A polygon cannot exceed 10000 vertices."
+        "closed 3-point ring"      | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(0.0, 0.0)]                                                 | "A polygon requires at least 3 vertices forming a closed ring."
+        "3 identical points"       | [new Coordinates(0.0, 0.0), new Coordinates(0.0, 0.0), new Coordinates(0.0, 0.0)]                                                 | "A polygon requires at least 3 vertices forming a closed ring."
+    }
+
+    @Unroll
+    def "toValidPolygon rejects #caseLabel with 422 UNPROCESSABLE_ENTITY"(String caseLabel, List<Coordinates> coords) {
+        given:
+        String invalidGeometryMessage = "Custom invalid geometry message"
+
+        when:
+        service.toValidPolygon(coords, invalidGeometryMessage)
+
+        then:
+        HttpStatusException e = thrown(HttpStatusException)
+        verifyAll(e) {
+            status == HttpStatus.UNPROCESSABLE_ENTITY
+            message == invalidGeometryMessage
+        }
+
+        where:
+        caseLabel                         | coords
+        "self-intersecting bowtie"        | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 1.0)]
+        "collinear triangle"              | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(2.0, 2.0)]
+        "4-point collapsed repeated ring" | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 0.0)]
     }
 }

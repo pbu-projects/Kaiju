@@ -160,16 +160,12 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             @NonNull UUID actorUserId
     ) {
         User actor = resolveActor(actorUserId);
+        Polygon polygon = spatialMappingService.toValidPolygon(request.coordinates(), INVALID_GEOMETRY);
 
         AdministrativeRegion parent = null;
         if (request.parentRegionId() != null) {
             parent = regionRepository.findById(request.parentRegionId())
                     .orElseThrow(() -> new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND));
-        }
-
-        Polygon polygon = spatialMappingService.toPolygon(request.coordinates());
-        if (!polygon.isValid()) {
-            throw new HttpStatusException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_GEOMETRY);
         }
 
         Integer level = determineLevel(parent);
@@ -202,6 +198,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             @NonNull UUID actorUserId
     ) {
         User actor = resolveActor(actorUserId);
+        Polygon polygon = spatialMappingService.toValidPolygon(request.coordinates(), INVALID_GEOMETRY);
 
         if (request.parentRegionId() != null && id.equals(request.parentRegionId())) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An administrative region cannot be its own parent");
@@ -213,11 +210,6 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
 
         AdministrativeRegion existing = regionRepository.findById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND));
-
-        Polygon polygon = spatialMappingService.toPolygon(request.coordinates());
-        if (!polygon.isValid()) {
-            throw new HttpStatusException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_GEOMETRY);
-        }
 
         AdministrativeRegion updated = existing.withUpdatedDetails(
                 request.name(),

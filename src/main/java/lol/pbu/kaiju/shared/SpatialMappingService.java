@@ -1,6 +1,10 @@
 package lol.pbu.kaiju.shared;
 
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LinearRing;
@@ -9,11 +13,13 @@ import org.locationtech.jts.geom.Polygon;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Singleton
 public class SpatialMappingService {
 
     public static final int MAX_VERTICES = 10_000;
+    private static final String DEGENERATE_RING = "A polygon requires at least 3 vertices forming a closed ring.";
 
     private final GeometryFactory geometryFactory;
 
@@ -47,6 +53,23 @@ public class SpatialMappingService {
         }
         LinearRing ring = geometryFactory.createLinearRing(coords.toArray(new Coordinate[0]));
         return geometryFactory.createPolygon(ring);
+    }
+
+    public Polygon toValidPolygon(@Nullable List<Coordinates> coordinates, @NonNull String invalidGeometryMessage) {
+        Objects.requireNonNull(invalidGeometryMessage, "invalidGeometryMessage must not be null");
+        Polygon polygon;
+        try {
+            polygon = toPolygon(coordinates);
+        } catch (IllegalArgumentException e) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        if (polygon.getExteriorRing().getNumPoints() < 4) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, DEGENERATE_RING);
+        }
+        if (!polygon.isValid()) {
+            throw new HttpStatusException(HttpStatus.UNPROCESSABLE_ENTITY, invalidGeometryMessage);
+        }
+        return polygon;
     }
 
     private Coordinate toValidatedCoordinate(Coordinates coordinate) {
