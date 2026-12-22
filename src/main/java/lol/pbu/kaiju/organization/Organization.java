@@ -139,7 +139,7 @@ public record Organization(
                 logoUrl,
                 parentId,
                 isPublic,
-                OrganizationProfile.EMPTY,
+                null,
                 OrganizationType.PARTNER
         );
     }
@@ -153,7 +153,6 @@ public record Organization(
             @Nullable OrganizationProfile profile,
             @Nullable OrganizationType organizationType
     ) {
-        OrganizationProfile safeProfile = profile != null ? profile : OrganizationProfile.EMPTY;
         return new Organization(
                 null,
                 name,
@@ -163,10 +162,10 @@ public record Organization(
                 isPublic,
                 VerificationStatus.UNVERIFIED,
                 null,
-                safeProfile.slug(),
-                safeProfile.description(),
-                safeProfile.contactEmail(),
-                safeProfile.contactPhone(),
+                profile != null ? profile.slug() : null,
+                profile != null ? profile.description() : null,
+                profile != null ? profile.contactEmail() : null,
+                profile != null ? profile.contactPhone() : null,
                 organizationType != null ? organizationType : OrganizationType.PARTNER,
                 List.of()
         );
@@ -190,7 +189,7 @@ public record Organization(
             @Nullable UUID parentId,
             @NotNull Boolean isPublic
     ) {
-        return forUpdate(id, name, websiteUrl, logoUrl, parentId, isPublic, OrganizationProfile.EMPTY);
+        return forUpdate(id, name, websiteUrl, logoUrl, parentId, isPublic, null);
     }
 
     public static Organization forUpdate(
@@ -202,7 +201,6 @@ public record Organization(
             @NotNull Boolean isPublic,
             @Nullable OrganizationProfile profile
     ) {
-        OrganizationProfile safeProfile = profile != null ? profile : OrganizationProfile.EMPTY;
         return new Organization(
                 id,
                 name,
@@ -212,10 +210,10 @@ public record Organization(
                 isPublic,
                 null,
                 null,
-                safeProfile.slug(),
-                safeProfile.description(),
-                safeProfile.contactEmail(),
-                safeProfile.contactPhone(),
+                profile != null ? profile.slug() : null,
+                profile != null ? profile.description() : null,
+                profile != null ? profile.contactEmail() : null,
+                profile != null ? profile.contactPhone() : null,
                 OrganizationType.PARTNER,
                 null
         );
@@ -271,7 +269,6 @@ public record Organization(
             @Nullable OrganizationType resolvedOrganizationType,
             @NotNull List<Location> newLocations
     ) {
-        OrganizationProfile safeProfile = normalizedProfile != null ? normalizedProfile : OrganizationProfile.EMPTY;
         return new Organization(
                 null,
                 this.name(),
@@ -281,10 +278,10 @@ public record Organization(
                 this.isPublic(),
                 newVerificationStatus,
                 null,
-                safeProfile.slug(),
-                safeProfile.description(),
-                safeProfile.contactEmail(),
-                safeProfile.contactPhone(),
+                normalizedProfile != null ? normalizedProfile.slug() : null,
+                normalizedProfile != null ? normalizedProfile.description() : null,
+                normalizedProfile != null ? normalizedProfile.contactEmail() : null,
+                normalizedProfile != null ? normalizedProfile.contactPhone() : null,
                 resolvedOrganizationType != null ? resolvedOrganizationType : OrganizationType.PARTNER,
                 newLocations
         );
@@ -312,7 +309,6 @@ public record Organization(
             @Nullable UUID newParentId,
             @Nullable OrganizationProfile normalizedProfile
     ) {
-        OrganizationProfile safeProfile = normalizedProfile != null ? normalizedProfile : OrganizationProfile.EMPTY;
         return new Organization(
                 this.id(),
                 source.name(),
@@ -322,10 +318,10 @@ public record Organization(
                 source.isPublic(),
                 this.verificationStatus(),
                 this.verificationExpiresAt(),
-                safeProfile.slug(),
-                safeProfile.description(),
-                safeProfile.contactEmail(),
-                safeProfile.contactPhone(),
+                normalizedProfile != null ? normalizedProfile.slug() : null,
+                normalizedProfile != null ? normalizedProfile.description() : null,
+                normalizedProfile != null ? normalizedProfile.contactEmail() : null,
+                normalizedProfile != null ? normalizedProfile.contactPhone() : null,
                 this.organizationType(),
                 this.locations()
         );

@@ -28,7 +28,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 @Singleton
 public class DefaultOrganizationService implements OrganizationService {
@@ -42,7 +41,6 @@ public class DefaultOrganizationService implements OrganizationService {
     private static final int MAX_WEBSITE_URL_LENGTH = 255;
     private static final int MAX_LOGO_URL_LENGTH = 500;
     private static final int MAX_SLUG_LENGTH = 120;
-    private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9]+(?:-[a-z0-9]+)*$");
 
     private static final Map<VerificationStatus, Set<VerificationStatus>> VALID_STATUS_TRANSITIONS = Map.of(
             VerificationStatus.UNVERIFIED, Set.of(
@@ -591,13 +589,25 @@ public class DefaultOrganizationService implements OrganizationService {
             return null;
         }
         String lowercased = normalized.toLowerCase(Locale.ROOT);
-        if (lowercased.length() > MAX_SLUG_LENGTH || !SLUG_PATTERN.matcher(lowercased).matches()) {
+        if (lowercased.length() > MAX_SLUG_LENGTH || !isValidSlug(lowercased)) {
             throw new HttpStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Organization slug must contain only lowercase letters, numbers, and single hyphens"
             );
         }
         return lowercased;
+    }
+
+    private static boolean isValidSlug(String slug) {
+        return !slug.isEmpty()
+                && !slug.startsWith("-")
+                && !slug.endsWith("-")
+                && !slug.contains("--")
+                && slug.chars().allMatch(DefaultOrganizationService::isSlugChar);
+    }
+
+    private static boolean isSlugChar(int ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
     }
 
     private static OrganizationProfile normalizedProfile(@Nullable String normalizedSlug, Organization organization) {
