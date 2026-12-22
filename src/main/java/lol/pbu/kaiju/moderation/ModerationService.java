@@ -43,6 +43,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -171,8 +172,20 @@ public class ModerationService {
             );
         }
 
+        ProjectStatus previousStatus = existing.status();
         Project rejected = projectRepository.update(existing.withRejected(normalizedReason));
         auditService.recordProjectAudit(rejected, actor, AuditAction.REJECTED, normalizedReason);
+
+        OffsetDateTime nowUtc = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        List<String> cancelledVolunteerEmails =
+                moderationRepository.cancelUpcomingSignupsForProject(projectId, nowUtc);
+        if (previousStatus != ProjectStatus.PENDING || !cancelledVolunteerEmails.isEmpty()) {
+            notificationService.queueActiveProjectRejectionNotices(
+                    rejected,
+                    normalizedReason,
+                    cancelledVolunteerEmails
+            );
+        }
         return rejected;
     }
 
@@ -369,6 +382,7 @@ public class ModerationService {
             return false;
         }
 
+        String fromTier = locked.moderationTier() != null ? locked.moderationTier().name() : "UNASSIGNED";
         boolean isVirtual = project.locations() == null || project.locations().isEmpty();
         if (locked.moderationTier() == ModerationTier.TIER_1 || locked.moderationTier() == null) {
             Optional<AdministrativeRegion> nextAncestor = findEscalationTargetRegion(
@@ -387,6 +401,16 @@ public class ModerationService {
                         nowUtc
                 );
                 if (updated > 0) {
+                    String targetRegionName = Objects.requireNonNullElse(
+                            Text.normalize(ancestor.name()),
+                            "Assigned Region"
+                    );
+                    auditService.recordSystemProjectAudit(
+                            project,
+                            AuditAction.ESCALATED,
+                            "Escalated from " + fromTier + " to TIER_2 (" + targetRegionName + ")",
+                            nowUtc
+                    );
                     String dedupeToken = "ESC:TIER_2:" + ancestor.id() + ":" + nowUtc.toEpochSecond();
                     notificationService.queueReviewAssignmentNotices(project, ancestor, true, dedupeToken);
                     return true;
@@ -403,6 +427,12 @@ public class ModerationService {
                 nowUtc
         );
         if (updated > 0) {
+            auditService.recordSystemProjectAudit(
+                    project,
+                    AuditAction.ESCALATED,
+                    "Escalated from " + fromTier + " to HQ",
+                    nowUtc
+            );
             String dedupeToken = "ESC:HQ:" + nowUtc.toEpochSecond();
             notificationService.queueHqReviewAssignmentNotices(project, true, dedupeToken);
             return true;

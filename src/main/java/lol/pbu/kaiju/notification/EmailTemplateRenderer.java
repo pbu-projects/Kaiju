@@ -162,6 +162,15 @@ public class EmailTemplateRenderer {
             Project project,
             @Nullable String customMessage
     ) {
+        return renderProjectCancellation(recipientEmail, project, customMessage, null);
+    }
+
+    public EmailMessage renderProjectCancellation(
+            String recipientEmail,
+            Project project,
+            @Nullable String customMessage,
+            @Nullable String messageHeading
+    ) {
         String safeRecipient = requireRecipientEmail(
                 recipientEmail,
                 "Recipient email is required to render project cancellation."
@@ -173,6 +182,7 @@ public class EmailTemplateRenderer {
                 safeOrganizationName(organization != null ? organization.name() : null),
                 sanitizeHttpUrl(organization != null ? organization.websiteUrl() : null),
                 sanitizeBodyText(customMessage),
+                messageHeading,
                 properties.directoryUrl()
         );
         String subject = buildSubject("Project cancelled: ", view.projectTitle());
@@ -798,7 +808,7 @@ public class EmailTemplateRenderer {
             sb.append(ORG_WEBSITE_PREFIX).append(view.organizationWebsiteUrl()).append("\n");
         }
         if (view.customMessage() != null) {
-            sb.append("\nMessage from the organizer:\n").append(view.customMessage()).append("\n");
+            sb.append("\n").append(view.messageHeading()).append("\n").append(view.customMessage()).append("\n");
         }
         sb.append("\nBrowse volunteer opportunities: ").append(view.directoryUrl()).append("\n");
         return sb.toString();

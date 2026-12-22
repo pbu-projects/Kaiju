@@ -4,8 +4,13 @@ import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AuditAction as DomainAuditAction
+import lol.pbu.kaiju.audit.AuditService
+import lol.pbu.kaiju.audit.ProjectAuditLog as DomainProjectAuditLog
+import lol.pbu.kaiju.audit.ProjectAuditLogRepository
 import lol.pbu.kaiju.client.api.DefaultApi
 import lol.pbu.kaiju.client.model.AdministrativeRegion
+import lol.pbu.kaiju.client.model.AuditAction
 import lol.pbu.kaiju.client.model.AvailabilityUnit
 import lol.pbu.kaiju.client.model.ContactRoute
 import lol.pbu.kaiju.client.model.ContactRoutingTarget
@@ -39,6 +44,7 @@ import lol.pbu.kaiju.client.model.PersonalPlanView
 import lol.pbu.kaiju.client.model.PhysicalDemand
 import lol.pbu.kaiju.client.model.PlanScope
 import lol.pbu.kaiju.client.model.Project
+import lol.pbu.kaiju.client.model.ProjectAuditLog
 import lol.pbu.kaiju.client.model.ProjectBoundaryRequest
 import lol.pbu.kaiju.client.model.ProjectContributionRequest
 import lol.pbu.kaiju.client.model.ProjectDetailView
@@ -80,6 +86,12 @@ class ApiClientSpec extends BaseControllerSpec {
 
     @Inject
     ClientAuthFilter clientAuthFilter
+
+    @Inject
+    AuditService auditService
+
+    @Inject
+    ProjectAuditLogRepository projectAuditLogRepository
 
     protected void loginAs(TestPersonas.Persona persona) {
         Map<String, Object> claims = [
@@ -401,6 +413,43 @@ class ApiClientSpec extends BaseControllerSpec {
 
         then: "administrative region audit logs response is valid"
         regionLogs != null
+    }
+
+    def "can deserialize ESCALATED project audit log with null actor"() {
+        given: "a persisted ESCALATED project audit log with null actor"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        def project = dataBuilder.project()
+                .withTitle("Client Escalation Audit ${UUID.randomUUID().toString().take(6)}")
+                .withDescription("Project for testing ESCALATED audit log deserialization.")
+                .persist()
+        DomainProjectAuditLog saved = auditService.recordSystemProjectAudit(
+                project,
+                DomainAuditAction.ESCALATED,
+                "Escalated from TIER_1 to HQ"
+        )
+
+        when: "fetching the audit log by ID and in the audit log list via DefaultApi"
+        ProjectAuditLog byId = defaultApi.getProjectAuditLog(saved.id())
+        CursoredPageProjectAuditLog page = defaultApi.getProjectAuditLogs(null)
+
+        then: "ESCALATED action and null actor deserialize cleanly"
+        verifyAll(byId) {
+            it != null
+            id == saved.id()
+            action == AuditAction.ESCALATED
+            actor == null
+            reason == "Escalated from TIER_1 to HQ"
+            project?.id == project.id()
+        }
+        verifyAll(page) {
+            it != null
+            content != null
+        }
+
+        cleanup:
+        if (saved?.id() != null) {
+            projectAuditLogRepository.removeById(saved.id())
+        }
     }
 
     def "can list region users and organization users"() {

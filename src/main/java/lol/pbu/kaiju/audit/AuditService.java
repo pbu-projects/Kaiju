@@ -6,6 +6,7 @@ import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public interface AuditService {
@@ -23,6 +24,21 @@ public interface AuditService {
             @NonNull User actor,
             @NonNull AuditAction action,
             @Nullable String reason
+    );
+
+    @NonNull
+    ProjectAuditLog recordSystemProjectAudit(
+            @NonNull Project project,
+            @NonNull AuditAction action,
+            @Nullable String reason
+    );
+
+    @NonNull
+    ProjectAuditLog recordSystemProjectAudit(
+            @NonNull Project project,
+            @NonNull AuditAction action,
+            @Nullable String reason,
+            @NonNull OffsetDateTime createdAt
     );
 
     @NonNull

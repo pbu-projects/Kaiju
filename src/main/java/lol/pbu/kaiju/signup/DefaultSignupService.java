@@ -74,6 +74,7 @@ public class DefaultSignupService implements SignupService {
         String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
         User actor = resolveAndValidateCaller(actorUserId, request);
 
+        shiftRepository.lockProjectForShareByShiftId(shiftId);
         shiftRepository.lockShiftById(shiftId);
         Shift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, SHIFT_NOT_FOUND));

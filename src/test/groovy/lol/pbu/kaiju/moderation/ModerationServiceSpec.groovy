@@ -24,6 +24,7 @@ import lol.pbu.kaiju.notification.EmailSender
 import lol.pbu.kaiju.notification.NotificationOutbox
 import lol.pbu.kaiju.notification.NotificationOutboxRepository
 import lol.pbu.kaiju.notification.NotificationService
+import lol.pbu.kaiju.notification.NotificationStatus
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationRepository
 import lol.pbu.kaiju.organization.VerificationStatus
@@ -41,6 +42,12 @@ import lol.pbu.kaiju.security.AuthorizationService
 import lol.pbu.kaiju.security.PermissionQueryRepository
 import lol.pbu.kaiju.shared.Coordinates
 import lol.pbu.kaiju.shared.SpatialMappingService
+import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.signup.CreateShiftSignupRequest
+import lol.pbu.kaiju.signup.ShiftSignup
+import lol.pbu.kaiju.signup.ShiftSignupRepository
+import lol.pbu.kaiju.signup.SignupService
+import lol.pbu.kaiju.signup.SignupStatus
 import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRepository
 import lol.pbu.kaiju.user.UserRole
@@ -57,7 +64,11 @@ import java.sql.ResultSet
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 @Property(name = "kaiju.notifications.enabled", value = "true")
 @Property(name = "kaiju.notifications.retry-poll-interval", value = "1h")
@@ -103,6 +114,12 @@ class ModerationServiceSpec extends BaseControllerSpec {
     @Inject
     TransactionOperations<Connection> transactionOperations
 
+    @Inject
+    ShiftSignupRepository shiftSignupRepository
+
+    @Inject
+    SignupService signupService
+
     RecordingSender recordingSender = new RecordingSender()
 
     @MockBean(EmailSender)
@@ -112,6 +129,26 @@ class ModerationServiceSpec extends BaseControllerSpec {
 
     def setup() {
         recordingSender.sent.clear()
+    }
+
+    def cleanup() {
+        awaitOutboxIdle()
+    }
+
+    private void awaitOutboxIdle() {
+        new PollingConditions(timeout: 5, initialDelay: 0.01, delay: 0.02).eventually {
+            assert countActiveOutboxRows() == 0
+        }
+    }
+
+    private int countActiveOutboxRows() {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM notification_outbox WHERE status IN ('PENDING', 'PROCESSING')"
+             );
+             ResultSet rs = stmt.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0
+        }
     }
 
     private Polygon boxPolygon(double minLon, double minLat, double maxLon, double maxLat) {
@@ -1054,6 +1091,252 @@ class ModerationServiceSpec extends BaseControllerSpec {
             }
         }
         return planLines
+    }
+
+    @Unroll
+    def "REJECT MATRIX | #initialStatus with #signupPresence -> cancels signups and notifies (#expectedNotification)"() {
+        given: "a verified org with admin/manager and a #initialStatus project (#signupPresence)"
+        String suffix = UUID.randomUUID().toString().take(6)
+        Organization org = dataBuilder.organization().withName("RejMatrix ${suffix}").asPublic().verified().persist()
+        User orgAdmin = dataBuilder.user().asStandardUser().persist()
+        User orgManager = dataBuilder.user().asStandardUser().persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+        dataBuilder.organizationUser().asOrgManager(orgManager, org).persist()
+
+        Location loc = dataBuilder.location()
+                .withName("Matrix Site")
+                .withAddress("100 Test St", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withTitle("RejMatrix Proj ${suffix}")
+                .withDescription("Project testing rejection status and signup matrix.")
+                .withStatus(initialStatus)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        Shift shift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(loc)
+                .withTimes(start, start.plusHours(2))
+                .withCapacity(10)
+                .persist()
+        ShiftSignup signup = signupPresence == "has-upcoming-signup"
+                ? shiftSignupRepository.save(ShiftSignup.forUser(shift, null, volunteer, 1, null))
+                : null
+        if (signup != null) {
+            dataBuilder.trackShiftSignup(signup.id())
+        }
+        recordingSender.sent.clear()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "rejecting the project"
+        Project rejected = moderationService.rejectProject(project.id(), "Matrix rejection reason", globalAdmin.id())
+
+        then: "status is REJECTED, any upcoming signup is cancelled, and expected notifications match"
+        verifyAll(rejected) {
+            status() == ProjectStatus.REJECTED
+            rejectionReason() == "Matrix rejection reason"
+        }
+        if (signup != null) {
+            ShiftSignup afterSignup = shiftSignupRepository.findById(signup.id()).orElseThrow()
+            verifyAll(afterSignup) {
+                status() == SignupStatus.CANCELLED
+                cancelledAt() != null
+            }
+        }
+        if (expectedNotification == "none") {
+            Thread.sleep(150)
+            verifyAll {
+                recordingSender.sent.isEmpty()
+                findAndTrackOutboxByRecipients([orgAdmin.email(), orgManager.email(), volunteer.email()]).isEmpty()
+            }
+        } else {
+            List<String> expectedOrgs = [orgAdmin.email(), orgManager.email()]
+            List<String> expectedRecipients = signup != null ? expectedOrgs + [volunteer.email()] : expectedOrgs
+            List<NotificationOutbox> outboxRows = []
+            conditions.eventually {
+                assert expectedRecipients.every { email -> recordingSender.sent.count { it.recipientEmail() == email } == 1 }
+                outboxRows = findAndTrackOutboxByRecipients(expectedRecipients)
+                assert outboxRows.size() == expectedRecipients.size()
+                assert outboxRows.every { it.status() == NotificationStatus.SENT }
+            }
+            verifyAll {
+                expectedOrgs.every { email ->
+                    recordingSender.sent.find { it.recipientEmail() == email }.with {
+                        bodyText().contains("Rejection reason:") && bodyText().contains("Matrix rejection reason")
+                    }
+                }
+                if (signup != null) {
+                    recordingSender.sent.find { it.recipientEmail() == volunteer.email() }.with {
+                        bodyText().contains("Update from Volunteer Monster:") && !bodyText().contains("Matrix rejection reason")
+                    }
+                }
+            }
+        }
+
+        where:
+        [initialStatus, signupPresence] << [
+                [ProjectStatus.ACTIVE, ProjectStatus.FLAGGED, ProjectStatus.PENDING_UPDATE, ProjectStatus.PENDING],
+                ["has-upcoming-signup", "no-signup"]
+        ].combinations()
+        expectedNotification = (initialStatus == ProjectStatus.PENDING && signupPresence == "no-signup") ? "none" : "sent"
+    }
+
+    def "REJECT CONCURRENCY | rejectProject and createSignup serialize with zero surviving REGISTERED signups"() {
+        given: "an active project with a future shift, a volunteer, and a global admin"
+        String suffix = UUID.randomUUID().toString().take(6)
+        Organization org = dataBuilder.organization().withName("RejConc ${suffix}").asPublic().verified().persist()
+        User orgAdmin = dataBuilder.user().asStandardUser().persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+
+        Location loc = dataBuilder.location()
+                .withName("Conc Site")
+                .withAddress("100 Conc Way", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withTitle("Conc Reject Signup ${suffix}")
+                .withDescription("Concurrency test between rejectProject and createSignup.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        Shift shift = dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, start.plusHours(2)).withCapacity(10).persist()
+
+        when: "rejectProject and createSignup race on a CyclicBarrier"
+        CyclicBarrier barrier = new CyclicBarrier(2)
+        UUID createdSignupId = null
+        HttpStatusException signupError = null
+        try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<Project> rejectFuture = pool.submit({ ->
+                barrier.await()
+                moderationService.rejectProject(project.id(), "Concurrent active rejection", globalAdmin.id())
+            } as Callable<Project>)
+            Future<UUID> signupFuture = pool.submit({ ->
+                barrier.await()
+                try {
+                    def res = signupService.createSignup(shift.id(), new CreateShiftSignupRequest(null, null, null, 1), volunteer.id(), null)
+                    return res.signup().id()
+                } catch (HttpStatusException ex) {
+                    signupError = ex
+                    return null
+                }
+            } as Callable<UUID>)
+
+            rejectFuture.get()
+            createdSignupId = signupFuture.get()
+        }
+
+        then: "zero REGISTERED signups survive on the REJECTED project"
+        if (createdSignupId != null) {
+            dataBuilder.trackShiftSignup(createdSignupId)
+        }
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+        List<String> expectedRecipients = [orgAdmin.email()]
+        conditions.eventually {
+            def rows = findAndTrackOutboxByRecipients([orgAdmin.email(), volunteer.email()])
+            assert rows.size() >= expectedRecipients.size()
+            assert rows.every { it.status() == NotificationStatus.SENT }
+        }
+        verifyAll {
+            projectRepository.findById(project.id()).orElseThrow().status() == ProjectStatus.REJECTED
+            shiftSignupRepository.findByShiftIdAndStatus(shift.id(), SignupStatus.REGISTERED).isEmpty()
+            (createdSignupId != null && shiftSignupRepository.findById(createdSignupId).orElseThrow().status() == SignupStatus.CANCELLED) ||
+                    (signupError != null && signupError.status == HttpStatus.NOT_FOUND)
+        }
+    }
+
+    def "REJECT CONCURRENCY | concurrent double rejectProject returns one 200 and one 400 with one audit row and one email batch"() {
+        given: "an active project with an upcoming signup and an org admin"
+        String suffix = UUID.randomUUID().toString().take(6)
+        Organization org = dataBuilder.organization().withName("DoubleRej ${suffix}").asPublic().verified().persist()
+        User orgAdmin = dataBuilder.user().asStandardUser().persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+
+        Location loc = dataBuilder.location()
+                .withName("Double Site")
+                .withAddress("200 Double Way", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withTitle("Double Reject ${suffix}")
+                .withDescription("Concurrency test for double active project rejection.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).truncatedTo(ChronoUnit.SECONDS)
+        Shift shift = dataBuilder.shift().forProject(project).atLocation(loc).withTimes(start, start.plusHours(2)).withCapacity(10).persist()
+        ShiftSignup signup = shiftSignupRepository.save(ShiftSignup.forUser(shift, null, volunteer, 1, null))
+        dataBuilder.trackShiftSignup(signup.id())
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "two HTTP POST /projects/{id}/reject calls race on a CyclicBarrier"
+        CyclicBarrier barrier = new CyclicBarrier(2)
+        List<HttpStatus> statuses = []
+        try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<HttpStatus> f1 = pool.submit({ ->
+                barrier.await()
+                return invokeRejectHttp(project.id(), globalAdmin.id(), "First concurrent reject")
+            } as Callable<HttpStatus>)
+            Future<HttpStatus> f2 = pool.submit({ ->
+                barrier.await()
+                return invokeRejectHttp(project.id(), globalAdmin.id(), "Second concurrent reject")
+            } as Callable<HttpStatus>)
+            statuses = [f1.get(), f2.get()]
+        }
+
+        then: "exactly one succeeds (200) and one fails (400), with 1 REJECTED audit row and 1 email batch"
+        List<NotificationOutbox> outboxRows = []
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == orgAdmin.email() } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+            outboxRows = findAndTrackOutboxByRecipients([orgAdmin.email(), volunteer.email()])
+            assert outboxRows.size() == 2
+            assert outboxRows.every { it.status() == NotificationStatus.SENT }
+        }
+        int rejectAuditCount = countProjectAuditRows(project.id(), AuditAction.REJECTED)
+        verifyAll {
+            statuses.toSorted() == [HttpStatus.OK, HttpStatus.BAD_REQUEST]
+            rejectAuditCount == 1
+            outboxRows.size() == 2
+            recordingSender.sent.count { it.recipientEmail() == orgAdmin.email() } == 1
+            recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
+            shiftSignupRepository.findById(signup.id()).orElseThrow().status() == SignupStatus.CANCELLED
+        }
+    }
+
+    private HttpStatus invokeRejectHttp(UUID projectId, UUID actorId, String reason) {
+        try {
+            return client.exchange(
+                    asGlobalAdmin(HttpRequest.POST("/projects/${projectId}/reject", new RejectProjectRequest(reason)), actorId.toString()),
+                    Project
+            ).status
+        } catch (HttpClientResponseException ex) {
+            return ex.status
+        }
+    }
+
+    private int countProjectAuditRows(UUID projectId, AuditAction action) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM project_audit_logs WHERE project_id = ? AND action = ?"
+             )) {
+            stmt.setObject(1, projectId)
+            stmt.setString(2, action.name())
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0
+            }
+        }
     }
 
     static class RecordingSender implements EmailSender {

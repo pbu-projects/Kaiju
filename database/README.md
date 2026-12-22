@@ -77,7 +77,7 @@ Holds app profiles and roles (`GLOBAL_ADMIN`, `REGION_DIRECTOR`, `REGION_AGENT`,
 
 Three audit tables track changes so moderators and admins can see what happened and when:
 
-- **`project_audit_logs`**: Records `CREATED`, `APPROVED`, `REJECTED`, and `EDITED` actions by `actor_id` with an optional `reason` (kept for soft-deleted projects).
+- **`project_audit_logs`**: Records `CREATED`, `APPROVED`, `REJECTED`, `EDITED`, and `ESCALATED` actions with an optional `reason` (kept for soft-deleted projects). Human actions require `actor_id`; automated `ESCALATED` actions leave `actor_id` as `NULL`.
 - **`organization_audit_logs`**: Records `previous_status`, `new_status`, and `reason` by `actor_id`.
 - **`administrative_region_audit_logs`**: Records `CREATE`, `UPDATE`, `DELETE`, and `BOUNDARY_INGEST` actions with `JSONB` metadata, and keeps rows even if the region is deleted.
 - **Reading**: [Event Sourcing & Audit Logs]

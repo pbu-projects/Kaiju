@@ -34,7 +34,7 @@
                                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FAF8F5;border:1px solid #E8E1D8;border-radius:8px;margin-bottom:20px;">
                                     <tr>
                                         <td style="padding:16px 18px;font-size:14px;line-height:1.6;">
-                                            <div style="margin-bottom:6px;"><strong>Message from the organizer:</strong></div>
+                                            <div style="margin-bottom:6px;"><strong>${view.messageHeading()}</strong></div>
                                             <div style="white-space:pre-line;">${view.customMessage()}</div>
                                         </td>
                                     </tr>

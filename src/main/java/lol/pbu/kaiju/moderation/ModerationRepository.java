@@ -2,6 +2,7 @@ package lol.pbu.kaiju.moderation;
 
 import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.notification.EmailTemplateRenderer;
 import org.jspecify.annotations.Nullable;
 
 import java.sql.PreparedStatement;
@@ -10,8 +11,12 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -126,6 +131,37 @@ class ModerationRepository {
             WHERE id = ?
               AND deleted_at IS NULL
               AND status IN ('PENDING', 'PENDING_UPDATE')
+            """;
+
+    private static final String CANCEL_UPCOMING_SIGNUPS_FOR_PROJECT_SQL = """
+            WITH targets AS MATERIALIZED (
+                SELECT ss.id
+                FROM shift_signups ss
+                JOIN shifts s ON s.id = ss.shift_id
+                LEFT JOIN shift_slots sl ON sl.id = ss.slot_id
+                WHERE s.project_id = ?
+                  AND ss.status = 'REGISTERED'
+                  AND s.end_time > ?
+                  AND (sl.id IS NULL OR sl.end_time > ?)
+                ORDER BY ss.shift_id, ss.id
+                FOR UPDATE OF ss
+            ),
+            cancelled AS (
+                UPDATE shift_signups ss
+                SET status = 'CANCELLED',
+                    cancelled_at = ?
+                FROM targets t
+                WHERE ss.id = t.id
+                RETURNING ss.user_id, ss.guest_email
+            )
+            SELECT DISTINCT BTRIM(COALESCE(u.email, c.guest_email)) AS email
+            FROM cancelled c
+            LEFT JOIN users u ON u.id = c.user_id
+            WHERE (c.user_id IS NULL OR u.deleted_at IS NULL)
+              AND COALESCE(u.email, c.guest_email) IS NOT NULL
+              AND BTRIM(COALESCE(u.email, c.guest_email)) <> ''
+              AND BTRIM(COALESCE(u.email, c.guest_email)) !~ E'[[:space:]\\\\x00-\\\\x1F\\\\x7F]'
+            ORDER BY email ASC
             """;
 
     private final JdbcOperations jdbcOperations;
@@ -260,6 +296,29 @@ class ModerationRepository {
                 stmt.setObject(4, escalatedAt.withOffsetSameInstant(ZoneOffset.UTC));
                 stmt.setObject(5, projectId);
                 return stmt.executeUpdate();
+            }
+        });
+    }
+
+    List<String> cancelUpcomingSignupsForProject(UUID projectId, OffsetDateTime nowUtc) {
+        OffsetDateTime utcNow = nowUtc.withOffsetSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        return jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(CANCEL_UPCOMING_SIGNUPS_FOR_PROJECT_SQL)) {
+                stmt.setObject(1, projectId);
+                stmt.setObject(2, utcNow);
+                stmt.setObject(3, utcNow);
+                stmt.setObject(4, utcNow);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    Map<String, String> uniqueByLower = new LinkedHashMap<>();
+                    while (rs.next()) {
+                        String raw = rs.getString("email");
+                        String sanitized = EmailTemplateRenderer.sanitizeHeaderText(raw);
+                        if (raw != null && sanitized != null && sanitized.equals(raw.trim())) {
+                            uniqueByLower.putIfAbsent(sanitized.toLowerCase(Locale.ROOT), sanitized);
+                        }
+                    }
+                    return List.copyOf(uniqueByLower.values());
+                }
             }
         });
     }

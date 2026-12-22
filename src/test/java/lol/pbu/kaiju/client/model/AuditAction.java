@@ -41,6 +41,9 @@ public enum AuditAction {
 
     @JsonProperty("EDITED")
     EDITED("EDITED"),
+
+    @JsonProperty("ESCALATED")
+    ESCALATED("ESCALATED"),
     ;
 
     public static final Map<String, AuditAction> VALUE_MAPPING = Map.copyOf(Arrays.stream(values())
