@@ -19,6 +19,7 @@ import java.util.Objects;
 public class SpatialMappingService {
 
     public static final int MAX_VERTICES = 10_000;
+    private static final String MIN_COORDINATES_MESSAGE = "A polygon requires at least 3 coordinates.";
     private static final String DEGENERATE_RING = "A polygon requires at least 3 vertices forming a closed ring.";
 
     private final GeometryFactory geometryFactory;
@@ -37,7 +38,7 @@ public class SpatialMappingService {
 
     public Polygon toPolygon(List<Coordinates> coordinates) {
         if (coordinates == null || coordinates.size() < 3) {
-            throw new IllegalArgumentException("A polygon requires at least 3 coordinates.");
+            throw new IllegalArgumentException(MIN_COORDINATES_MESSAGE);
         }
         if (coordinates.size() > MAX_VERTICES) {
             throw new IllegalArgumentException("A polygon cannot exceed " + MAX_VERTICES + " vertices.");
@@ -57,6 +58,9 @@ public class SpatialMappingService {
 
     public Polygon toValidPolygon(@Nullable List<Coordinates> coordinates, @NonNull String invalidGeometryMessage) {
         Objects.requireNonNull(invalidGeometryMessage, "invalidGeometryMessage must not be null");
+        if (coordinates == null || coordinates.size() < 3) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, MIN_COORDINATES_MESSAGE);
+        }
         Polygon polygon;
         try {
             polygon = toPolygon(coordinates);
