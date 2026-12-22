@@ -335,7 +335,7 @@ public class DefaultProjectService implements ProjectService {
                 .withBoundaries(synced.boundaries())
                 .withContributions(synced.contributions())
                 .withStatus(newStatus);
-        ModerationUpdatePlan moderationPlan = planModerationUpdate(
+        ModerationUpdatePlan moderationPlan = planModerationUpdate(new ModerationUpdateContext(
                 existing,
                 candidate,
                 baseToSave,
@@ -344,7 +344,7 @@ public class DefaultProjectService implements ProjectService {
                 requestedRegionId,
                 newStatus,
                 prepared
-        );
+        ));
 
         Project updated;
         try {
@@ -488,29 +488,22 @@ public class DefaultProjectService implements ProjectService {
         return value.substring(start, end);
     }
 
-    private ModerationUpdatePlan planModerationUpdate(
-            Project existing,
-            Project candidate,
-            Project baseToSave,
-            @Nullable UUID effectiveOrgId,
-            @Nullable AdministrativeRegion targetRegion,
-            @Nullable UUID requestedRegionId,
-            ProjectStatus newStatus,
-            PreparedRelations prepared
-    ) {
+    private ModerationUpdatePlan planModerationUpdate(ModerationUpdateContext ctx) {
         OffsetDateTime nowUtc = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-        boolean existingPending = isPendingStatus(existing.status());
-        boolean newPending = isPendingStatus(newStatus);
-        UUID existingRegionId = existing.managingRegion() != null ? existing.managingRegion().id() : null;
+        boolean existingPending = isPendingStatus(ctx.existing().status());
+        boolean newPending = isPendingStatus(ctx.newStatus());
+        UUID existingRegionId = ctx.existing().managingRegion() != null
+                ? ctx.existing().managingRegion().id()
+                : null;
 
         if (!existingPending && newPending) {
             ModerationAssignment assignment = moderationService.resolveSubmissionAssignment(
-                    effectiveOrgId,
-                    targetRegion,
-                    prepared.locations(),
+                    ctx.effectiveOrgId(),
+                    ctx.targetRegion(),
+                    ctx.prepared().locations(),
                     nowUtc
             );
-            Project withState = baseToSave.withModerationState(
+            Project withState = ctx.baseToSave().withModerationState(
                     assignment.managingRegion(),
                     null,
                     assignment.tier(),
@@ -521,53 +514,40 @@ public class DefaultProjectService implements ProjectService {
         }
 
         if (existingPending && newPending) {
-            return planPendingToPendingUpdate(
-                    existing,
-                    candidate,
-                    baseToSave,
-                    effectiveOrgId,
-                    targetRegion,
-                    existingRegionId,
-                    requestedRegionId,
-                    prepared,
-                    nowUtc
-            );
+            return planPendingToPendingUpdate(ctx, existingRegionId, nowUtc);
         }
 
-        if (newStatus == ProjectStatus.ACTIVE) {
+        if (ctx.newStatus() == ProjectStatus.ACTIVE) {
             return new ModerationUpdatePlan(
-                    baseToSave.withModerationState(targetRegion, null, null, null, null),
+                    ctx.baseToSave().withModerationState(ctx.targetRegion(), null, null, null, null),
                     null,
                     false
             );
         }
-        return new ModerationUpdatePlan(baseToSave, null, false);
+        return new ModerationUpdatePlan(ctx.baseToSave(), null, false);
     }
 
     private ModerationUpdatePlan planPendingToPendingUpdate(
-            Project existing,
-            Project candidate,
-            Project baseToSave,
-            @Nullable UUID effectiveOrgId,
-            @Nullable AdministrativeRegion targetRegion,
+            ModerationUpdateContext ctx,
             @Nullable UUID existingRegionId,
-            @Nullable UUID requestedRegionId,
-            PreparedRelations prepared,
             OffsetDateTime nowUtc
     ) {
+        Project existing = ctx.existing();
+        AdministrativeRegion targetRegion = ctx.targetRegion();
+        PreparedRelations prepared = ctx.prepared();
         boolean locationLeftTargetRegion = targetRegion != null && targetRegion.id() != null
                 && (prepared.locations().isEmpty()
-                    || !projectAccessService.areAllLocationsInRegion(candidate, targetRegion.id()));
+                    || !projectAccessService.areAllLocationsInRegion(ctx.candidate(), targetRegion.id()));
         boolean movedIntoRegionFromHq = !prepared.locations().isEmpty()
                 && (targetRegion == null
                     || (existing.moderationTier() == ModerationTier.HQ && prepared.existingLocations().isEmpty()));
-        boolean shouldReroute = requestedRegionId == null
+        boolean shouldReroute = ctx.requestedRegionId() == null
                 && prepared.locationsModified()
                 && (locationLeftTargetRegion || movedIntoRegionFromHq);
 
         if (shouldReroute) {
             ModerationAssignment assignment = moderationService.resolveSubmissionAssignment(
-                    effectiveOrgId,
+                    ctx.effectiveOrgId(),
                     null,
                     prepared.locations(),
                     nowUtc
@@ -576,7 +556,7 @@ public class DefaultProjectService implements ProjectService {
             boolean queueOrRegionChanged = !Objects.equals(existingRegionId, newRegionId)
                     || existing.moderationTier() != assignment.tier();
             if (queueOrRegionChanged) {
-                Project withState = baseToSave.withModerationState(
+                Project withState = ctx.baseToSave().withModerationState(
                         assignment.managingRegion(),
                         null,
                         assignment.tier(),
@@ -586,20 +566,20 @@ public class DefaultProjectService implements ProjectService {
                 return new ModerationUpdatePlan(withState, assignment, true);
             }
             return new ModerationUpdatePlan(
-                    preserveOrInitializeModerationState(baseToSave, existing, targetRegion, nowUtc),
+                    preserveOrInitializeModerationState(ctx.baseToSave(), existing, targetRegion, nowUtc),
                     null,
                     false
             );
         }
 
-        if (requestedRegionId != null && !Objects.equals(existingRegionId, requestedRegionId)) {
+        if (ctx.requestedRegionId() != null && !Objects.equals(existingRegionId, ctx.requestedRegionId())) {
             ModerationAssignment assignment = moderationService.resolveSubmissionAssignment(
-                    effectiveOrgId,
+                    ctx.effectiveOrgId(),
                     targetRegion,
                     prepared.locations(),
                     nowUtc
             );
-            Project withState = baseToSave.withModerationState(
+            Project withState = ctx.baseToSave().withModerationState(
                     assignment.managingRegion(),
                     null,
                     ModerationTier.TIER_1,
@@ -610,10 +590,22 @@ public class DefaultProjectService implements ProjectService {
         }
 
         return new ModerationUpdatePlan(
-                preserveOrInitializeModerationState(baseToSave, existing, targetRegion, nowUtc),
+                preserveOrInitializeModerationState(ctx.baseToSave(), existing, targetRegion, nowUtc),
                 null,
                 false
         );
+    }
+
+    private record ModerationUpdateContext(
+            Project existing,
+            Project candidate,
+            Project baseToSave,
+            @Nullable UUID effectiveOrgId,
+            @Nullable AdministrativeRegion targetRegion,
+            @Nullable UUID requestedRegionId,
+            ProjectStatus newStatus,
+            PreparedRelations prepared
+    ) {
     }
 
     private Project preserveOrInitializeModerationState(

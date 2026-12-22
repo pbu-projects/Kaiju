@@ -50,6 +50,7 @@ public class NotificationService {
     private static final Duration MAX_BACKOFF = Duration.ofHours(1);
     private static final int MAX_ERROR_LENGTH = 1000;
     private static final int MAX_DEDUPE_KEY_LENGTH = 255;
+    private static final String PROJECT_REQUIRED = "Project is required.";
 
     private final NotificationProperties properties;
     private final NotificationOutboxRepository outboxRepository;
@@ -173,7 +174,7 @@ public class NotificationService {
         if (!properties.enabled()) {
             return;
         }
-        Objects.requireNonNull(project, "Project is required.");
+        Objects.requireNonNull(project, PROJECT_REQUIRED);
         UUID orgId = project.organization() != null ? project.organization().id() : null;
         List<String> volunteerEmails = recipientRepository.findProjectVolunteerEmails(project.id());
         List<String> organizerEmails = recipientRepository.findOrganizerAndSponsorEmails(project.id(), orgId);
@@ -206,7 +207,7 @@ public class NotificationService {
         if (!properties.enabled()) {
             return;
         }
-        Objects.requireNonNull(project, "Project is required.");
+        Objects.requireNonNull(project, PROJECT_REQUIRED);
         Objects.requireNonNull(region, "Region is required.");
         boolean virtualProject = project.locations() == null || project.locations().isEmpty();
         List<String> recipients = virtualProject
@@ -248,7 +249,7 @@ public class NotificationService {
         if (!properties.enabled()) {
             return;
         }
-        Objects.requireNonNull(project, "Project is required.");
+        Objects.requireNonNull(project, PROJECT_REQUIRED);
         List<String> recipients = recipientRepository.findGlobalAdminEmails();
         String normalizedToken = Text.normalize(dedupeToken);
         String token = normalizedToken != null ? normalizedToken : UUID.randomUUID().toString();

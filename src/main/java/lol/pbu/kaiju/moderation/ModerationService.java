@@ -231,43 +231,43 @@ public class ModerationService {
         }
 
         if (locations != null && !locations.isEmpty()) {
-            List<Point> points = locations.stream()
-                    .map(loc -> loc != null ? loc.geom() : null)
-                    .toList();
-            Optional<AdministrativeRegion> matched = spatialMappingService.buildMultiPointWkb(points)
-                    .flatMap(moderationRepository::findAutoAssignedRegionForLocations)
-                    .flatMap(administrativeRegionRepository::findById);
-            return matched
-                    .map(region -> new ModerationAssignment(
-                            region,
-                            ModerationTier.TIER_1,
-                            nowUtc.plus(properties.tier1Window())
-                    ))
-                    .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+            return resolveLocationsAssignment(locations, nowUtc);
         }
 
         if (organizationId != null) {
-            Optional<OrgRegionCandidate> candidateOpt =
-                    moderationRepository.findAutoAssignedRegionForOrganization(organizationId);
-            if (candidateOpt.isPresent()) {
-                OrgRegionCandidate candidate = candidateOpt.get();
-                Optional<AdministrativeRegion> regionOpt =
-                        administrativeRegionRepository.findById(candidate.regionId());
-                if (regionOpt.isPresent()) {
-                    AdministrativeRegion region = regionOpt.get();
-                    if (candidate.hasActiveDirector()) {
-                        return new ModerationAssignment(
-                                region,
-                                ModerationTier.TIER_1,
-                                nowUtc.plus(properties.tier1Window())
-                        );
-                    }
-                    return new ModerationAssignment(region, ModerationTier.HQ, null);
-                }
-            }
+            return resolveOrganizationAssignment(organizationId, nowUtc);
         }
 
         return new ModerationAssignment(null, ModerationTier.HQ, null);
+    }
+
+    private ModerationAssignment resolveLocationsAssignment(List<Location> locations, OffsetDateTime nowUtc) {
+        List<Point> points = locations.stream()
+                .map(loc -> loc != null ? loc.geom() : null)
+                .toList();
+        return spatialMappingService.buildMultiPointWkb(points)
+                .flatMap(moderationRepository::findAutoAssignedRegionForLocations)
+                .flatMap(administrativeRegionRepository::findById)
+                .map(region -> new ModerationAssignment(
+                        region,
+                        ModerationTier.TIER_1,
+                        nowUtc.plus(properties.tier1Window())
+                ))
+                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+    }
+
+    private ModerationAssignment resolveOrganizationAssignment(UUID organizationId, OffsetDateTime nowUtc) {
+        Optional<OrgRegionCandidate> candidateOpt =
+                moderationRepository.findAutoAssignedRegionForOrganization(organizationId);
+        if (candidateOpt.isEmpty()) {
+            return new ModerationAssignment(null, ModerationTier.HQ, null);
+        }
+        OrgRegionCandidate candidate = candidateOpt.get();
+        return administrativeRegionRepository.findById(candidate.regionId())
+                .map(region -> candidate.hasActiveDirector()
+                        ? new ModerationAssignment(region, ModerationTier.TIER_1, nowUtc.plus(properties.tier1Window()))
+                        : new ModerationAssignment(region, ModerationTier.HQ, null))
+                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
     }
 
     public int processDueEscalations() {
@@ -424,23 +424,30 @@ public class ModerationService {
         }
         Set<UUID> visited = new HashSet<>();
         visited.add(currentRegionId);
-        UUID nextParentId = currentRegion.parentRegionId();
+        Optional<AdministrativeRegion> ancestorOpt =
+                nextUnvisitedAncestor(currentRegion.parentRegionId(), visited);
 
-        for (int depth = 0; depth < MAX_PARENT_HOPS && nextParentId != null; depth++) {
-            if (!visited.add(nextParentId)) {
-                break;
-            }
-            AdministrativeRegion ancestor = administrativeRegionRepository.findById(nextParentId).orElse(null);
-            if (ancestor == null) {
-                break;
-            }
+        for (int depth = 0; depth < MAX_PARENT_HOPS && ancestorOpt.isPresent(); depth++) {
+            AdministrativeRegion ancestor = ancestorOpt.get();
             boolean hasReviewer = moderationRepository.hasActiveReviewer(ancestor.id(), isVirtual);
             if (hasReviewer && (isVirtual || authorizationService.areAllLocationsInRegion(project, ancestor.id()))) {
                 return Optional.of(ancestor);
             }
-            nextParentId = ancestor.parentRegionId();
+            ancestorOpt = depth + 1 < MAX_PARENT_HOPS
+                    ? nextUnvisitedAncestor(ancestor.parentRegionId(), visited)
+                    : Optional.empty();
         }
         return Optional.empty();
+    }
+
+    private Optional<AdministrativeRegion> nextUnvisitedAncestor(
+            @Nullable UUID candidateId,
+            Set<UUID> visited
+    ) {
+        if (candidateId == null || !visited.add(candidateId)) {
+            return Optional.empty();
+        }
+        return administrativeRegionRepository.findById(candidateId);
     }
 
     private static String normalizeRejectionReason(@Nullable String rawReason) {

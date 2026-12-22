@@ -530,21 +530,46 @@ class ModerationEscalationSpec extends BaseControllerSpec {
     }
 
     def "SCHEDULER | ModerationEscalationScheduler bean is active when scheduler-enabled is true and absent when false"() {
+        given: "a PENDING project"
+        Organization org = dataBuilder.organization().withName("Sched Esc Org ${UUID.randomUUID().toString().take(4)}").asPublic().unverified().persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        Project overdueProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Scheduler Escalate ${UUID.randomUUID().toString().take(4)}")
+                .withDescription("Overdue project processed through ModerationEscalationScheduler.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        OffsetDateTime overdueDeadline = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(5).truncatedTo(ChronoUnit.SECONDS)
+
         expect: "disabled in default test context"
         !applicationContext.containsBean(ModerationEscalationScheduler)
 
-        when: "starting a context with kaiju.moderation.scheduler-enabled=true"
+        when: "starting a context with kaiju.moderation.scheduler-enabled=true and invoking scheduler with 0 and 1 overdue projects"
         boolean hasBeanWhenEnabled = false
+        Project afterEmptyRun = null
         try (ApplicationContext enabledCtx = ApplicationContext.run([
                 "flyway.enabled"                     : "false",
                 "micronaut.security.enabled"         : "false",
                 "kaiju.moderation.scheduler-enabled" : "true"
         ], "test")) {
             hasBeanWhenEnabled = enabledCtx.containsBean(ModerationEscalationScheduler)
+            ModerationEscalationScheduler scheduler = enabledCtx.getBean(ModerationEscalationScheduler)
+            scheduler.processDueEscalations()
+            afterEmptyRun = projectRepository.findById(overdueProj.id()).get()
+            setModerationColumns(overdueProj.id(), ModerationTier.TIER_2, overdueDeadline, null)
+            scheduler.processDueEscalations()
         }
 
-        then: "scheduler bean is wired when enabled"
-        hasBeanWhenEnabled
+        then: "scheduler bean is wired, leaves non-overdue project untouched, and escalates the overdue project to HQ"
+        Project updated = projectRepository.findById(overdueProj.id()).get()
+        trackOutboxForRecipients([globalAdmin.email()])
+        verifyAll {
+            hasBeanWhenEnabled
+            afterEmptyRun.moderationTier() == null
+            afterEmptyRun.escalatedAt() == null
+            updated.moderationTier() == ModerationTier.HQ
+            updated.escalatedAt() != null
+        }
     }
 
     static class RecordingSender implements EmailSender {

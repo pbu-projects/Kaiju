@@ -593,9 +593,9 @@ class ModerationServiceSpec extends BaseControllerSpec {
         given: "nested State (L1) -> County (L2) -> City (L3) regions with an unstaffed city and staffed county and state"
         AdministrativeRegion state = persistRegion("Auto State ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(16.0, 16.0, 20.0, 20.0), 1)
         AdministrativeRegion countyA = persistRegion("Auto County A ${UUID.randomUUID().toString().take(5)}", state.id(), boxPolygon(16.5, 16.5, 18.0, 18.0), 2)
-        AdministrativeRegion countyB = persistRegion("Auto County B ${UUID.randomUUID().toString().take(5)}", state.id(), boxPolygon(18.1, 16.5, 19.5, 18.0), 2)
+        persistRegion("Auto County B ${UUID.randomUUID().toString().take(5)}", state.id(), boxPolygon(18.1, 16.5, 19.5, 18.0), 2)
         AdministrativeRegion cityStaffed = persistRegion("Auto City Staffed ${UUID.randomUUID().toString().take(5)}", countyA.id(), boxPolygon(17.0, 17.0, 17.5, 17.5), 3)
-        AdministrativeRegion cityUnstaffed = persistRegion("Auto City Unstaffed ${UUID.randomUUID().toString().take(5)}", countyA.id(), boxPolygon(16.6, 16.6, 16.9, 16.9), 3)
+        persistRegion("Auto City Unstaffed ${UUID.randomUUID().toString().take(5)}", countyA.id(), boxPolygon(16.6, 16.6, 16.9, 16.9), 3)
 
         User stateReviewer = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
         User countyReviewer = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
@@ -1012,38 +1012,48 @@ class ModerationServiceSpec extends BaseControllerSpec {
         byte[] wkb = spatialMappingService.buildMultiPointWkb([spatialMappingService.toPoint(51.0d, 51.0d)]).orElseThrow()
 
         when: "running EXPLAIN on the spatial auto-assignment query with seqscan disabled"
-        List<String> planLines = []
+        List<String> planLines = explainSpatialAutoAssign(wkb)
+
+        then: "PostgreSQL plans with idx_admin_regions_geom"
+        planLines.any { it.contains("idx_admin_regions_geom") }
+    }
+
+    private List<String> explainSpatialAutoAssign(byte[] wkb) {
         try (Connection conn = rawDataSource.connection) {
             conn.autoCommit = false
             try (PreparedStatement disableSeq = conn.prepareStatement("SET LOCAL enable_seqscan = off")) {
                 disableSeq.execute()
             }
-            try (PreparedStatement explain = conn.prepareStatement("""
-                    EXPLAIN
-                    WITH input_geom AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
-                    SELECT r.id
-                    FROM administrative_regions r
-                    CROSS JOIN input_geom ig
-                    WHERE NOT ST_IsEmpty(ig.mp)
-                      AND ST_Covers(r.geom, ST_GeometryN(ig.mp, 1)::geography)
-                      AND NOT EXISTS (
-                          SELECT 1 FROM ST_Dump(ig.mp) d
-                          WHERE NOT ST_Covers(r.geom, d.geom::geography)
-                      )
-                    LIMIT 1
-                    """)) {
-                explain.setBytes(1, wkb)
-                try (ResultSet rs = explain.executeQuery()) {
-                    while (rs.next()) {
-                        planLines.add(rs.getString(1))
-                    }
+            List<String> planLines = runExplainQuery(conn, wkb)
+            conn.rollback()
+            return planLines
+        }
+    }
+
+    private static List<String> runExplainQuery(Connection conn, byte[] wkb) {
+        List<String> planLines = []
+        try (PreparedStatement explain = conn.prepareStatement("""
+                EXPLAIN
+                WITH input_geom AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
+                SELECT r.id
+                FROM administrative_regions r
+                CROSS JOIN input_geom ig
+                WHERE NOT ST_IsEmpty(ig.mp)
+                  AND ST_Covers(r.geom, ST_GeometryN(ig.mp, 1)::geography)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ST_Dump(ig.mp) d
+                      WHERE NOT ST_Covers(r.geom, d.geom::geography)
+                  )
+                LIMIT 1
+                """)) {
+            explain.setBytes(1, wkb)
+            try (ResultSet rs = explain.executeQuery()) {
+                while (rs.next()) {
+                    planLines.add(rs.getString(1))
                 }
             }
-            conn.rollback()
         }
-
-        then: "PostgreSQL plans with idx_admin_regions_geom"
-        planLines.any { it.contains("idx_admin_regions_geom") }
+        return planLines
     }
 
     static class RecordingSender implements EmailSender {
