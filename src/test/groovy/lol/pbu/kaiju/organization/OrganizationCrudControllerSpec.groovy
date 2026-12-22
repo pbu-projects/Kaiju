@@ -803,4 +803,78 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         def verifyEx = thrown(HttpClientResponseException)
         verifyEx.status == HttpStatus.BAD_REQUEST
     }
+
+    @Unroll
+    def "DELETE | #callerLabel gets 409 Conflict when organization is referenced by #referenceType"(
+            String callerLabel,
+            String referenceType
+    ) {
+        given: "an organization with an org admin and a referencing #referenceType"
+        def targetOrg = dataBuilder.organization()
+                .withName("Referenced Org ${UUID.randomUUID().toString().take(8)}")
+                .persist()
+        dataBuilder.organizationUser().asOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN.id, targetOrg.id()).persist()
+        if (referenceType == "child organization") {
+            dataBuilder.organization()
+                    .withName("Child Org ${UUID.randomUUID().toString().take(8)}")
+                    .withParent(targetOrg)
+                    .persist()
+        } else if (referenceType == "active project") {
+            dataBuilder.project().forOrg(targetOrg).persist()
+        } else {
+            dataBuilder.project().forOrg(targetOrg).deleted().persist()
+        }
+        def baseRequest = HttpRequest.DELETE("/organizations/${targetOrg.id()}")
+        def request = callerLabel == "globalAdmin"
+                ? asGlobalAdmin(baseRequest)
+                : asOrgAdmin(baseRequest, TestPersonas.LEO_LOCAL_ADMIN)
+
+        when: "deleting the referenced organization"
+        client.exchange(request)
+
+        then: "409 Conflict is returned without SQL leak and the organization remains in DB"
+        def e = thrown(HttpClientResponseException)
+        String rawBody = e.response.getBody(String).orElse("")
+        String message = e.response.getBody(Map).orElse([:]).message?.toString()
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            message == "Resource cannot be deleted because it is referenced by other records"
+            !rawBody.contains("projects")
+            !rawBody.contains("organizations")
+            !rawBody.contains("DELETE")
+            organizationRepository.existsById(targetOrg.id())
+        }
+
+        where:
+        [callerLabel, referenceType] << [
+                ["globalAdmin", "orgAdmin"],
+                ["child organization", "active project", "soft-deleted project"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "DELETE | #callerLabel gets 403 Forbidden deleting a referenced organization"(String callerLabel) {
+        given: "an organization referenced by an active project"
+        def targetOrg = dataBuilder.organization()
+                .withName("Protected Org ${UUID.randomUUID().toString().take(8)}")
+                .persist()
+        dataBuilder.project().forOrg(targetOrg).persist()
+        def baseRequest = HttpRequest.DELETE("/organizations/${targetOrg.id()}")
+        def request = callerLabel == "standardUser"
+                ? asVolunteer(baseRequest, TestPersonas.VICTOR_VOLUNTEER)
+                : asOrgAdmin(baseRequest, TestPersonas.URSULA_UTAH_ADMIN)
+
+        when: "an unauthorized caller attempts to delete the referenced organization"
+        client.exchange(request)
+
+        then: "403 Forbidden is returned and the organization still exists"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            organizationRepository.existsById(targetOrg.id())
+        }
+
+        where:
+        callerLabel << ["standardUser", "otherOrgAdmin"]
+    }
 }

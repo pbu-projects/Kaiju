@@ -362,7 +362,7 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "SEARCH | should reject invalid coordinates: lon=#lon, lat=#lat, rad=#rad"(double lon, double lat, double rad) {
+    def "SEARCH | should reject invalid coordinates: lon=#lon, lat=#lat, rad=#rad"(def lon, def lat, double rad) {
         when: "searching projects by location with invalid coordinates or radius via HTTP GET"
         searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: rad, asAdmin: true)
 
@@ -371,13 +371,21 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.BAD_REQUEST
 
         where:
-        lon    | lat   | rad
-        -190.0 | 0.0   | 1000.0
-        195.0  | 0.0   | 1000.0
-        0.0    | -95.0 | 1000.0
-        0.0    | 95.0  | 1000.0
-        0.0    | 0.0   | -1.0
-        0.0    | 0.0   | 600000.0
+        lon        | lat        | rad
+        -190.0     | 0.0        | 1000.0
+        195.0      | 0.0        | 1000.0
+        -180.5     | 0.0        | 1000.0
+        180.5      | 0.0        | 1000.0
+        0.0        | -95.0      | 1000.0
+        0.0        | 95.0       | 1000.0
+        0.0        | -90.5      | 1000.0
+        0.0        | 90.5       | 1000.0
+        "NaN"      | 39.7       | 1000.0
+        -104.9     | "NaN"      | 1000.0
+        "Infinity" | 39.7       | 1000.0
+        -104.9     | "Infinity" | 1000.0
+        0.0        | 0.0        | -1.0
+        0.0        | 0.0        | 600000.0
     }
 
     def "SEARCH BY LOCATION | should return empty page when no projects exist within search radius"() {

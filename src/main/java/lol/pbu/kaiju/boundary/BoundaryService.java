@@ -25,7 +25,7 @@ public class BoundaryService {
 
     public static final String DEFAULT_SORT_FIELD = "name";
     private static final String BOUNDARY_NOT_FOUND = "Boundary not found";
-    private static final String INVALID_GEOMETRY = "Boundary geometry is topologically invalid";
+    public static final String INVALID_GEOMETRY = "Boundary geometry is topologically invalid";
 
     private final BoundaryRepository boundaryRepository;
     private final SpatialMappingService spatialMappingService;

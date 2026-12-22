@@ -1,12 +1,16 @@
 package lol.pbu.kaiju.region
 
 import io.micronaut.core.type.Argument
+import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AdministrativeRegionAuditLogRepository
+import lol.pbu.kaiju.audit.RegionAuditAction
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.shared.Coordinates
@@ -25,6 +29,9 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
 
     @Inject
     AdministrativeRegionRepository administrativeRegionRepository
+
+    @Inject
+    AdministrativeRegionAuditLogRepository auditLogRepository
 
     @Shared
     StubUsBoundarySyncService syncStub = new StubUsBoundarySyncService()
@@ -822,5 +829,52 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         "limit < 1 (0)"       | "lat=39.7&lon=-104.9&limit=0"
         "limit < 1 (-1)"      | "lat=39.7&lon=-104.9&limit=-1"
         "limit > 50"          | "lat=39.7&lon=-104.9&limit=51"
+    }
+
+    @Unroll
+    def "DELETE | returns 409 Conflict without audit log when region is referenced by #referenceType"(String referenceType) {
+        given: "an administrative region referenced by #referenceType"
+        def region = dataBuilder.region()
+                .withName("Referenced Region ${UUID.randomUUID().toString().take(8)}")
+                .withGeometry(createTestPolygon())
+                .persist()
+        if (referenceType == "child region") {
+            dataBuilder.region()
+                    .withName("Child Region ${UUID.randomUUID().toString().take(8)}")
+                    .withParent(region)
+                    .withGeometry(createTestPolygon())
+                    .persist()
+        } else {
+            def org = dataBuilder.organization().persist()
+            def projectBuilder = dataBuilder.project().forOrg(org).inRegion(region)
+            if (referenceType == "soft-deleted project") {
+                projectBuilder.deleted()
+            }
+            projectBuilder.persist()
+        }
+
+        when: "global admin attempts to delete the referenced region"
+        client.exchange(asGlobalAdmin(HttpRequest.DELETE("/administrative-regions/${region.id()}")))
+
+        then: "409 Conflict is returned, the region remains, and no DELETE audit row is written"
+        def e = thrown(HttpClientResponseException)
+        String rawBody = e.response.getBody(String).orElse("")
+        String message = e.response.getBody(Map).orElse([:]).message?.toString()
+        def auditLogs = auditLogRepository.findByRegionId(
+                region.id(),
+                CursoredPageable.from(50, Sort.of(Sort.Order.asc("id")))
+        ).content
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            message == "Resource cannot be deleted because it is referenced by other records"
+            !rawBody.contains("administrative_regions")
+            !rawBody.contains("projects")
+            !rawBody.contains("DELETE")
+            administrativeRegionRepository.existsById(region.id())
+            auditLogs.every { it.action() != RegionAuditAction.DELETE }
+        }
+
+        where:
+        referenceType << ["child region", "active project", "soft-deleted project"]
     }
 }

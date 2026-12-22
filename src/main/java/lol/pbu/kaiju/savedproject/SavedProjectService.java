@@ -12,12 +12,11 @@ import lol.pbu.kaiju.project.ProjectSearchCard;
 import lol.pbu.kaiju.project.ProjectSearchCardRow;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
+import lol.pbu.kaiju.shared.SqlErrors;
 import lol.pbu.kaiju.user.UserRepository;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
-import org.postgresql.util.PSQLState;
 
-import java.sql.SQLException;
 import java.util.UUID;
 
 @Singleton
@@ -25,7 +24,6 @@ public class SavedProjectService {
 
     private static final String ACTOR_NOT_FOUND = "Actor user not found";
     private static final String PROJECT_NOT_FOUND = "Project not found";
-    private static final String SQL_STATE_FOREIGN_KEY_VIOLATION = PSQLState.FOREIGN_KEY_VIOLATION.getState();
 
     private final SavedProjectRepository savedProjectRepository;
     private final UserRepository userRepository;
@@ -63,7 +61,7 @@ public class SavedProjectService {
                 throw new HttpStatusException(HttpStatus.NOT_FOUND, PROJECT_NOT_FOUND);
             }
         } catch (DataAccessException ex) {
-            if (isForeignKeyViolation(ex)) {
+            if (SqlErrors.isForeignKeyViolation(ex)) {
                 throw new HttpStatusException(HttpStatus.NOT_FOUND, PROJECT_NOT_FOUND);
             }
             throw ex;
@@ -74,17 +72,5 @@ public class SavedProjectService {
     public void removeSavedProject(@NonNull UUID actorUserId, @NonNull UUID projectId) {
         authorizationService.requireActor(actorUserId);
         savedProjectRepository.deleteSavedProject(actorUserId, projectId);
-    }
-
-    private static boolean isForeignKeyViolation(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof SQLException sqlException
-                    && SQL_STATE_FOREIGN_KEY_VIOLATION.equals(sqlException.getSQLState())) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 }

@@ -365,17 +365,22 @@ public class ProjectController {
             return null;
         }
         return locations.stream()
-                .map(loc -> Location.forCreation(
-                        loc.name(),
-                        loc.addressLine(),
-                        loc.city(),
-                        loc.stateProvince(),
-                        loc.postalCode(),
-                        loc.countryCode(),
-                        spatialMappingService.toPoint(loc.longitude(), loc.latitude()),
-                        loc.timezone(),
-                        loc.accessibilityNotes()
-                ))
+                .map(loc -> {
+                    if (loc == null) {
+                        throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Project location must not be null");
+                    }
+                    return Location.forCreation(
+                            loc.name(),
+                            loc.addressLine(),
+                            loc.city(),
+                            loc.stateProvince(),
+                            loc.postalCode(),
+                            loc.countryCode(),
+                            spatialMappingService.toPoint(loc.longitude(), loc.latitude()),
+                            loc.timezone(),
+                            loc.accessibilityNotes()
+                    );
+                })
                 .toList();
     }
 
@@ -385,10 +390,15 @@ public class ProjectController {
             return null;
         }
         return boundaries.stream()
-                .map(bnd -> Boundary.forCreation(
-                        bnd.name(),
-                        spatialMappingService.toPolygon(bnd.coordinates())
-                ))
+                .map(bnd -> {
+                    if (bnd == null) {
+                        throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Project boundary must not be null");
+                    }
+                    return Boundary.forCreation(
+                            bnd.name(),
+                            spatialMappingService.toPolygon(bnd.coordinates())
+                    );
+                })
                 .toList();
     }
 

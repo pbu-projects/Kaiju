@@ -2,6 +2,7 @@ package lol.pbu.kaiju.shared
 
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
+import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.geom.PrecisionModel
@@ -163,5 +164,86 @@ class SpatialMappingServiceSpec extends Specification {
         "self-intersecting bowtie"        | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 1.0)]
         "collinear triangle"              | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(2.0, 2.0)]
         "4-point collapsed repeated ring" | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 0.0)]
+    }
+
+    @Unroll
+    def "toPolygon rejects #caseLabel with IllegalArgumentException"(String caseLabel, List<Coordinates> coords) {
+        when:
+        service.toPolygon(coords)
+
+        then:
+        IllegalArgumentException e = thrown(IllegalArgumentException)
+        e.message == "A polygon requires at least 3 vertices forming a closed ring."
+
+        where:
+        caseLabel             | coords
+        "closed 3-point ring" | [new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(0.0, 0.0)]
+        "3 identical points"  | [new Coordinates(0.0, 0.0), new Coordinates(0.0, 0.0), new Coordinates(0.0, 0.0)]
+    }
+
+    def "requireValidPolygon accepts null and valid polygon, and rejects invalid geometries"() {
+        given:
+        Polygon validPolygon = service.toPolygon([
+                new Coordinates(0.0, 0.0),
+                new Coordinates(1.0, 0.0),
+                new Coordinates(0.5, 1.0)
+        ])
+        Polygon bowtiePolygon = service.toPolygon([
+                new Coordinates(0.0, 0.0),
+                new Coordinates(1.0, 1.0),
+                new Coordinates(1.0, 0.0),
+                new Coordinates(0.0, 1.0)
+        ])
+        Polygon degeneratePolygon = geometryFactory.createPolygon([
+                new Coordinate(0.0, 0.0),
+                new Coordinate(1.0, 1.0),
+                new Coordinate(0.0, 0.0)
+        ] as Coordinate[])
+
+        when:
+        SpatialMappingService.requireValidPolygon(null, "Geometry is invalid")
+        SpatialMappingService.requireValidPolygon(validPolygon, "Geometry is invalid")
+
+        then:
+        noExceptionThrown()
+
+        when:
+        SpatialMappingService.requireValidPolygon(degeneratePolygon, "Geometry is invalid")
+
+        then:
+        HttpStatusException badEx = thrown(HttpStatusException)
+        verifyAll(badEx) {
+            status == HttpStatus.BAD_REQUEST
+            message == "A polygon requires at least 3 vertices forming a closed ring."
+        }
+
+        when:
+        SpatialMappingService.requireValidPolygon(bowtiePolygon, "Custom invalid message")
+
+        then:
+        HttpStatusException unprocessableEx = thrown(HttpStatusException)
+        verifyAll(unprocessableEx) {
+            status == HttpStatus.UNPROCESSABLE_ENTITY
+            message == "Custom invalid message"
+        }
+    }
+
+    @Unroll
+    def "isValidationMessage returns #expected for '#message'"(String message, boolean expected) {
+        expect:
+        SpatialMappingService.isValidationMessage(message) == expected
+
+        where:
+        message                                                                                          | expected
+        "A polygon requires at least 3 coordinates."                                                     | true
+        "A polygon requires at least 3 vertices forming a closed ring."                                  | true
+        "A polygon cannot exceed 10000 vertices."                                                        | true
+        "Polygon coordinates must not contain null elements."                                            | true
+        "Coordinate values must be finite numbers."                                                      | true
+        "Coordinate out of WGS84 bounds: longitude must be in [-180, 180] and latitude in [-90, 90]."   | true
+        null                                                                                             | false
+        ""                                                                                               | false
+        "   "                                                                                            | false
+        "Unexpected internal failure"                                                                    | false
     }
 }

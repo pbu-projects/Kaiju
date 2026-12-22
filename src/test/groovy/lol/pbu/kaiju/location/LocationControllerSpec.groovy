@@ -927,4 +927,55 @@ class LocationControllerSpec extends BaseControllerSpec {
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.BAD_REQUEST
     }
+
+    @Unroll
+    def "DELETE | #callerLabel gets #expectedStatus deleting a location referenced by a shift"(
+            String callerLabel,
+            HttpStatus expectedStatus
+    ) {
+        given: "a Denver location referenced by an active shift"
+        def org = dataBuilder.organization().persist()
+        def location = dataBuilder.location()
+                .withName("Shift Referenced Location ${UUID.randomUUID().toString().take(8)}")
+                .withAddress("1600 Stout St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(location)
+                .persist()
+        dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .persist()
+        def baseRequest = HttpRequest.DELETE("${BASE_PATH}/${location.id()}")
+        def request = switch (callerLabel) {
+            case "globalAdmin" -> asGlobalAdmin(baseRequest)
+            case "regionDirector" -> asRegionDirector(baseRequest)
+            case "standardUser" -> asStandardUser(baseRequest)
+            default -> asRegionAgent(baseRequest)
+        }
+
+        when: "attempting to delete the referenced location"
+        client.exchange(request)
+
+        then: "expected error status is returned without SQL leak and location remains"
+        def e = thrown(HttpClientResponseException)
+        String rawBody = e.response.getBody(String).orElse("")
+        String message = e.response.getBody(Map).orElse([:]).message?.toString()
+        verifyAll {
+            e.status == expectedStatus
+            locationRepository.existsById(location.id())
+            expectedStatus != HttpStatus.CONFLICT || message == "Resource cannot be deleted because it is referenced by other records"
+            !rawBody.contains("shifts_location_id_fkey")
+            !rawBody.contains("DELETE")
+        }
+
+        where:
+        callerLabel      | expectedStatus
+        "globalAdmin"    | HttpStatus.CONFLICT
+        "regionDirector" | HttpStatus.CONFLICT
+        "standardUser"   | HttpStatus.FORBIDDEN
+        "regionAgent"    | HttpStatus.FORBIDDEN
+    }
 }

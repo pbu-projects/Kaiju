@@ -2,6 +2,7 @@ package lol.pbu.kaiju.shared;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.postgresql.util.PSQLState;
 
 import java.sql.SQLException;
 import java.util.Objects;
@@ -14,6 +15,14 @@ import java.util.stream.Stream;
 public final class SqlErrors {
 
     private SqlErrors() {
+    }
+
+    public static boolean isUniqueViolation(@Nullable Throwable throwable) {
+        return hasSqlState(throwable, PSQLState.UNIQUE_VIOLATION.getState());
+    }
+
+    public static boolean isForeignKeyViolation(@Nullable Throwable throwable) {
+        return hasSqlState(throwable, PSQLState.FOREIGN_KEY_VIOLATION.getState());
     }
 
     @NonNull

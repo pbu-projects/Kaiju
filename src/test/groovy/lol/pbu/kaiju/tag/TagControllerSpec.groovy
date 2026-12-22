@@ -388,4 +388,76 @@ class TagControllerSpec extends BaseControllerSpec {
         def e = thrown(HttpClientResponseException)
         e.status == HttpStatus.UNAUTHORIZED
     }
+
+    @Unroll
+    def "CONFLICT | #method by #callerLabel with duplicate tag name returns 409 without SQL leak"(
+            String method,
+            String callerLabel
+    ) {
+        given: "an existing tag and a second tag for PUT updates"
+        String existingName = "dup-tag-${UUID.randomUUID().toString().take(8)}"
+        dataBuilder.tag().withName(existingName).persist()
+        Tag second = method == "PUT"
+                ? dataBuilder.tag().withName("other-tag-${UUID.randomUUID().toString().take(8)}").persist()
+                : null
+        def baseRequest = method == "POST"
+                ? HttpRequest.POST(BASE_PATH, new CreateTagRequest(existingName))
+                : HttpRequest.PUT("${BASE_PATH}/${second.id()}", new UpdateTagRequest(existingName))
+        def request = callerLabel == "globalAdmin"
+                ? asGlobalAdmin(baseRequest)
+                : asRegionDirector(baseRequest)
+
+        when: "submitting a duplicate tag name"
+        client.exchange(request, Tag)
+
+        then: "409 Conflict is returned with a safe message and no constraint or SQL details"
+        def e = thrown(HttpClientResponseException)
+        String rawBody = e.response.getBody(String).orElse("")
+        String message = e.response.getBody(Map).orElse([:]).message?.toString()
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            message == "Resource already exists"
+            !rawBody.contains("tags_name_key")
+            !rawBody.contains("INSERT")
+            !rawBody.contains("UPDATE")
+        }
+
+        where:
+        [method, callerLabel] << [
+                ["POST", "PUT"],
+                ["globalAdmin", "regionDirector"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "SECURITY | #method by #callerLabel with duplicate tag name returns 403 before database write"(
+            String method,
+            String callerLabel
+    ) {
+        given: "an existing tag and a second tag for PUT updates"
+        String existingName = "auth-dup-tag-${UUID.randomUUID().toString().take(8)}"
+        dataBuilder.tag().withName(existingName).persist()
+        Tag second = method == "PUT"
+                ? dataBuilder.tag().withName("auth-other-tag-${UUID.randomUUID().toString().take(8)}").persist()
+                : null
+        def baseRequest = method == "POST"
+                ? HttpRequest.POST(BASE_PATH, new CreateTagRequest(existingName))
+                : HttpRequest.PUT("${BASE_PATH}/${second.id()}", new UpdateTagRequest(existingName))
+        def request = callerLabel == "standardUser"
+                ? asStandardUser(baseRequest)
+                : asRegionAgent(baseRequest)
+
+        when: "an unauthorized caller submits a duplicate tag name"
+        client.exchange(request, Tag)
+
+        then: "403 Forbidden is returned with no existence oracle"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        [method, callerLabel] << [
+                ["POST", "PUT"],
+                ["standardUser", "regionAgent"]
+        ].combinations()
+    }
 }

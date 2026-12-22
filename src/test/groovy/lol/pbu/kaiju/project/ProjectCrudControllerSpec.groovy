@@ -9,6 +9,7 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.organization.Organization
@@ -27,6 +28,9 @@ import static lol.pbu.kaiju.project.ProjectType.STANDARD
 class ProjectCrudControllerSpec extends BaseControllerSpec {
     @Inject
     ProjectRepository projectRepository
+
+    @Inject
+    BoundaryRepository boundaryRepository
 
     @Inject
     ProjectController projectController
@@ -979,5 +983,169 @@ class ProjectCrudControllerSpec extends BaseControllerSpec {
         "null contribution item"             | [contributions: [null]]
         "duplicate contribution type+title"  | [contributions: [[contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"], [contributionType: "SKILL_BASED", availabilityUnit: "HOURS", title: "Translator"]]]
         "duplicate untitled contributions"   | [contributions: [[contributionType: "IN_PERSON", availabilityUnit: "SPOT", title: null], [contributionType: "IN_PERSON", availabilityUnit: "HOURS", title: ""]]]
+    }
+
+    @Unroll
+    def "#method /projects by #callerLabel rejects #scenario with #expectedStatus without persisting changes"(
+            String method,
+            String callerLabel,
+            String scenario,
+            Map overrides,
+            HttpStatus expectedStatus
+    ) {
+        given: "an organization with LEO_LOCAL_ADMIN as org admin and an existing project for PUT"
+        def org = getRandomOrganization()
+        dataBuilder.organizationUser().asOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN.id, org.id()).persist()
+        Project existing = method == "PUT"
+                ? dataBuilder.project()
+                        .forOrg(org)
+                        .withTitle("Original Valid Project")
+                        .withDescription("Original description that exceeds twenty characters.")
+                        .withStatus(DRAFT)
+                        .persist()
+                : null
+        long projectCountBefore = projectRepository.count()
+        long boundaryCountBefore = boundaryRepository.count()
+        Map payload = [
+                organizationId: org.id(),
+                title         : "Updated Spatial Project",
+                description   : "Updated description that exceeds twenty characters.",
+                projectType   : "STANDARD",
+                status        : "DRAFT",
+                boundaries    : defaultBoundaries()
+        ] + overrides
+        def baseRequest = method == "POST"
+                ? HttpRequest.POST("/projects", payload)
+                : HttpRequest.PUT("/projects/${existing.id()}", payload)
+        def request = callerLabel == "globalAdmin"
+                ? asGlobalAdmin(baseRequest)
+                : asOrgAdmin(baseRequest, TestPersonas.LEO_LOCAL_ADMIN)
+
+        when: "submitting the invalid spatial payload"
+        client.exchange(request, Project)
+
+        then: "expected HTTP status is returned and no project or boundary is created or mutated"
+        def e = thrown(HttpClientResponseException)
+        Project reloaded = existing != null ? projectRepository.findById(existing.id()).orElse(null) : null
+        verifyAll {
+            e.status == expectedStatus
+            projectRepository.count() == projectCountBefore
+            boundaryRepository.count() == boundaryCountBefore
+            existing == null || (reloaded != null && reloaded.title() == "Original Valid Project")
+        }
+
+        where:
+        [method, callerLabel, invalidCase] << [
+                ["POST", "PUT"],
+                ["globalAdmin", "orgAdmin"],
+                [
+                        [
+                                scenario: "self-intersecting bowtie",
+                                status  : HttpStatus.UNPROCESSABLE_ENTITY,
+                                overrides: [boundaries: [[name: "Bowtie", coordinates: [
+                                        [longitude: 0.0, latitude: 0.0],
+                                        [longitude: 1.0, latitude: 1.0],
+                                        [longitude: 1.0, latitude: 0.0],
+                                        [longitude: 0.0, latitude: 1.0]
+                                ]]]]
+                        ],
+                        [
+                                scenario: "valid first boundary and bowtie second boundary",
+                                status  : HttpStatus.UNPROCESSABLE_ENTITY,
+                                overrides: [boundaries: [
+                                        [name: "Valid", coordinates: [
+                                                [longitude: -105.0, latitude: 39.0],
+                                                [longitude: -104.0, latitude: 39.0],
+                                                [longitude: -104.0, latitude: 40.0],
+                                                [longitude: -105.0, latitude: 39.0]
+                                        ]],
+                                        [name: "Bowtie", coordinates: [
+                                                [longitude: 0.0, latitude: 0.0],
+                                                [longitude: 1.0, latitude: 1.0],
+                                                [longitude: 1.0, latitude: 0.0],
+                                                [longitude: 0.0, latitude: 1.0]
+                                        ]]
+                                ]]
+                        ],
+                        [
+                                scenario: "degenerate closed 3-point ring",
+                                status  : HttpStatus.BAD_REQUEST,
+                                overrides: [boundaries: [[name: "Degenerate", coordinates: [
+                                        [longitude: 0.0, latitude: 0.0],
+                                        [longitude: 1.0, latitude: 1.0],
+                                        [longitude: 0.0, latitude: 0.0]
+                                ]]]]
+                        ],
+                        [
+                                scenario: "null element in boundaries",
+                                status  : HttpStatus.BAD_REQUEST,
+                                overrides: [boundaries: [null]]
+                        ],
+                        [
+                                scenario: "null element in locations",
+                                status  : HttpStatus.BAD_REQUEST,
+                                overrides: [locations: [null]]
+                        ]
+                ]
+        ].combinations()
+        scenario = invalidCase.scenario
+        overrides = invalidCase.overrides
+        expectedStatus = invalidCase.status
+    }
+
+    @Unroll
+    def "#method /projects rejects #callerLabel with #expectedStatus before geometry validation on bowtie payload"(
+            String method,
+            String callerLabel,
+            HttpStatus expectedStatus
+    ) {
+        given: "an existing project for PUT and a bowtie polygon payload"
+        def org = getRandomOrganization()
+        Project existing = method == "PUT"
+                ? dataBuilder.project().forOrg(org).withStatus(DRAFT).persist()
+                : null
+        Map payload = [
+                organizationId: org.id(),
+                title         : "Unauthorized Bowtie Project",
+                description   : "Description that exceeds twenty characters here.",
+                projectType   : "STANDARD",
+                status        : "DRAFT",
+                boundaries    : [[name: "Bowtie", coordinates: [
+                        [longitude: 0.0, latitude: 0.0],
+                        [longitude: 1.0, latitude: 1.0],
+                        [longitude: 1.0, latitude: 0.0],
+                        [longitude: 0.0, latitude: 1.0]
+                ]]]
+        ]
+        def baseRequest = method == "POST"
+                ? HttpRequest.POST("/projects", payload)
+                : HttpRequest.PUT("/projects/${existing.id()}", payload)
+        def request = switch (callerLabel) {
+            case "unauthenticated" -> baseRequest
+            case "standardUser" -> asVolunteer(baseRequest, TestPersonas.VICTOR_VOLUNTEER)
+            default -> asOrgAdmin(baseRequest, TestPersonas.URSULA_UTAH_ADMIN)
+        }
+
+        when: "submitting the bowtie payload as #callerLabel"
+        client.exchange(request, Project)
+
+        then: "auth fails before validation and never returns 422"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == expectedStatus
+            e.status != HttpStatus.UNPROCESSABLE_ENTITY
+        }
+
+        where:
+        [method, callerSpec] << [
+                ["POST", "PUT"],
+                [
+                        [label: "unauthenticated", status: HttpStatus.UNAUTHORIZED],
+                        [label: "standardUser", status: HttpStatus.FORBIDDEN],
+                        [label: "otherOrgAdmin", status: HttpStatus.FORBIDDEN]
+                ]
+        ].combinations()
+        callerLabel = callerSpec.label
+        expectedStatus = callerSpec.status
     }
 }

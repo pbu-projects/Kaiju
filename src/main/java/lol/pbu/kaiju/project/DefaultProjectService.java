@@ -12,6 +12,8 @@ import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.audit.AuditAction;
 import lol.pbu.kaiju.audit.AuditService;
+import lol.pbu.kaiju.boundary.Boundary;
+import lol.pbu.kaiju.boundary.BoundaryService;
 import lol.pbu.kaiju.notification.NotificationService;
 import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.project.ProjectRelationService.PreparedRelations;
@@ -19,6 +21,7 @@ import lol.pbu.kaiju.project.ProjectRelationService.SyncedRelations;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.security.AuthorizationService.CreationAuthority;
 import lol.pbu.kaiju.shared.PublicUrls;
+import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
@@ -331,8 +334,21 @@ public class DefaultProjectService implements ProjectService {
                 MAX_IMAGE_URL_LENGTH,
                 INVALID_IMAGE_URL_MESSAGE
         );
+        validateProjectBoundaries(project.boundaries());
         projectRelationService.validateContributions(project.contributions());
         return normalizedImageUrl;
+    }
+
+    private void validateProjectBoundaries(@Nullable List<Boundary> boundaries) {
+        if (boundaries == null) {
+            return;
+        }
+        boundaries.stream()
+                .filter(Objects::nonNull)
+                .forEach(boundary -> SpatialMappingService.requireValidPolygon(
+                        boundary.geom(),
+                        BoundaryService.INVALID_GEOMETRY
+                ));
     }
 
     private String resolveSlugForCreate(

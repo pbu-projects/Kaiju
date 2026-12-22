@@ -4,6 +4,8 @@ import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpStatus
+import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
@@ -807,5 +809,34 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
         "null"    | null
         "unpaged" | Pageable.unpaged()
         "sorted"  | Pageable.from(0, 10, Sort.of(Sort.Order.desc("name")))
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | rejects invalid coordinates lon=#lon, lat=#lat with 400 BAD_REQUEST"(def lon, def lat) {
+        given: "a search-by-location URL with invalid coordinates"
+        String uri = UriBuilder.of("/organizations/search-by-location")
+                .queryParam("longitude", lon)
+                .queryParam("latitude", lat)
+                .queryParam("radiusMeters", 1000.0d)
+                .build()
+                .toString()
+
+        when: "calling GET /organizations/search-by-location"
+        client.exchange(asGlobalAdmin(HttpRequest.GET(uri)), Map)
+
+        then: "400 Bad Request is returned instead of 500"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        lon        | lat
+        "NaN"      | 39.7
+        -104.9     | "NaN"
+        "Infinity" | 39.7
+        -104.9     | "Infinity"
+        -180.5     | 39.7
+        180.5      | 39.7
+        -104.9     | -90.5
+        -104.9     | 90.5
     }
 }

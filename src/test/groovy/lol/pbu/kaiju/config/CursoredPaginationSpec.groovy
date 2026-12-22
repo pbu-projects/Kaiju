@@ -20,10 +20,10 @@ class CursoredPaginationSpec extends BaseControllerSpec {
     CursoredPageableRequestArgumentBinder binder
 
     @Inject
-    PaginationExceptionHandler paginationExceptionHandler
+    IllegalArgumentExceptionHandler illegalArgumentExceptionHandler
 
     @Inject
-    PaginationDataAccessExceptionHandler paginationDataAccessExceptionHandler
+    DataAccessExceptionHandler dataAccessExceptionHandler
 
     def "binder returns empty result when no pagination parameters are present"() {
         when: "binding a request without pagination parameters"
@@ -242,72 +242,96 @@ class CursoredPaginationSpec extends BaseControllerSpec {
         "/users"    | "sort=email&cursor=only-one"              | true
     }
 
-    def "PaginationExceptionHandler rethrows unrelated IllegalArgumentException and DataAccessException"() {
+    def "IllegalArgumentExceptionHandler and DataAccessExceptionHandler return safe 500 for unrelated failures"() {
         when: "handling an unrelated IllegalArgumentException"
-        paginationExceptionHandler.handle(HttpRequest.GET("/projects"), new IllegalArgumentException("unrelated failure"))
+        def illegalArgResponse = illegalArgumentExceptionHandler.handle(
+                HttpRequest.GET("/projects"),
+                new IllegalArgumentException("unrelated failure")
+        )
 
-        then: "the original exception is rethrown"
-        def ex = thrown(IllegalArgumentException)
-        ex.message == "unrelated failure"
+        then: "safe 500 Internal Server Error is returned without leaking the raw message"
+        verifyAll(illegalArgResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+            !body().message.contains("unrelated failure")
+        }
 
         when: "handling an IllegalArgumentException with null message"
-        paginationExceptionHandler.handle(HttpRequest.GET("/projects"), new IllegalArgumentException((String) null))
+        def nullMessageResponse = illegalArgumentExceptionHandler.handle(
+                HttpRequest.GET("/projects"),
+                new IllegalArgumentException((String) null)
+        )
 
-        then: "the original exception is rethrown"
-        def nullEx = thrown(IllegalArgumentException)
-        nullEx.message == null
+        then: "safe 500 Internal Server Error is returned"
+        verifyAll(nullMessageResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+        }
 
         when: "handling an unrelated DataAccessException"
-        paginationDataAccessExceptionHandler.handle(
+        def dbResponse = dataAccessExceptionHandler.handle(
                 HttpRequest.GET("/projects"),
                 new DataAccessException("unrelated db error")
         )
 
-        then: "the original DataAccessException is rethrown"
-        def dbEx = thrown(DataAccessException)
-        dbEx.message == "unrelated db error"
+        then: "safe 500 Internal Server Error is returned without leaking the raw message"
+        verifyAll(dbResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+            !body().message.contains("unrelated db error")
+        }
 
         when: "handling a DataAccessException wrapping an unrelated IllegalArgumentException"
-        paginationDataAccessExceptionHandler.handle(
+        def wrappedIllegalArgResponse = dataAccessExceptionHandler.handle(
                 HttpRequest.GET("/projects"),
                 new DataAccessException("wrapped", new IllegalArgumentException("unrelated failure"))
         )
 
-        then: "the outer DataAccessException is rethrown"
-        def wrappedIllegalArgEx = thrown(DataAccessException)
-        wrappedIllegalArgEx.message == "wrapped"
+        then: "safe 500 Internal Server Error is returned without leaking either message"
+        verifyAll(wrappedIllegalArgResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+            !body().message.contains("wrapped")
+            !body().message.contains("unrelated failure")
+        }
 
         when: "handling a DataAccessException wrapping an unrelated DataAccessException"
-        paginationDataAccessExceptionHandler.handle(
+        def wrappedDbResponse = dataAccessExceptionHandler.handle(
                 HttpRequest.GET("/projects"),
                 new DataAccessException("outer", new DataAccessException("constraint error"))
         )
 
-        then: "the outer DataAccessException is rethrown"
-        def wrappedDbEx = thrown(DataAccessException)
-        wrappedDbEx.message == "outer"
+        then: "safe 500 Internal Server Error is returned without leaking details"
+        verifyAll(wrappedDbResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+            !body().message.contains("outer")
+            !body().message.contains("constraint error")
+        }
 
         when: "handling a DataAccessException wrapping a DataAccessException with null message"
-        paginationDataAccessExceptionHandler.handle(
+        def wrappedNullDbResponse = dataAccessExceptionHandler.handle(
                 HttpRequest.GET("/projects"),
                 new DataAccessException("outer-null", new DataAccessException((String) null))
         )
 
-        then: "the outer DataAccessException is rethrown"
-        def wrappedNullDbEx = thrown(DataAccessException)
-        wrappedNullDbEx.message == "outer-null"
+        then: "safe 500 Internal Server Error is returned"
+        verifyAll(wrappedNullDbResponse) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+        }
     }
 
     @Unroll
-    def "PaginationDataAccessExceptionHandler returns 400 without SQL for wrapped '#causeMessage'"(String causeMessage) {
+    def "DataAccessExceptionHandler returns 400 without SQL for wrapped '#causeMessage' on GET with cursor"(String causeMessage) {
         given: "a DataAccessException whose message contains SQL and wraps a cursor conversion error"
         def outer = new DataAccessException(
                 "Error executing SQL Query [SELECT * FROM project]: bad value",
                 new DataAccessException(causeMessage)
         )
 
-        when: "handling the exception"
-        def response = paginationDataAccessExceptionHandler.handle(HttpRequest.GET("/projects"), outer)
+        when: "handling the exception on a GET request with a cursor parameter"
+        def response = dataAccessExceptionHandler.handle(HttpRequest.GET("/projects?cursor=bad"), outer)
 
         then: "400 Bad Request is returned with a safe generic message and no SQL"
         verifyAll(response) {
@@ -322,5 +346,33 @@ class CursoredPaginationSpec extends BaseControllerSpec {
                 "Invalid UUID: not-a-uuid",
                 "Invalid time: not-a-timestamp"
         ]
+    }
+
+    @Unroll
+    def "DataAccessExceptionHandler returns safe 500 instead of 400 for conversion errors on #label"(
+            String label,
+            HttpRequest<?> request
+    ) {
+        given: "a DataAccessException wrapping a conversion error message"
+        def outer = new DataAccessException(
+                "Error executing SQL Query [SELECT * FROM project]: bad value",
+                new DataAccessException("Invalid UUID: secret-id")
+        )
+
+        when: "handling the exception"
+        def response = dataAccessExceptionHandler.handle(request, outer)
+
+        then: "500 Internal Server Error is returned without treating it as a cursor error"
+        verifyAll(response) {
+            status == HttpStatus.INTERNAL_SERVER_ERROR
+            body().message == "Internal server error"
+            !body().message.contains("secret-id")
+            !body().message.contains("SELECT")
+        }
+
+        where:
+        label                      | request
+        "cursor-less GET /projects" | HttpRequest.GET("/projects")
+        "POST /projects?cursor=bad" | HttpRequest.POST("/projects?cursor=bad", [:])
     }
 }
