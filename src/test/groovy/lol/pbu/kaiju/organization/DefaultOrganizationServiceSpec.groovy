@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization
 
+import io.micronaut.data.exceptions.DataAccessException
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
@@ -19,6 +20,7 @@ import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.GeometryFactory
 import spock.lang.Unroll
 
+import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -31,6 +33,9 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
     @Inject
     OrganizationRepository organizationRepository
+
+    @Inject
+    OrganizationUserRepository organizationUserRepository
 
     @Inject
     NotificationService notificationService
@@ -362,6 +367,8 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         AuditService mockAudit = Mock(AuditService)
         DefaultOrganizationService unitService = new DefaultOrganizationService(
                 mockOrgRepo,
+                Mock(OrganizationUserRepository),
+                Mock(OrganizationEndorsementRepository),
                 mockUserRepo,
                 unitAuth,
                 mockAudit,
@@ -392,5 +399,432 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 "VERIFIED",
                 "Defaulted from null"
         )
+    }
+
+    def "createOrganization assigns creator as LEAD_ORG_ADMIN so they can update and delete immediately"() {
+        given: "a standard user creating a new organization"
+        def creator = dataBuilder.user().asStandardUser().persist()
+
+        when: "creating the organization"
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation(
+                        "Creator Owned Org",
+                        "https://creator.example.org",
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile(
+                                "  Creator-Owned-Org  ",
+                                "Community kitchen",
+                                "team@creator.example.org",
+                                "555-0100"
+                        ),
+                        OrganizationType.PARTNER
+                ),
+                creator.id()
+        ))
+
+        then: "creator is persisted as LEAD_ORG_ADMIN and profile fields are normalized"
+        def membership = organizationUserRepository.findById(new OrganizationUserId(creator.id(), created.id())).orElse(null)
+        verifyAll {
+            created.slug() == "creator-owned-org"
+            created.description() == "Community kitchen"
+            created.contactEmail() == "team@creator.example.org"
+            created.contactPhone() == "555-0100"
+            created.organizationType() == OrganizationType.PARTNER
+            membership != null
+            membership.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+
+        when: "creator immediately updates and deletes the organization"
+        Organization updated = organizationService.updateOrganization(
+                created.id(),
+                Organization.forUpdate(
+                        created.id(),
+                        "Creator Updated Org",
+                        "https://creator.example.org",
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile(
+                                "creator-owned-org",
+                                "Updated description",
+                                "team@creator.example.org",
+                                "555-0199"
+                        )
+                ),
+                creator.id()
+        )
+        organizationService.deleteOrganization(created.id(), creator.id())
+
+        then: "both operations succeed"
+        verifyAll {
+            updated.name() == "Creator Updated Org"
+            updated.description() == "Updated description"
+            !organizationRepository.existsById(created.id())
+        }
+    }
+
+    @Unroll
+    def "createOrganization rejects invalid slug '#badSlug' with BAD_REQUEST"() {
+        given: "an admin user"
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        when: "creating an org with an invalid slug"
+        organizationService.createOrganization(
+                Organization.forCreation(
+                        "Bad Slug Org",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile(badSlug, null, null, null),
+                        OrganizationType.PARTNER
+                ),
+                admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        badSlug << ["-leading-hyphen", "trailing-hyphen-", "double--hyphen", "has space", "bad_underscore", "a" * 121]
+    }
+
+    def "createOrganization and updateOrganization enforce case-insensitive slug uniqueness"() {
+        given: "an admin and two organizations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Organization first = track(organizationService.createOrganization(
+                Organization.forCreation(
+                        "First Slug Org",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile("shared-slug", null, null, null),
+                        OrganizationType.PARTNER
+                ),
+                admin.id()
+        ))
+        Organization second = track(organizationService.createOrganization(
+                Organization.forCreation(
+                        "Second Slug Org",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile("second-slug", null, null, null),
+                        OrganizationType.PARTNER
+                ),
+                admin.id()
+        ))
+
+        when: "creating a third org with the same slug in uppercase"
+        organizationService.createOrganization(
+                Organization.forCreation(
+                        "Third Slug Org",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile("SHARED-SLUG", null, null, null),
+                        OrganizationType.PARTNER
+                ),
+                admin.id()
+        )
+
+        then: "CONFLICT is thrown"
+        HttpStatusException createEx = thrown()
+        createEx.status == HttpStatus.CONFLICT
+
+        when: "updating second org to first org's slug"
+        organizationService.updateOrganization(
+                second.id(),
+                Organization.forUpdate(
+                        second.id(),
+                        "Second Slug Org",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile("shared-slug", null, null, null)
+                ),
+                admin.id()
+        )
+
+        then: "CONFLICT is thrown"
+        HttpStatusException updateEx = thrown()
+        updateEx.status == HttpStatus.CONFLICT
+
+        when: "updating first org keeping its own slug"
+        Organization kept = organizationService.updateOrganization(
+                first.id(),
+                Organization.forUpdate(
+                        first.id(),
+                        "First Slug Renamed",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile("SHARED-SLUG", null, null, null)
+                ),
+                admin.id()
+        )
+
+        then: "update succeeds and keeps normalized slug"
+        verifyAll(kept) {
+            name() == "First Slug Renamed"
+            slug() == "shared-slug"
+        }
+    }
+
+    def "personal workspaces must stay private and cannot be verified"() {
+        given: "a creator user"
+        def creator = dataBuilder.user().asStandardUser().persist()
+
+        when: "attempting to create a public or null-visibility personal workspace"
+        organizationService.createOrganization(
+                Organization.forCreation(
+                        "Public Workspace",
+                        null,
+                        null,
+                        null,
+                        true,
+                        OrganizationProfile.EMPTY,
+                        OrganizationType.PERSONAL_WORKSPACE
+                ),
+                creator.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException publicCreateEx = thrown()
+        publicCreateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "attempting to create a personal workspace with null isPublic"
+        organizationService.createOrganization(
+                Organization.forCreation(
+                        "Null Visibility Workspace",
+                        null,
+                        null,
+                        null,
+                        null,
+                        OrganizationProfile.EMPTY,
+                        OrganizationType.PERSONAL_WORKSPACE
+                ),
+                creator.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException nullCreateEx = thrown()
+        nullCreateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "creating a private personal workspace"
+        Organization workspace = track(organizationService.createOrganization(
+                Organization.forCreation(
+                        "Private Workspace",
+                        null,
+                        null,
+                        null,
+                        false,
+                        OrganizationProfile.EMPTY,
+                        OrganizationType.PERSONAL_WORKSPACE
+                ),
+                creator.id()
+        ))
+
+        then: "it is created as PERSONAL_WORKSPACE and private"
+        verifyAll(workspace) {
+            organizationType() == OrganizationType.PERSONAL_WORKSPACE
+            isPublic() == false
+        }
+
+        when: "attempting to flip the personal workspace to public"
+        organizationService.updateOrganization(
+                workspace.id(),
+                Organization.forUpdate(workspace.id(), "Private Workspace", null, null, null, true),
+                creator.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException publicUpdateEx = thrown()
+        publicUpdateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "attempting to update the personal workspace with null isPublic"
+        organizationService.updateOrganization(
+                workspace.id(),
+                Organization.forUpdate(workspace.id(), "Private Workspace", null, null, null, null),
+                creator.id()
+        )
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException nullUpdateEx = thrown()
+        nullUpdateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "global admin attempts to verify the personal workspace"
+        def admin = dataBuilder.user().asAdmin().persist()
+        organizationService.updateVerificationStatus(workspace.id(), VerificationStatus.VERIFIED, "Should fail", admin.id())
+
+        then: "BAD_REQUEST is thrown"
+        HttpStatusException verifyEx = thrown()
+        verifyEx.status == HttpStatus.BAD_REQUEST
+    }
+
+    @Unroll
+    def "saveOrConflict maps SQLState 23505 to 409 CONFLICT on #operation and rethrows other SQLStates"() {
+        given: "a unit-tested DefaultOrganizationService whose repository throws DataAccessException with #sqlState"
+        OrganizationRepository mockOrgRepo = Mock(OrganizationRepository)
+        OrganizationUserRepository mockOrgUserRepo = Mock(OrganizationUserRepository)
+        OrganizationEndorsementRepository mockEndorseRepo = Mock(OrganizationEndorsementRepository)
+        UserRepository mockUserRepo = Mock(UserRepository)
+        AuthorizationService unitAuth = new AuthorizationService(
+                Mock(PermissionQueryRepository),
+                mockUserRepo,
+                Mock(LocationRepository),
+                Mock(BoundaryRepository),
+                new GeometryFactory()
+        )
+        DefaultOrganizationService unitService = new DefaultOrganizationService(
+                mockOrgRepo,
+                mockOrgUserRepo,
+                mockEndorseRepo,
+                mockUserRepo,
+                unitAuth,
+                Mock(AuditService),
+                notificationService
+        )
+
+        UUID actorId = UUID.randomUUID()
+        UUID targetUserId = UUID.randomUUID()
+        UUID orgId = UUID.randomUUID()
+        UUID endorsingOrgId = UUID.randomUUID()
+        User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
+        User targetUser = new User(targetUserId, "target@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
+        Organization partnerOrg = new Organization(orgId, "Partner Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
+        Organization endorsingOrg = new Organization(endorsingOrgId, "Endorsing Org", null, null, null, true, VerificationStatus.VERIFIED, null, [])
+        DataAccessException dbEx = new DataAccessException("constraint failure", new SQLException("constraint", sqlState))
+
+        mockUserRepo.findById(actorId) >> Optional.of(admin)
+        mockUserRepo.findById(targetUserId) >> Optional.of(targetUser)
+        mockOrgRepo.existsById(orgId) >> true
+        mockOrgRepo.findById(orgId) >> Optional.of(partnerOrg)
+        mockOrgRepo.findById(endorsingOrgId) >> Optional.of(endorsingOrg)
+        mockOrgRepo.save(_ as Organization) >> { throw dbEx }
+        mockOrgRepo.update(_ as Organization) >> { throw dbEx }
+        mockOrgUserRepo.existsById(_ as OrganizationUserId) >> false
+        mockOrgUserRepo.findById(new OrganizationUserId(targetUserId, orgId)) >> Optional.of(new OrganizationUser(new OrganizationUserId(targetUserId, orgId), OrganizationUserRole.ORG_MEMBER))
+        mockOrgUserRepo.findFirstByIdOrganizationIdAndRole(orgId, OrganizationUserRole.LEAD_ORG_ADMIN) >> Optional.empty()
+        mockOrgUserRepo.save(_ as OrganizationUser) >> { throw dbEx }
+        mockOrgUserRepo.updateRole(targetUserId, orgId, _ as OrganizationUserRole) >> { throw dbEx }
+        mockEndorseRepo.findByEndorsingOrganizationIdAndEndorsedOrganizationId(endorsingOrgId, orgId) >> Optional.empty()
+        mockEndorseRepo.save(_ as OrganizationEndorsement) >> { throw dbEx }
+
+        when: "executing #operation"
+        switch (operation) {
+            case "createOrganization" -> unitService.createOrganization(
+                    Organization.forCreation("Slug Race", null, null, null, true, new OrganizationProfile("slug-race", null, null, null), OrganizationType.PARTNER),
+                    actorId
+            )
+            case "updateOrganization" -> unitService.updateOrganization(
+                    orgId,
+                    Organization.forUpdate(orgId, "Slug Race", null, null, null, true, new OrganizationProfile("slug-race", null, null, null)),
+                    actorId
+            )
+            case "addOrganizationUser" -> unitService.addOrganizationUser(
+                    new CreateOrganizationUserRequest(targetUserId, orgId, OrganizationUserRole.ORG_MEMBER),
+                    actorId
+            )
+            case "updateOrganizationUser" -> unitService.updateOrganizationUser(
+                    targetUserId,
+                    orgId,
+                    new UpdateOrganizationUserRequest(OrganizationUserRole.LEAD_ORG_ADMIN),
+                    actorId
+            )
+            case "transferLeadOrgAdmin" -> unitService.transferLeadOrgAdmin(orgId, targetUserId, actorId)
+            case "requestEndorsement" -> unitService.requestEndorsement(orgId, endorsingOrgId, "Please endorse", actorId)
+        }
+
+        then: "23505 converts to 409 CONFLICT and other SQLStates rethrow DataAccessException"
+        Throwable ex = thrown()
+        verifyAll {
+            sqlState != "23505" || (ex instanceof HttpStatusException && (ex as HttpStatusException).status == HttpStatus.CONFLICT)
+            sqlState == "23505" || ex.is(dbEx)
+        }
+
+        where:
+        [operation, sqlState] << [
+                [
+                        "createOrganization",
+                        "updateOrganization",
+                        "addOrganizationUser",
+                        "updateOrganizationUser",
+                        "transferLeadOrgAdmin",
+                        "requestEndorsement"
+                ],
+                ["23505", "23503"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "#operation throws #expectedStatus when updateRole updates 0 rows"() {
+        given: "a unit-tested DefaultOrganizationService whose updateRole returns 0 rows"
+        OrganizationRepository mockOrgRepo = Mock(OrganizationRepository)
+        OrganizationUserRepository mockOrgUserRepo = Mock(OrganizationUserRepository)
+        UserRepository mockUserRepo = Mock(UserRepository)
+        AuthorizationService unitAuth = new AuthorizationService(
+                Mock(PermissionQueryRepository),
+                mockUserRepo,
+                Mock(LocationRepository),
+                Mock(BoundaryRepository),
+                new GeometryFactory()
+        )
+        DefaultOrganizationService unitService = new DefaultOrganizationService(
+                mockOrgRepo,
+                mockOrgUserRepo,
+                Mock(OrganizationEndorsementRepository),
+                mockUserRepo,
+                unitAuth,
+                Mock(AuditService),
+                notificationService
+        )
+
+        UUID actorId = UUID.randomUUID()
+        UUID targetUserId = UUID.randomUUID()
+        UUID orgId = UUID.randomUUID()
+        User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
+        User targetUser = new User(targetUserId, "target@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
+
+        mockUserRepo.findById(actorId) >> Optional.of(admin)
+        mockUserRepo.findById(targetUserId) >> Optional.of(targetUser)
+        mockOrgRepo.existsById(orgId) >> true
+        mockOrgUserRepo.findById(new OrganizationUserId(targetUserId, orgId)) >> Optional.of(
+                new OrganizationUser(new OrganizationUserId(targetUserId, orgId), OrganizationUserRole.ORG_MEMBER)
+        )
+        mockOrgUserRepo.findFirstByIdOrganizationIdAndRole(orgId, OrganizationUserRole.LEAD_ORG_ADMIN) >> Optional.empty()
+        mockOrgUserRepo.updateRole(targetUserId, orgId, _ as OrganizationUserRole) >> 0L
+
+        when: "executing #operation"
+        if (operation == "transferLeadOrgAdmin") {
+            unitService.transferLeadOrgAdmin(orgId, targetUserId, actorId)
+        } else {
+            unitService.updateOrganizationUser(
+                    targetUserId,
+                    orgId,
+                    new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_ADMIN),
+                    actorId
+            )
+        }
+
+        then: "expected HttpStatusException is thrown"
+        HttpStatusException ex = thrown()
+        verifyAll(ex) {
+            status == expectedStatus
+            message == expectedMessage
+        }
+
+        where:
+        operation                || expectedStatus       | expectedMessage
+        "transferLeadOrgAdmin"   || HttpStatus.CONFLICT  | "Target member is no longer part of this organization"
+        "updateOrganizationUser" || HttpStatus.NOT_FOUND | "Organization user not found"
     }
 }

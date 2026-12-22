@@ -7,6 +7,7 @@ import lol.pbu.kaiju.boundary.BoundaryRepository;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.location.LocationRepository;
 import lol.pbu.kaiju.organization.Organization;
+import lol.pbu.kaiju.organization.OrganizationType;
 import lol.pbu.kaiju.organization.VerificationStatus;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.project.ProjectStatus;
@@ -519,11 +520,48 @@ public class AuthorizationService {
         authorizeOrganizationAdmin(actor, organizationId, true);
     }
 
+    public boolean isLeadOrgAdmin(@NonNull UUID userId, @NonNull UUID organizationId) {
+        return queryRepository.isLeadOrgAdmin(userId, organizationId);
+    }
+
+    public void authorizeLeadOrgAdmin(@NonNull UUID actorUserId, @NonNull UUID organizationId) {
+        User actor = requireActor(actorUserId);
+        if (actor.role().hasPermission(Permission.SYSTEM_ADMIN)
+                || queryRepository.isLeadOrgAdmin(actor.id(), organizationId)) {
+            return;
+        }
+        throw new HttpStatusException(
+                FORBIDDEN,
+                "Forbidden: Only the lead organization admin or a system administrator may perform this action"
+        );
+    }
+
     @NonNull
     public User authorizeOrganizationVerification(@NonNull UUID userId) {
         User actor = requireActor(userId);
         if (!actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
             throw new HttpStatusException(FORBIDDEN, "Only system admins can change organization verification status");
+        }
+        return actor;
+    }
+
+    @NonNull
+    public User authorizeOrganizationVerification(@NonNull UUID actorUserId, @NonNull UUID organizationId) {
+        User actor = requireActor(actorUserId);
+        if (actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
+            return actor;
+        }
+        if (!isRegionalAdmin(actor)) {
+            throw new HttpStatusException(
+                    FORBIDDEN,
+                    "Only system admins or regional reviewers can change organization verification status"
+            );
+        }
+        if (!queryRepository.isOrgInRegionalReviewerJurisdiction(actor.id(), organizationId)) {
+            throw new HttpStatusException(
+                    FORBIDDEN,
+                    "You do not have regional jurisdiction to verify this organization"
+            );
         }
         return actor;
     }
@@ -675,6 +713,7 @@ public class AuthorizationService {
         boolean notExpired = org.verificationExpiresAt() == null
                 || org.verificationExpiresAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC));
         return Boolean.TRUE.equals(org.isPublic())
+                && org.organizationType() != OrganizationType.PERSONAL_WORKSPACE
                 && org.verificationStatus() == VerificationStatus.VERIFIED
                 && notExpired;
     }

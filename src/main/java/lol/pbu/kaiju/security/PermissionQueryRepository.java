@@ -25,7 +25,7 @@ public interface PermissionQueryRepository extends GenericRepository<User, UUID>
     @Query("""
         SELECT EXISTS (
             SELECT 1 FROM organization_users 
-            WHERE user_id = :userId AND organization_id = :organizationId AND role IN ('ORG_MANAGER', 'ORG_ADMIN')
+            WHERE user_id = :userId AND organization_id = :organizationId AND role IN ('ORG_MANAGER', 'ORG_ADMIN', 'LEAD_ORG_ADMIN')
         )
     """)
     boolean isOrgManager(UUID userId, UUID organizationId);
@@ -90,10 +90,44 @@ public interface PermissionQueryRepository extends GenericRepository<User, UUID>
     @Query("""
         SELECT EXISTS (
             SELECT 1 FROM organization_users 
-            WHERE user_id = :userId AND organization_id = :organizationId AND role = 'ORG_ADMIN'
+            WHERE user_id = :userId AND organization_id = :organizationId AND role IN ('ORG_ADMIN', 'LEAD_ORG_ADMIN')
         )
     """)
     boolean isOrgAdmin(UUID userId, UUID organizationId);
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1 FROM organization_users 
+            WHERE user_id = :userId AND organization_id = :organizationId AND role = 'LEAD_ORG_ADMIN'
+        )
+    """)
+    boolean isLeadOrgAdmin(UUID userId, UUID organizationId);
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM region_users ru
+            JOIN administrative_regions r ON r.id = ru.region_id
+            WHERE ru.user_id = :actorUserId
+              AND ru.role IN ('REGION_DIRECTOR', 'REGION_AGENT')
+              AND (
+                  EXISTS (
+                      SELECT 1
+                      FROM organization_regions org_reg
+                      WHERE org_reg.organization_id = :organizationId
+                        AND org_reg.region_id = ru.region_id
+                  )
+                  OR EXISTS (
+                      SELECT 1
+                      FROM organization_locations ol
+                      JOIN locations l ON l.id = ol.location_id
+                      WHERE ol.organization_id = :organizationId
+                        AND ST_Intersects(r.geom, l.geom)
+                  )
+              )
+        )
+    """)
+    boolean isOrgInRegionalReviewerJurisdiction(@NonNull UUID actorUserId, @NonNull UUID organizationId);
 
     @Query("""
         SELECT EXISTS (

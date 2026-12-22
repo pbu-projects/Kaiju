@@ -3,7 +3,6 @@ package lol.pbu.kaiju.organization;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
-import io.micronaut.http.HttpStatus;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Delete;
@@ -11,12 +10,10 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
-import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import jakarta.validation.Valid;
-import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 
 import java.security.Principal;
@@ -33,21 +30,16 @@ public class OrganizationUserController {
 
     public static final String DEFAULT_SORT_FIELD = "id.userId";
 
-    private final OrganizationUserRepository organizationUserRepository;
-    private final AuthorizationService authorizationService;
+    private final OrganizationService organizationService;
 
-    public OrganizationUserController(
-            OrganizationUserRepository organizationUserRepository,
-            AuthorizationService authorizationService
-    ) {
-        this.organizationUserRepository = organizationUserRepository;
-        this.authorizationService = authorizationService;
+    public OrganizationUserController(OrganizationService organizationService) {
+        this.organizationService = organizationService;
     }
 
     @Secured(SYSTEM_ADMIN_CLAIM)
     @Get
     public CursoredPage<OrganizationUser> getOrganizationUsers(@Nullable @Valid CursoredPageable pageable) {
-        return organizationUserRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+        return organizationService.getOrganizationUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
     }
 
     @Get("/{userId}/{organizationId}")
@@ -57,16 +49,13 @@ public class OrganizationUserController {
             Principal principal
     ) {
         UUID actorId = UUID.fromString(principal.getName());
-        authorizationService.authorizeOrganizationUserView(actorId, userId, organizationId);
-        return organizationUserRepository.findById(new OrganizationUserId(userId, organizationId));
+        return organizationService.getOrganizationUser(userId, organizationId, actorId);
     }
 
     @Post
     public OrganizationUser addOrganizationUser(@Valid @Body CreateOrganizationUserRequest request, Principal principal) {
-        verifyOrgAdminAuthority(principal, request.organizationId());
-        authorizationService.requireActiveUser(request.userId());
-        OrganizationUserId id = new OrganizationUserId(request.userId(), request.organizationId());
-        return organizationUserRepository.save(new OrganizationUser(id, request.role()));
+        UUID actorId = UUID.fromString(principal.getName());
+        return organizationService.addOrganizationUser(request, actorId);
     }
 
     @Put("/{userId}/{organizationId}")
@@ -76,13 +65,8 @@ public class OrganizationUserController {
             @Valid @Body UpdateOrganizationUserRequest request,
             Principal principal
     ) {
-        verifyOrgAdminAuthority(principal, organizationId);
-        authorizationService.requireActiveUser(userId);
-        long updatedCount = organizationUserRepository.updateRole(userId, organizationId, request.role());
-        if (updatedCount == 0) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, "Organization user not found");
-        }
-        return new OrganizationUser(new OrganizationUserId(userId, organizationId), request.role());
+        UUID actorId = UUID.fromString(principal.getName());
+        return organizationService.updateOrganizationUser(userId, organizationId, request, actorId);
     }
 
     @Delete("/{userId}/{organizationId}")
@@ -91,16 +75,7 @@ public class OrganizationUserController {
             @PathVariable UUID organizationId,
             Principal principal
     ) {
-        verifyOrgAdminAuthority(principal, organizationId);
-        OrganizationUserId id = new OrganizationUserId(userId, organizationId);
-        long deletedCount = organizationUserRepository.removeById(id);
-        if (deletedCount == 0) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, "Organization user not found");
-        }
-    }
-
-    private void verifyOrgAdminAuthority(Principal principal, UUID organizationId) {
-        UUID callerId = UUID.fromString(principal.getName());
-        authorizationService.authorizeOrganizationAdmin(callerId, organizationId, true);
+        UUID actorId = UUID.fromString(principal.getName());
+        organizationService.deleteOrganizationUser(userId, organizationId, actorId);
     }
 }

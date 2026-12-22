@@ -11,6 +11,7 @@ import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.location.LocationRepository
 import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.OrganizationType
 import lol.pbu.kaiju.organization.VerificationStatus
 import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
@@ -2921,6 +2922,11 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
                 isPublic,
                 status,
                 expiresOffsetDays != null ? OffsetDateTime.now(ZoneOffset.UTC).plusDays(expiresOffsetDays) : null,
+                null,
+                null,
+                null,
+                null,
+                orgType,
                 []
         )
 
@@ -2928,17 +2934,90 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         AuthorizationService.isPubliclyVisible(org) == expected
 
         where:
-        scenario                     | isNull | isPublic | status                            | expiresOffsetDays || expected
-        "null organization"          | true   | false    | null                              | null              || false
-        "null isPublic org"          | false  | null     | VerificationStatus.VERIFIED       | null              || false
-        "null verificationStatus"    | false  | true     | null                              | null              || false
-        "private verified org"       | false  | false    | VerificationStatus.VERIFIED       | null              || false
-        "public unverified org"      | false  | true     | VerificationStatus.UNVERIFIED     | null              || false
-        "public pending review org"  | false  | true     | VerificationStatus.PENDING_REVIEW | null              || false
-        "public suspended org"       | false  | true     | VerificationStatus.SUSPENDED      | null              || false
-        "public revoked org"         | false  | true     | VerificationStatus.REVOKED        | null              || false
-        "public expired verified"    | false  | true     | VerificationStatus.VERIFIED       | -1L               || false
-        "public future verified"     | false  | true     | VerificationStatus.VERIFIED       | 5L                || true
-        "public no-expiry verified"  | false  | true     | VerificationStatus.VERIFIED       | null              || true
+        scenario                              | isNull | isPublic | status                            | expiresOffsetDays | orgType                             || expected
+        "null organization"                   | true   | false    | null                              | null              | OrganizationType.PARTNER            || false
+        "null isPublic org"                   | false  | null     | VerificationStatus.VERIFIED       | null              | OrganizationType.PARTNER            || false
+        "null verificationStatus"             | false  | true     | null                              | null              | OrganizationType.PARTNER            || false
+        "private verified org"                | false  | false    | VerificationStatus.VERIFIED       | null              | OrganizationType.PARTNER            || false
+        "public unverified org"               | false  | true     | VerificationStatus.UNVERIFIED     | null              | OrganizationType.PARTNER            || false
+        "public pending review org"           | false  | true     | VerificationStatus.PENDING_REVIEW | null              | OrganizationType.PARTNER            || false
+        "public suspended org"                | false  | true     | VerificationStatus.SUSPENDED      | null              | OrganizationType.PARTNER            || false
+        "public revoked org"                  | false  | true     | VerificationStatus.REVOKED        | null              | OrganizationType.PARTNER            || false
+        "public expired verified"             | false  | true     | VerificationStatus.VERIFIED       | -1L               | OrganizationType.PARTNER            || false
+        "public verified personal workspace"  | false  | true     | VerificationStatus.VERIFIED       | null              | OrganizationType.PERSONAL_WORKSPACE || false
+        "public future verified"              | false  | true     | VerificationStatus.VERIFIED       | 5L                | OrganizationType.PARTNER            || true
+        "public no-expiry verified"           | false  | true     | VerificationStatus.VERIFIED       | null              | OrganizationType.PARTNER            || true
+    }
+
+    def "LEAD_ORG_ADMIN has org admin and manager query privileges while ORG_SPONSOR has neither"() {
+        given: "an organization with a LEAD_ORG_ADMIN and an ORG_SPONSOR"
+        def org = dataBuilder.organization().withName("Role Query Org").asPublic().persist()
+        def lead = saveUser(UserRole.STANDARD_USER)
+        def sponsor = saveUser(UserRole.STANDARD_USER)
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgSponsor(sponsor, org).persist()
+
+        expect: "query checks reflect lead admin vs sponsor authority"
+        verifyAll {
+            service.isLeadOrgAdmin(lead.id(), org.id())
+            queryRepository.isOrgAdmin(lead.id(), org.id())
+            queryRepository.isOrgManager(lead.id(), org.id())
+            !service.isLeadOrgAdmin(sponsor.id(), org.id())
+            !queryRepository.isOrgAdmin(sponsor.id(), org.id())
+            !queryRepository.isOrgManager(sponsor.id(), org.id())
+            queryRepository.isAnyOrgMember(sponsor.id(), org.id())
+        }
+    }
+
+    @Unroll
+    def "authorizeLeadOrgAdmin allows #callerLabel and rejects non-lead roles"() {
+        given: "an organization with lead admin, org admin, and outsider"
+        def org = dataBuilder.organization().withName("Lead Auth Org ${callerKey}").asPublic().persist()
+        def lead = saveUser(UserRole.STANDARD_USER)
+        def orgAdmin = saveUser(UserRole.STANDARD_USER)
+        def outsider = saveUser(UserRole.STANDARD_USER)
+        def globalAdmin = saveUser(UserRole.GLOBAL_ADMIN)
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+        UUID actorId = switch (callerKey) {
+            case "lead" -> lead.id()
+            case "globalAdmin" -> globalAdmin.id()
+            case "orgAdmin" -> orgAdmin.id()
+            default -> outsider.id()
+        }
+
+        when:
+        HttpStatus outcome = HttpStatus.OK
+        try {
+            service.authorizeLeadOrgAdmin(actorId, org.id())
+        } catch (HttpStatusException ex) {
+            outcome = ex.status
+        }
+
+        then:
+        outcome == expectedStatus
+
+        where:
+        callerLabel    | callerKey     || expectedStatus
+        "lead admin"   | "lead"        || HttpStatus.OK
+        "global admin" | "globalAdmin" || HttpStatus.OK
+        "org admin"    | "orgAdmin"    || HttpStatus.FORBIDDEN
+        "outsider"     | "outsider"    || HttpStatus.FORBIDDEN
+    }
+
+    def "authorizeOrganizationVerification rejects stale region_users on STANDARD_USER"() {
+        given: "a region, an org in that region, and a STANDARD_USER with a stale region_users row"
+        def region = dataBuilder.region().withName("Stale Auth Reg").withGeometry(denverBoxPolygon()).persist()
+        def org = dataBuilder.organization().withName("Stale Auth Org").asPublic().unverified().persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        def staleUser = saveUser(UserRole.STANDARD_USER)
+        dataBuilder.regionUser().asRegionDirector(staleUser, region).persist()
+
+        when:
+        service.authorizeOrganizationVerification(staleUser.id(), org.id())
+
+        then:
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
     }
 }

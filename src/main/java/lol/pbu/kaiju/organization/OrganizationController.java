@@ -28,10 +28,13 @@ import lol.pbu.kaiju.shared.Text;
 import org.locationtech.jts.geom.Point;
 
 import java.security.Principal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
+import static lol.pbu.kaiju.security.Permission.PROJECT_APPROVE_CLAIM;
+import static lol.pbu.kaiju.security.Permission.REGION_MANAGE_CLAIM;
 import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 
 @ExecuteOn(TaskExecutors.VIRTUAL)
@@ -187,7 +190,14 @@ public class OrganizationController {
                 request.websiteUrl(),
                 request.logoUrl(),
                 request.parentId(),
-                request.isPublic()
+                request.isPublic(),
+                new OrganizationProfile(
+                        request.slug(),
+                        request.description(),
+                        request.contactEmail(),
+                        request.contactPhone()
+                ),
+                request.organizationType()
         );
         return organizationService.createOrganization(organization, creatorUserId);
     }
@@ -210,7 +220,13 @@ public class OrganizationController {
                 request.websiteUrl(),
                 request.logoUrl(),
                 request.parentId(),
-                request.isPublic()
+                request.isPublic(),
+                new OrganizationProfile(
+                        request.slug(),
+                        request.description(),
+                        request.contactEmail(),
+                        request.contactPhone()
+                )
         );
         UUID actorUserId = UUID.fromString(principal.getName());
         return organizationService.updateOrganization(id, candidate, actorUserId);
@@ -228,5 +244,70 @@ public class OrganizationController {
     public void deleteOrganization(@PathVariable UUID id, Principal principal) {
         UUID actorUserId = UUID.fromString(principal.getName());
         organizationService.deleteOrganization(id, actorUserId);
+    }
+
+    @Secured({SYSTEM_ADMIN_CLAIM, REGION_MANAGE_CLAIM, PROJECT_APPROVE_CLAIM})
+    @Put("/{id}/verification")
+    public Organization updateVerificationStatus(
+            @PathVariable UUID id,
+            @Valid @Body UpdateOrganizationVerificationRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.updateVerificationStatus(id, request.status(), request.reason(), actorUserId);
+    }
+
+    @Get("/{id}/members")
+    public List<OrganizationUser> getOrganizationMembers(@PathVariable UUID id, Principal principal) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.getOrganizationMembers(id, actorUserId);
+    }
+
+    @Post("/{id}/lead-admin/transfer")
+    public OrganizationUser transferLeadOrgAdmin(
+            @PathVariable UUID id,
+            @Valid @Body TransferLeadOrgAdminRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.transferLeadOrgAdmin(id, request.newLeadUserId(), actorUserId);
+    }
+
+    @Post("/{id}/endorsement-requests")
+    public OrganizationEndorsement requestEndorsement(
+            @PathVariable UUID id,
+            @Valid @Body CreateOrganizationEndorsementRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.requestEndorsement(
+                id,
+                request.endorsingOrganizationId(),
+                request.message(),
+                actorUserId
+        );
+    }
+
+    @Put("/{id}/endorsements/{endorsementId}")
+    public OrganizationEndorsement decideEndorsement(
+            @PathVariable UUID id,
+            @PathVariable UUID endorsementId,
+            @Valid @Body UpdateOrganizationEndorsementRequest request,
+            Principal principal
+    ) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.decideEndorsement(
+                id,
+                endorsementId,
+                request.status(),
+                request.reason(),
+                actorUserId
+        );
+    }
+
+    @Get("/{id}/endorsements")
+    public List<OrganizationEndorsement> getEndorsements(@PathVariable UUID id, Principal principal) {
+        UUID actorUserId = UUID.fromString(principal.getName());
+        return organizationService.getEndorsementsForOrganization(id, actorUserId);
     }
 }

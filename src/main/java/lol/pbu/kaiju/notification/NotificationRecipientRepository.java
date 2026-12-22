@@ -25,7 +25,7 @@ public class NotificationRecipientRepository {
                 FROM organization_users ou
                 JOIN users u ON u.id = ou.user_id
                 WHERE ou.organization_id = ?
-                  AND ou.role IN ('ORG_ADMIN', 'ORG_MANAGER')
+                  AND ou.role IN ('LEAD_ORG_ADMIN', 'ORG_ADMIN', 'ORG_MANAGER')
                   AND %s
                 UNION
                 SELECT u.email
@@ -53,7 +53,7 @@ public class NotificationRecipientRepository {
             FROM organization_users ou
             JOIN users u ON u.id = ou.user_id
             WHERE ou.organization_id = ?
-              AND ou.role IN ('ORG_ADMIN', 'ORG_MANAGER')
+              AND ou.role IN ('LEAD_ORG_ADMIN', 'ORG_ADMIN', 'ORG_MANAGER')
               AND %s
             ORDER BY email ASC
             """.formatted(VALID_USER_EMAIL_PREDICATE);

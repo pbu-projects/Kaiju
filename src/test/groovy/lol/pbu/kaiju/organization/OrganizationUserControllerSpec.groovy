@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization
 
+import io.micronaut.core.type.Argument
 import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
@@ -26,9 +27,11 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
     /********** CREATE Tests **********/
 
     def "CREATE | should successfully save a valid organization user when called by org admin"() {
-        given: "a new organization user connection and an org admin"
+        given: "an organization with an existing lead org admin and a user to add as org admin"
+        def org = dataBuilder.organization().withName("Lead Admin Present Org").asPublic().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN, org).persist()
         UUID userId = TestPersonas.VICTOR_VOLUNTEER.id
-        UUID orgId = TestPersonas.DENVER_METRO_BRANCH_ID
+        UUID orgId = org.id()
 
         def request = new CreateOrganizationUserRequest(userId, orgId, OrganizationUserRole.ORG_ADMIN)
 
@@ -52,6 +55,70 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
         verifyAll(result) {
             result != null
             role() == OrganizationUserRole.ORG_ADMIN
+        }
+    }
+
+    @Unroll
+    def "CREATE | auto-assigns LEAD_ORG_ADMIN when adding #requestedRole to an organization without a lead admin"() {
+        given: "an organization with no lead org admin yet"
+        def org = dataBuilder.organization().withName("No Lead Org ${requestedRole}").asPublic().persist()
+        dataBuilder.organizationUser().asOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN, org).persist()
+        def targetUser = dataBuilder.user().asStandardUser().persist()
+        def request = new CreateOrganizationUserRequest(targetUser.id(), org.id(), requestedRole)
+
+        when: "adding the user via HTTP POST"
+        def response = client.exchange(
+                asOrgAdmin(HttpRequest.POST("/organization-users", request), TestPersonas.LEO_LOCAL_ADMIN),
+                OrganizationUser
+        )
+        OrganizationUser saved = track(response.body())
+
+        then: "the user is promoted to LEAD_ORG_ADMIN"
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+
+        where:
+        requestedRole << [OrganizationUserRole.ORG_ADMIN, OrganizationUserRole.LEAD_ORG_ADMIN]
+    }
+
+    def "CREATE | returns 409 CONFLICT when adding LEAD_ORG_ADMIN to an organization that already has one"() {
+        given: "an organization that already has a lead org admin"
+        def org = dataBuilder.organization().withName("Existing Lead Org").asPublic().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN, org).persist()
+        def targetUser = dataBuilder.user().asStandardUser().persist()
+        def request = new CreateOrganizationUserRequest(targetUser.id(), org.id(), OrganizationUserRole.LEAD_ORG_ADMIN)
+
+        when: "attempting to add a second LEAD_ORG_ADMIN"
+        client.exchange(
+                asOrgAdmin(HttpRequest.POST("/organization-users", request), TestPersonas.LEO_LOCAL_ADMIN),
+                OrganizationUser
+        )
+
+        then: "409 CONFLICT is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.CONFLICT
+    }
+
+    def "CREATE | allows adding ORG_SPONSOR to an organization"() {
+        given: "an organization with a lead org admin and a candidate sponsor"
+        def org = dataBuilder.organization().withName("Sponsor Org").asPublic().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN, org).persist()
+        def sponsor = dataBuilder.user().asStandardUser().persist()
+        def request = new CreateOrganizationUserRequest(sponsor.id(), org.id(), OrganizationUserRole.ORG_SPONSOR)
+
+        when: "adding the ORG_SPONSOR via HTTP POST"
+        def response = client.exchange(
+                asOrgAdmin(HttpRequest.POST("/organization-users", request), TestPersonas.LEO_LOCAL_ADMIN),
+                OrganizationUser
+        )
+        OrganizationUser saved = track(response.body())
+
+        then: "200 OK is returned with ORG_SPONSOR role"
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.role() == OrganizationUserRole.ORG_SPONSOR
         }
     }
 
@@ -388,5 +455,245 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
         then: "the collected size matches the DB count"
         def totalCount = organizationUserRepository.count()
         allOrgUsers.size() == totalCount
+    }
+
+    @Unroll
+    def "UPDATE | returns 409 CONFLICT when attempting to demote LEAD_ORG_ADMIN to #targetRole"() {
+        given: "an organization with a LEAD_ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Lead Protect Update Org ${targetRole}").asPublic().persist()
+        def leadUser = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(leadUser, org).persist()
+
+        when: "global admin tries to demote the LEAD_ORG_ADMIN"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/organization-users/${leadUser.id()}/${org.id()}",
+                        new UpdateOrganizationUserRequest(targetRole)
+                )),
+                OrganizationUser
+        )
+
+        then: "409 CONFLICT is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.CONFLICT
+
+        where:
+        targetRole << [
+                OrganizationUserRole.ORG_ADMIN,
+                OrganizationUserRole.ORG_MANAGER,
+                OrganizationUserRole.ORG_SPONSOR,
+                OrganizationUserRole.ORG_MEMBER
+        ]
+    }
+
+    def "DELETE | returns 409 CONFLICT when attempting to remove LEAD_ORG_ADMIN"() {
+        given: "an organization with a LEAD_ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Lead Protect Delete Org").asPublic().persist()
+        def leadUser = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(leadUser, org).persist()
+
+        when: "global admin attempts to delete the LEAD_ORG_ADMIN"
+        client.exchange(asGlobalAdmin(HttpRequest.DELETE("/organization-users/${leadUser.id()}/${org.id()}")))
+
+        then: "409 CONFLICT is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.CONFLICT
+    }
+
+    def "MEMBERS | returns organization members for org admin and global admin"() {
+        given: "an organization with multiple members"
+        def org = dataBuilder.organization().withName("Members List Org").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def sponsor = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgSponsor(sponsor, org).persist()
+
+        when: "lead org admin fetches GET /organizations/{id}/members"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.GET("/organizations/${org.id()}/members"), lead.id().toString()),
+                Argument.listOf(OrganizationUser)
+        )
+
+        then: "200 OK is returned with both members"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().size() == 2
+        }
+    }
+
+    @Unroll
+    def "MEMBERS | returns 403 FORBIDDEN when #callerRole requests GET /organizations/{id}/members"() {
+        given: "an organization with a lead admin and non-admin member"
+        def org = dataBuilder.organization().withName("Members Auth Org ${callerRole}").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def caller = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        if (callerRole != "outsider") {
+            dataBuilder.organizationUser().withUser(caller).withOrganization(org)
+                    .withRole(OrganizationUserRole.valueOf(callerRole)).persist()
+        }
+
+        when: "caller requests member list"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/organizations/${org.id()}/members"), caller.id().toString()),
+                Argument.listOf(OrganizationUser)
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        callerRole << ["ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER", "outsider"]
+    }
+
+    def "TRANSFER | transfers LEAD_ORG_ADMIN role from current lead to an existing member"() {
+        given: "an organization with a lead admin and an org member"
+        def org = dataBuilder.organization().withName("Transfer Lead Org").asPublic().persist()
+        def currentLead = dataBuilder.user().asStandardUser().persist()
+        def newLead = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(currentLead, org).persist()
+        dataBuilder.organizationUser().asOrgMember(newLead, org).persist()
+
+        when: "current lead transfers the role via POST /organizations/{id}/lead-admin/transfer"
+        def response = client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organizations/${org.id()}/lead-admin/transfer", new TransferLeadOrgAdminRequest(newLead.id())),
+                        currentLead.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "new lead is LEAD_ORG_ADMIN and old lead is demoted to ORG_ADMIN"
+        def oldLeadRecord = organizationUserRepository.findById(new OrganizationUserId(currentLead.id(), org.id())).orElseThrow()
+        def newLeadRecord = organizationUserRepository.findById(new OrganizationUserId(newLead.id(), org.id())).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+            oldLeadRecord.role() == OrganizationUserRole.ORG_ADMIN
+            newLeadRecord.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+    }
+
+    @Unroll
+    def "TRANSFER | returns 403 FORBIDDEN when #callerRole attempts to transfer LEAD_ORG_ADMIN"() {
+        given: "an organization with a lead admin, a caller, and a target member"
+        def org = dataBuilder.organization().withName("Transfer Auth Org ${callerRole}").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def caller = dataBuilder.user().asStandardUser().persist()
+        def target = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgMember(target, org).persist()
+        if (callerRole != "outsider") {
+            dataBuilder.organizationUser().withUser(caller).withOrganization(org)
+                    .withRole(OrganizationUserRole.valueOf(callerRole)).persist()
+        }
+
+        when: "non-lead caller attempts to transfer lead admin"
+        client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organizations/${org.id()}/lead-admin/transfer", new TransferLeadOrgAdminRequest(target.id())),
+                        caller.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        callerRole << ["ORG_ADMIN", "ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER", "outsider"]
+    }
+
+    def "UPDATE | returns 409 CONFLICT when promoting a second member to LEAD_ORG_ADMIN"() {
+        given: "an organization with a lead org admin and an org admin"
+        def org = dataBuilder.organization().withName("Second Lead Update Org").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def otherAdmin = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(otherAdmin, org).persist()
+
+        when: "attempting to promote the second admin to LEAD_ORG_ADMIN via HTTP PUT"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/organization-users/${otherAdmin.id()}/${org.id()}",
+                        new UpdateOrganizationUserRequest(OrganizationUserRole.LEAD_ORG_ADMIN)
+                )),
+                OrganizationUser
+        )
+
+        then: "409 CONFLICT is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.CONFLICT
+    }
+
+    def "TRANSFER | rejects non-member target with 400 BAD_REQUEST"() {
+        given: "an organization with a lead admin and an outsider"
+        def org = dataBuilder.organization().withName("Transfer NonMember Org").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def outsider = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+
+        when: "lead admin attempts to transfer lead role to outsider"
+        client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organizations/${org.id()}/lead-admin/transfer", new TransferLeadOrgAdminRequest(outsider.id())),
+                        lead.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+    }
+
+    def "TRANSFER | is idempotent when transferring LEAD_ORG_ADMIN to the current lead"() {
+        given: "an organization with a lead admin"
+        def org = dataBuilder.organization().withName("Transfer Idempotent Org").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+
+        when: "current lead transfers the role to themselves"
+        def response = client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organizations/${org.id()}/lead-admin/transfer", new TransferLeadOrgAdminRequest(lead.id())),
+                        lead.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "200 OK is returned and the user remains LEAD_ORG_ADMIN"
+        def persisted = organizationUserRepository.findById(new OrganizationUserId(lead.id(), org.id())).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+            persisted.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+    }
+
+    def "TRANSFER | bootstraps LEAD_ORG_ADMIN when an organization has no current lead"() {
+        given: "an organization with only an ORG_MEMBER and no LEAD_ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Bootstrap Lead Org").asPublic().persist()
+        def member = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgMember(member, org).persist()
+
+        when: "global admin transfers lead role to the existing member"
+        def response = client.exchange(
+                asGlobalAdmin(HttpRequest.POST(
+                        "/organizations/${org.id()}/lead-admin/transfer",
+                        new TransferLeadOrgAdminRequest(member.id())
+                )),
+                OrganizationUser
+        )
+
+        then: "200 OK is returned and member becomes LEAD_ORG_ADMIN"
+        def persisted = organizationUserRepository.findById(new OrganizationUserId(member.id(), org.id())).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+            persisted.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
     }
 }

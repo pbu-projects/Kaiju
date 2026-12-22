@@ -3,6 +3,7 @@ package lol.pbu.kaiju.fixtures.builder
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationRepository
+import lol.pbu.kaiju.organization.OrganizationType
 import lol.pbu.kaiju.organization.VerificationStatus
 import net.datafaker.Faker
 
@@ -24,6 +25,11 @@ class OrganizationBuilder {
     private Boolean isPublic = true
     private VerificationStatus verificationStatus = VerificationStatus.VERIFIED
     private OffsetDateTime verificationExpiresAt
+    private String slug
+    private String description
+    private String contactEmail
+    private String contactPhone
+    private OrganizationType organizationType = OrganizationType.PARTNER
     private final List<Location> locations = []
 
     OrganizationBuilder(
@@ -101,6 +107,38 @@ class OrganizationBuilder {
         return this
     }
 
+    OrganizationBuilder withSlug(String slug) {
+        this.slug = slug
+        return this
+    }
+
+    OrganizationBuilder withDescription(String description) {
+        this.description = description
+        return this
+    }
+
+    OrganizationBuilder withContactEmail(String contactEmail) {
+        this.contactEmail = contactEmail
+        return this
+    }
+
+    OrganizationBuilder withContactPhone(String contactPhone) {
+        this.contactPhone = contactPhone
+        return this
+    }
+
+    OrganizationBuilder withOrganizationType(OrganizationType organizationType) {
+        this.organizationType = organizationType ?: OrganizationType.PARTNER
+        return this
+    }
+
+    OrganizationBuilder asPersonalWorkspace() {
+        this.organizationType = OrganizationType.PERSONAL_WORKSPACE
+        this.isPublic = false
+        this.verificationStatus = VerificationStatus.UNVERIFIED
+        return this
+    }
+
     OrganizationBuilder withRestrictedMode(String orgMode) {
         switch (orgMode.toLowerCase()) {
             case "private" -> asPrivate().verified()
@@ -140,6 +178,11 @@ class OrganizationBuilder {
                 isPublic,
                 verificationStatus,
                 verificationExpiresAt,
+                slug,
+                description,
+                contactEmail,
+                contactPhone,
+                organizationType,
                 new ArrayList<>(locations)
         )
     }
@@ -155,6 +198,11 @@ class OrganizationBuilder {
                 isPublic,
                 verificationStatus,
                 verificationExpiresAt,
+                slug,
+                description,
+                contactEmail,
+                contactPhone,
+                organizationType,
                 []
         )
         Organization saved = organizationRepository.save(orgToSave)
@@ -174,6 +222,11 @@ class OrganizationBuilder {
                 saved.isPublic(),
                 saved.verificationStatus(),
                 saved.verificationExpiresAt(),
+                saved.slug(),
+                saved.description(),
+                saved.contactEmail(),
+                saved.contactPhone(),
+                saved.organizationType(),
                 new ArrayList<>(locations)
         )
     }

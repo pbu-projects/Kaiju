@@ -5,6 +5,8 @@ import io.micronaut.serde.annotation.Serdeable;
 @Serdeable
 public enum OrganizationUserRole {
     ORG_MEMBER,
+    ORG_SPONSOR,
     ORG_MANAGER,
-    ORG_ADMIN
+    ORG_ADMIN,
+    LEAD_ORG_ADMIN
 }

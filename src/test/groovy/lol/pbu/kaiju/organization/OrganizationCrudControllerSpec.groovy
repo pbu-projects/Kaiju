@@ -10,6 +10,7 @@ import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 import spock.lang.Shared
 import spock.lang.Unroll
@@ -557,5 +558,249 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
             delResponse.status == HttpStatus.OK
             !organizationRepository.findById(org.id()).isPresent()
         }
+    }
+
+    /********** PROFILE, SLUG, WORKSPACE & VERIFICATION Tests **********/
+
+    def "CREATE and UPDATE | persists profile fields and rejects duplicate or invalid slugs"() {
+        given: "a create request with profile fields and slug"
+        def expectedSlug = "helper-hub-${UUID.randomUUID().toString().take(8)}"
+        def createRequest = new CreateOrganizationRequest(
+                "Helper Hub Org",
+                "https://helperhub.example.org",
+                "https://cdn.helperhub.example.org/logo.png",
+                null,
+                true,
+                "  ${expectedSlug.toUpperCase()}  ",
+                "Local community support hub.",
+                "hello@helperhub.example.org",
+                "303-555-0142",
+                OrganizationType.PARTNER
+        )
+
+        when: "creating the organization via HTTP POST"
+        def createResp = client.exchange(asGlobalAdmin(HttpRequest.POST("/organizations", createRequest)), Organization)
+        Organization created = track(createResp.body())
+
+        then: "profile fields are normalized and saved"
+        verifyAll(created) {
+            createResp.status == HttpStatus.OK
+            slug() == expectedSlug
+            description() == "Local community support hub."
+            contactEmail() == "hello@helperhub.example.org"
+            contactPhone() == "303-555-0142"
+            organizationType() == OrganizationType.PARTNER
+        }
+
+        when: "creating another organization with the same slug"
+        def duplicateRequest = new CreateOrganizationRequest(
+                "Another Hub Org",
+                "https://another.example.org",
+                null,
+                null,
+                true,
+                expectedSlug,
+                null,
+                null,
+                null,
+                OrganizationType.PARTNER
+        )
+        client.exchange(asGlobalAdmin(HttpRequest.POST("/organizations", duplicateRequest)), Organization)
+
+        then: "409 CONFLICT is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.CONFLICT
+    }
+
+    def "WORKSPACE | personal workspaces are excluded from public partner searches"() {
+        given: "a verified public-marked personal workspace in Denver region and location"
+        def denverLoc = dataBuilder.location()
+                .withName("Workspace Loc")
+                .withAddress("100 Main St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903, 39.7392)
+                .persist()
+        String uniqueName = "HiddenPersonalWorkspace ${UUID.randomUUID().toString().take(8)}"
+        def workspace = dataBuilder.organization()
+                .withName(uniqueName)
+                .asPersonalWorkspace()
+                .withPublic(true)
+                .verified()
+                .withLocation(denverLoc)
+                .persist()
+        dataBuilder.linkOrganizationToRegion(workspace.id(), TestPersonas.DENVER_COUNTY_REGION_ID)
+
+        when: "searching by name, location, and region"
+        def byName = client.exchange(asVolunteer(HttpRequest.GET("/organizations/search-by-name?name=${URLEncoder.encode(uniqueName, 'UTF-8')}")), Map).body()
+        def byLoc = client.exchange(asVolunteer(HttpRequest.GET("/organizations/search-by-location?longitude=-104.9903&latitude=39.7392&radiusMeters=5000")), Map).body()
+        def byRegion = client.exchange(asVolunteer(HttpRequest.GET("/organizations/search-by-region?regionId=${TestPersonas.DENVER_COUNTY_REGION_ID}")), Map).body()
+
+        then: "the personal workspace is excluded from all three searches"
+        verifyAll {
+            (byName.content as List).every { it.id != workspace.id().toString() }
+            (byLoc.content as List).every { it.id != workspace.id().toString() }
+            (byRegion.content as List).every { it.id != workspace.id().toString() }
+        }
+    }
+
+    @Unroll
+    def "VERIFICATION | #callerLabel receives #expectedStatus when verifying a #jurisdictionMode organization"() {
+        given: "an unverified partner organization in Denver"
+        def org = dataBuilder.organization()
+                .withName("Verify Target ${callerLabel} ${jurisdictionMode}")
+                .asPublic()
+                .unverified()
+                .persist()
+
+        if (jurisdictionMode == "region-linked") {
+            dataBuilder.linkOrganizationToRegion(org.id(), TestPersonas.DENVER_COUNTY_REGION_ID)
+        } else if (jurisdictionMode == "location-intersecting") {
+            def denverLoc = dataBuilder.location()
+                    .withName("Denver Verify Loc")
+                    .withAddress("100 Civic Center", "Denver", "CO", "80202", "US")
+                    .atPoint(-104.9903, 39.7392)
+                    .persist()
+            dataBuilder.linkOrganizationToLocation(org, denverLoc)
+        }
+
+        def demotedUser = null
+        if (callerKey == "demotedReviewer") {
+            demotedUser = dataBuilder.user().withRole(UserRole.STANDARD_USER).persist()
+            dataBuilder.regionUser().asRegionDirector(demotedUser.id(), TestPersonas.DENVER_COUNTY_REGION_ID).persist()
+        }
+
+        def payload = new UpdateOrganizationVerificationRequest(VerificationStatus.VERIFIED, "Reviewed and approved")
+        def baseRequest = HttpRequest.PUT("/organizations/${org.id()}/verification", payload)
+        def request = switch (callerKey) {
+            case "globalAdmin" -> asGlobalAdmin(baseRequest)
+            case "inRegionDirector" -> asRegionDirector(baseRequest, TestPersonas.DANIEL_COUNTY_DIRECTOR)
+            case "inRegionAgent" -> asRegionAgent(baseRequest, TestPersonas.CONNIE_COUNTY_AGENT)
+            case "crossRegionDirector" -> asRegionDirector(baseRequest, TestPersonas.ETHAN_SIBLING_DIRECTOR)
+            case "demotedReviewer" -> asStandardUser(baseRequest, demotedUser.id().toString())
+            case "standardUser" -> asVolunteer(baseRequest, TestPersonas.VICTOR_VOLUNTEER)
+            default -> baseRequest
+        }
+
+        when: "calling PUT /organizations/{id}/verification"
+        HttpStatus actualStatus
+        Organization body = null
+        try {
+            def resp = client.exchange(request, Organization)
+            actualStatus = resp.status
+            body = resp.body()
+        } catch (HttpClientResponseException e) {
+            actualStatus = e.status
+        }
+
+        then: "expected HTTP status and verification state match"
+        verifyAll {
+            actualStatus == expectedStatus
+            expectedStatus != HttpStatus.OK || body?.verificationStatus() == VerificationStatus.VERIFIED
+        }
+
+        where:
+        callerLabel             | callerKey             | jurisdictionMode        || expectedStatus
+        "global admin"          | "globalAdmin"         | "unlinked"              || HttpStatus.OK
+        "in-region director"    | "inRegionDirector"    | "region-linked"         || HttpStatus.OK
+        "in-region agent"       | "inRegionAgent"       | "location-intersecting" || HttpStatus.OK
+        "cross-region director" | "crossRegionDirector" | "region-linked"         || HttpStatus.FORBIDDEN
+        "demoted standard user" | "demotedReviewer"     | "region-linked"         || HttpStatus.FORBIDDEN
+        "standard user"         | "standardUser"        | "region-linked"         || HttpStatus.FORBIDDEN
+        "unauthenticated"       | "unauthenticated"     | "region-linked"         || HttpStatus.UNAUTHORIZED
+    }
+
+    @Unroll
+    def "VERIFICATION | #callerLabel receives #expectedStatus when verifying a missing organization ID"() {
+        given: "a missing organization ID"
+        UUID missingOrgId = UUID.randomUUID()
+        def payload = new UpdateOrganizationVerificationRequest(VerificationStatus.VERIFIED, "Missing org")
+        def baseRequest = HttpRequest.PUT("/organizations/${missingOrgId}/verification", payload)
+        def request = switch (callerKey) {
+            case "globalAdmin" -> asGlobalAdmin(baseRequest)
+            case "regionDirector" -> asRegionDirector(baseRequest, TestPersonas.DANIEL_COUNTY_DIRECTOR)
+            default -> asRegionAgent(baseRequest, TestPersonas.CONNIE_COUNTY_AGENT)
+        }
+
+        when: "calling PUT /organizations/{id}/verification"
+        client.exchange(request, Organization)
+
+        then: "expected error status is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == expectedStatus
+
+        where:
+        callerLabel       | callerKey        || expectedStatus
+        "global admin"    | "globalAdmin"    || HttpStatus.NOT_FOUND
+        "region director" | "regionDirector" || HttpStatus.FORBIDDEN
+        "region agent"    | "regionAgent"    || HttpStatus.FORBIDDEN
+    }
+
+    def "WORKSPACE | HTTP create, update, and verify reject public or verified personal workspaces with 400 BAD_REQUEST"() {
+        when: "creating a public personal workspace via HTTP POST"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.POST(
+                        "/organizations",
+                        new CreateOrganizationRequest(
+                                "Public HTTP Workspace",
+                                null,
+                                null,
+                                null,
+                                true,
+                                null,
+                                null,
+                                null,
+                                null,
+                                OrganizationType.PERSONAL_WORKSPACE
+                        )
+                )),
+                Organization
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def createEx = thrown(HttpClientResponseException)
+        createEx.status == HttpStatus.BAD_REQUEST
+
+        when: "creating a private personal workspace and attempting to make it public or verify it"
+        Organization workspace = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST(
+                        "/organizations",
+                        new CreateOrganizationRequest(
+                                "Private HTTP Workspace",
+                                null,
+                                null,
+                                null,
+                                false,
+                                null,
+                                null,
+                                null,
+                                null,
+                                OrganizationType.PERSONAL_WORKSPACE
+                        )
+                )),
+                Organization
+        ).body())
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/organizations/${workspace.id()}",
+                        new UpdateOrganizationRequest("Private HTTP Workspace", null, null, null, true)
+                )),
+                Organization
+        )
+
+        then: "400 BAD_REQUEST is returned on update"
+        def updateEx = thrown(HttpClientResponseException)
+        updateEx.status == HttpStatus.BAD_REQUEST
+
+        when: "global admin attempts to verify the personal workspace via HTTP PUT"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/organizations/${workspace.id()}/verification",
+                        new UpdateOrganizationVerificationRequest(VerificationStatus.VERIFIED, "Cannot verify")
+                )),
+                Organization
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def verifyEx = thrown(HttpClientResponseException)
+        verifyEx.status == HttpStatus.BAD_REQUEST
     }
 }

@@ -24,6 +24,17 @@ class OrganizationUserBuilder {
         this.dataBuilder = dataBuilder
     }
 
+    OrganizationUserBuilder asLeadOrgAdmin(Object user = null, Object org = null) {
+        this.role = OrganizationUserRole.LEAD_ORG_ADMIN
+        if (user != null) {
+            withUser(user)
+        }
+        if (org != null) {
+            withOrganization(org)
+        }
+        return this
+    }
+
     OrganizationUserBuilder asOrgAdmin(Object user = null, Object org = null) {
         this.role = OrganizationUserRole.ORG_ADMIN
         if (user != null) {
@@ -37,6 +48,17 @@ class OrganizationUserBuilder {
 
     OrganizationUserBuilder asOrgManager(Object user = null, Object org = null) {
         this.role = OrganizationUserRole.ORG_MANAGER
+        if (user != null) {
+            withUser(user)
+        }
+        if (org != null) {
+            withOrganization(org)
+        }
+        return this
+    }
+
+    OrganizationUserBuilder asOrgSponsor(Object user = null, Object org = null) {
+        this.role = OrganizationUserRole.ORG_SPONSOR
         if (user != null) {
             withUser(user)
         }

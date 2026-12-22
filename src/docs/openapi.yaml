@@ -1033,6 +1033,142 @@ paths:
       responses:
         "200":
           description: deleteOrganization 200 response
+  /organizations/{id}/endorsement-requests:
+    post:
+      operationId: requestEndorsement
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrganizationEndorsementRequest"
+        required: true
+      responses:
+        "200":
+          description: requestEndorsement 200 response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationEndorsement"
+  /organizations/{id}/endorsements:
+    get:
+      operationId: getEndorsements
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: getEndorsements 200 response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrganizationEndorsement"
+  /organizations/{id}/endorsements/{endorsementId}:
+    put:
+      operationId: decideEndorsement
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: endorsementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrganizationEndorsementRequest"
+        required: true
+      responses:
+        "200":
+          description: decideEndorsement 200 response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationEndorsement"
+  /organizations/{id}/lead-admin/transfer:
+    post:
+      operationId: transferLeadOrgAdmin
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferLeadOrgAdminRequest"
+        required: true
+      responses:
+        "200":
+          description: transferLeadOrgAdmin 200 response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationUser"
+  /organizations/{id}/members:
+    get:
+      operationId: getOrganizationMembers
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: getOrganizationMembers 200 response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrganizationUser"
+  /organizations/{id}/verification:
+    put:
+      operationId: updateVerificationStatus
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrganizationVerificationRequest"
+        required: true
+      responses:
+        "200":
+          description: updateVerificationStatus 200 response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
   /project-audit-logs:
     get:
       operationId: getProjectAuditLogs
@@ -2758,6 +2894,20 @@ components:
           type: string
           nullable: true
           x-size-message: Location accessibility notes must be at most 2000 characters.
+    CreateOrganizationEndorsementRequest:
+      required:
+      - endorsingOrganizationId
+      type: object
+      properties:
+        endorsingOrganizationId:
+          type: string
+          format: uuid
+          x-not-null-message: Endorsing organization ID is required.
+        message:
+          maxLength: 1000
+          type: string
+          nullable: true
+          x-size-message: Endorsement message must be at most 1000 characters.
     CreateOrganizationRequest:
       required:
       - isPublic
@@ -2791,6 +2941,32 @@ components:
         isPublic:
           type: boolean
           x-not-null-message: isPublic is required.
+        slug:
+          maxLength: 120
+          type: string
+          nullable: true
+          x-size-message: Organization slug must be at most 120 characters.
+        description:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Organization description must be at most 4000 characters.
+        contactEmail:
+          maxLength: 255
+          type: string
+          format: email
+          nullable: true
+          x-pattern-message: Contact email must be a valid email address.
+          x-size-message: Contact email must be at most 255 characters.
+        contactPhone:
+          maxLength: 50
+          type: string
+          nullable: true
+          x-size-message: Contact phone must be at most 50 characters.
+        organizationType:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/OrganizationType"
     CreateOrganizationUserRequest:
       required:
       - organizationId
@@ -3726,6 +3902,7 @@ components:
       - isPublic
       - locations
       - name
+      - organizationType
       - verificationStatus
       type: object
       properties:
@@ -3761,6 +3938,30 @@ components:
           type: string
           format: date-time
           nullable: true
+        slug:
+          maxLength: 120
+          type: string
+          nullable: true
+          x-size-message: Organization slug must be at most 120 characters.
+        description:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Organization description must be at most 4000 characters.
+        contactEmail:
+          maxLength: 255
+          type: string
+          format: email
+          nullable: true
+          x-pattern-message: Contact email must be a valid email address.
+          x-size-message: Contact email must be at most 255 characters.
+        contactPhone:
+          maxLength: 50
+          type: string
+          nullable: true
+          x-size-message: Contact phone must be at most 50 characters.
+        organizationType:
+          $ref: "#/components/schemas/OrganizationType"
         locations:
           type: array
           items:
@@ -3796,6 +3997,58 @@ components:
         createdAt:
           type: string
           format: date-time
+    OrganizationEndorsement:
+      required:
+      - createdAt
+      - endorsedOrganizationId
+      - endorsingOrganizationId
+      - id
+      - status
+      - updatedAt
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        endorsingOrganizationId:
+          type: string
+          format: uuid
+        endorsedOrganizationId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/OrganizationEndorsementStatus"
+        message:
+          type: string
+          nullable: true
+        decisionReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+          nullable: true
+        decidedByUserId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+    OrganizationEndorsementStatus:
+      type: string
+      enum:
+      - PENDING
+      - APPROVED
+      - REJECTED
+      - REVOKED
     OrganizationSummary:
       required:
       - id
@@ -3813,6 +4066,11 @@ components:
         logoUrl:
           type: string
           nullable: true
+    OrganizationType:
+      type: string
+      enum:
+      - PARTNER
+      - PERSONAL_WORKSPACE
     OrganizationUser:
       required:
       - id
@@ -3839,8 +4097,10 @@ components:
       type: string
       enum:
       - ORG_MEMBER
+      - ORG_SPONSOR
       - ORG_MANAGER
       - ORG_ADMIN
+      - LEAD_ORG_ADMIN
     Page_AdministrativeRegionAuditLog_:
       required:
       - totalPages
@@ -5574,6 +5834,15 @@ components:
           minLength: 1
           type: string
           x-size-message: Tag name must be between 1 and 50 characters.
+    TransferLeadOrgAdminRequest:
+      required:
+      - newLeadUserId
+      type: object
+      properties:
+        newLeadUserId:
+          type: string
+          format: uuid
+          x-not-null-message: New lead org admin user ID is required.
     UpdateAdministrativeRegionRequest:
       required:
       - coordinates
@@ -5685,6 +5954,18 @@ components:
           type: string
           nullable: true
           x-size-message: Location accessibility notes must be at most 2000 characters.
+    UpdateOrganizationEndorsementRequest:
+      required:
+      - status
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/OrganizationEndorsementStatus"
+        reason:
+          maxLength: 1000
+          type: string
+          nullable: true
+          x-size-message: Decision reason must be at most 1000 characters.
     UpdateOrganizationRequest:
       required:
       - isPublic
@@ -5718,6 +5999,28 @@ components:
         isPublic:
           type: boolean
           x-not-null-message: isPublic is required.
+        slug:
+          maxLength: 120
+          type: string
+          nullable: true
+          x-size-message: Organization slug must be at most 120 characters.
+        description:
+          maxLength: 4000
+          type: string
+          nullable: true
+          x-size-message: Organization description must be at most 4000 characters.
+        contactEmail:
+          maxLength: 255
+          type: string
+          format: email
+          nullable: true
+          x-pattern-message: Contact email must be a valid email address.
+          x-size-message: Contact email must be at most 255 characters.
+        contactPhone:
+          maxLength: 50
+          type: string
+          nullable: true
+          x-size-message: Contact phone must be at most 50 characters.
     UpdateOrganizationUserRequest:
       required:
       - role
@@ -5725,6 +6028,18 @@ components:
       properties:
         role:
           $ref: "#/components/schemas/OrganizationUserRole"
+    UpdateOrganizationVerificationRequest:
+      required:
+      - status
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/VerificationStatus"
+        reason:
+          maxLength: 1000
+          type: string
+          nullable: true
+          x-size-message: Verification reason must be at most 1000 characters.
     UpdateProjectRequest:
       required:
       - boundaries

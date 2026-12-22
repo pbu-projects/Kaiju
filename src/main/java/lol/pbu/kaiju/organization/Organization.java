@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization;
 
+import io.micronaut.core.annotation.Creator;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
@@ -8,6 +9,7 @@ import io.micronaut.data.annotation.Relation;
 import io.micronaut.data.annotation.sql.JoinColumn;
 import io.micronaut.data.annotation.sql.JoinTable;
 import io.micronaut.serde.annotation.Serdeable;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -49,6 +51,26 @@ public record Organization(
         @Nullable
         OffsetDateTime verificationExpiresAt,
 
+        @Nullable
+        @Size(max = 120, message = "Organization slug must be at most 120 characters.")
+        String slug,
+
+        @Nullable
+        @Size(max = 4000, message = "Organization description must be at most 4000 characters.")
+        String description,
+
+        @Nullable
+        @Email(message = "Contact email must be a valid email address.")
+        @Size(max = 255, message = "Contact email must be at most 255 characters.")
+        String contactEmail,
+
+        @Nullable
+        @Size(max = 50, message = "Contact phone must be at most 50 characters.")
+        String contactPhone,
+
+        @NotNull(message = "Organization type is required.")
+        OrganizationType organizationType,
+
         @Relation(value = ONE_TO_MANY, mappedBy = "id.organizationId")
         @JoinTable(
                 name = "organization_locations",
@@ -57,6 +79,40 @@ public record Organization(
         )
         List<Location> locations
 ) {
+    @Creator
+    public Organization {
+        organizationType = organizationType != null ? organizationType : OrganizationType.PARTNER;
+    }
+
+    public Organization(
+            UUID id,
+            String name,
+            @Nullable String websiteUrl,
+            @Nullable String logoUrl,
+            @Nullable UUID parentId,
+            Boolean isPublic,
+            VerificationStatus verificationStatus,
+            @Nullable OffsetDateTime verificationExpiresAt,
+            List<Location> locations
+    ) {
+        this(
+                id,
+                name,
+                websiteUrl,
+                logoUrl,
+                parentId,
+                isPublic,
+                verificationStatus,
+                verificationExpiresAt,
+                null,
+                null,
+                null,
+                null,
+                OrganizationType.PARTNER,
+                locations
+        );
+    }
+
     public static Organization forId(@NotNull UUID id) {
         return new Organization(id, null, null, null, null, true, null, null, null);
     }
@@ -77,6 +133,27 @@ public record Organization(
             @Nullable UUID parentId,
             @NotNull Boolean isPublic
     ) {
+        return forCreation(
+                name,
+                websiteUrl,
+                logoUrl,
+                parentId,
+                isPublic,
+                OrganizationProfile.EMPTY,
+                OrganizationType.PARTNER
+        );
+    }
+
+    public static Organization forCreation(
+            @NotNull String name,
+            @Nullable String websiteUrl,
+            @Nullable String logoUrl,
+            @Nullable UUID parentId,
+            @NotNull Boolean isPublic,
+            @Nullable OrganizationProfile profile,
+            @Nullable OrganizationType organizationType
+    ) {
+        OrganizationProfile safeProfile = profile != null ? profile : OrganizationProfile.EMPTY;
         return new Organization(
                 null,
                 name,
@@ -86,6 +163,11 @@ public record Organization(
                 isPublic,
                 VerificationStatus.UNVERIFIED,
                 null,
+                safeProfile.slug(),
+                safeProfile.description(),
+                safeProfile.contactEmail(),
+                safeProfile.contactPhone(),
+                organizationType != null ? organizationType : OrganizationType.PARTNER,
                 List.of()
         );
     }
@@ -108,6 +190,19 @@ public record Organization(
             @Nullable UUID parentId,
             @NotNull Boolean isPublic
     ) {
+        return forUpdate(id, name, websiteUrl, logoUrl, parentId, isPublic, OrganizationProfile.EMPTY);
+    }
+
+    public static Organization forUpdate(
+            @NotNull UUID id,
+            @NotNull String name,
+            @Nullable String websiteUrl,
+            @Nullable String logoUrl,
+            @Nullable UUID parentId,
+            @NotNull Boolean isPublic,
+            @Nullable OrganizationProfile profile
+    ) {
+        OrganizationProfile safeProfile = profile != null ? profile : OrganizationProfile.EMPTY;
         return new Organization(
                 id,
                 name,
@@ -117,6 +212,11 @@ public record Organization(
                 isPublic,
                 null,
                 null,
+                safeProfile.slug(),
+                safeProfile.description(),
+                safeProfile.contactEmail(),
+                safeProfile.contactPhone(),
+                OrganizationType.PARTNER,
                 null
         );
     }
@@ -138,6 +238,11 @@ public record Organization(
                 this.isPublic(),
                 this.verificationStatus(),
                 this.verificationExpiresAt(),
+                this.slug(),
+                this.description(),
+                this.contactEmail(),
+                this.contactPhone(),
+                this.organizationType(),
                 this.locations()
         );
     }
@@ -148,6 +253,25 @@ public record Organization(
             @NotNull VerificationStatus newVerificationStatus,
             @NotNull List<Location> newLocations
     ) {
+        return withCreationDetails(
+                normalizedWebsiteUrl,
+                normalizedLogoUrl,
+                newVerificationStatus,
+                new OrganizationProfile(this.slug(), this.description(), this.contactEmail(), this.contactPhone()),
+                this.organizationType(),
+                newLocations
+        );
+    }
+
+    public Organization withCreationDetails(
+            @Nullable String normalizedWebsiteUrl,
+            @Nullable String normalizedLogoUrl,
+            @NotNull VerificationStatus newVerificationStatus,
+            @Nullable OrganizationProfile normalizedProfile,
+            @Nullable OrganizationType resolvedOrganizationType,
+            @NotNull List<Location> newLocations
+    ) {
+        OrganizationProfile safeProfile = normalizedProfile != null ? normalizedProfile : OrganizationProfile.EMPTY;
         return new Organization(
                 null,
                 this.name(),
@@ -157,6 +281,11 @@ public record Organization(
                 this.isPublic(),
                 newVerificationStatus,
                 null,
+                safeProfile.slug(),
+                safeProfile.description(),
+                safeProfile.contactEmail(),
+                safeProfile.contactPhone(),
+                resolvedOrganizationType != null ? resolvedOrganizationType : OrganizationType.PARTNER,
                 newLocations
         );
     }
@@ -167,6 +296,23 @@ public record Organization(
             @Nullable String normalizedLogoUrl,
             @Nullable UUID newParentId
     ) {
+        return withUpdatedDetails(
+                source,
+                normalizedWebsiteUrl,
+                normalizedLogoUrl,
+                newParentId,
+                new OrganizationProfile(source.slug(), source.description(), source.contactEmail(), source.contactPhone())
+        );
+    }
+
+    public Organization withUpdatedDetails(
+            @NotNull Organization source,
+            @Nullable String normalizedWebsiteUrl,
+            @Nullable String normalizedLogoUrl,
+            @Nullable UUID newParentId,
+            @Nullable OrganizationProfile normalizedProfile
+    ) {
+        OrganizationProfile safeProfile = normalizedProfile != null ? normalizedProfile : OrganizationProfile.EMPTY;
         return new Organization(
                 this.id(),
                 source.name(),
@@ -176,6 +322,11 @@ public record Organization(
                 source.isPublic(),
                 this.verificationStatus(),
                 this.verificationExpiresAt(),
+                safeProfile.slug(),
+                safeProfile.description(),
+                safeProfile.contactEmail(),
+                safeProfile.contactPhone(),
+                this.organizationType(),
                 this.locations()
         );
     }
@@ -190,6 +341,11 @@ public record Organization(
                 this.isPublic(),
                 newStatus,
                 this.verificationExpiresAt(),
+                this.slug(),
+                this.description(),
+                this.contactEmail(),
+                this.contactPhone(),
+                this.organizationType(),
                 this.locations()
         );
     }

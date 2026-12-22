@@ -22,11 +22,17 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     @NonNull
     CursoredPage<Organization> findAll(@NonNull CursoredPageable pageable);
 
+    boolean existsBySlugIgnoreCase(@NonNull String slug);
+
+    boolean existsBySlugIgnoreCaseAndIdNot(@NonNull String slug, @NonNull UUID id);
+
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+               o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type
         FROM organizations o
         WHERE LOWER(TRIM(o.name)) = LOWER(TRIM(:searchTerm))
           AND o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
         ORDER BY o.name ASC
@@ -35,15 +41,18 @@ public interface OrganizationRepository extends PageableRepository<Organization,
         FROM organizations o
         WHERE LOWER(TRIM(o.name)) = LOWER(TRIM(:searchTerm))
           AND o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
     """)
     Page<Organization> searchByNameExact(@NonNull String searchTerm, @NonNull Pageable pageable);
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+               o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type
         FROM organizations o
         WHERE o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
@@ -69,6 +78,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
         SELECT COUNT(*)
         FROM organizations o
         WHERE o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
@@ -85,9 +95,11 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+               o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type
         FROM organizations o
         WHERE o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
@@ -102,6 +114,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
         SELECT COUNT(*)
         FROM organizations o
         WHERE o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
@@ -116,18 +129,21 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+               o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type
         FROM (
             SELECT DISTINCT ON (o.id)
                 o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+                o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type,
                 ST_Distance(l.geom, CAST(:point AS geography)) AS distance
             FROM organizations o
             INNER JOIN organization_locations ol ON o.id = ol.organization_id
             INNER JOIN locations l ON ol.location_id = l.id
             WHERE ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
               AND o.is_public = TRUE
+              AND o.organization_type = 'PARTNER'
               AND o.verification_status = 'VERIFIED'
-          AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
+              AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
             ORDER BY o.id, ST_Distance(l.geom, CAST(:point AS geography)) ASC
         ) o
         ORDER BY o.distance ASC
@@ -138,6 +154,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
         INNER JOIN locations l ON ol.location_id = l.id
         WHERE ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters)
           AND o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
     """)
@@ -148,11 +165,13 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     );
 
     @Query(value = """
-        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at
+        SELECT o.id, o.name, o.website_url, o.logo_url, o.parent_id, o.is_public, o.verification_status, o.verification_expires_at,
+               o.slug, o.description, o.contact_email, o.contact_phone, o.organization_type
         FROM organizations o
         INNER JOIN organization_regions org_r ON o.id = org_r.organization_id
         WHERE org_r.region_id = :regionId
           AND o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
         ORDER BY o.name ASC
@@ -162,6 +181,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
         INNER JOIN organization_regions org_r ON o.id = org_r.organization_id
         WHERE org_r.region_id = :regionId
           AND o.is_public = TRUE
+          AND o.organization_type = 'PARTNER'
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
     """)
