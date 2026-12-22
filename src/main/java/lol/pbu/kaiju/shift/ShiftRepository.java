@@ -112,6 +112,9 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Join(value = "tags", type = LEFT_FETCH)
     Optional<Shift> findByIdAndProjectDeletedAtIsNull(@NonNull UUID id);
 
+    @Query("SELECT p.id FROM shifts s JOIN projects p ON p.id = s.project_id WHERE s.id = :shiftId FOR SHARE OF p")
+    Optional<UUID> lockProjectForShareByShiftId(@NonNull UUID shiftId);
+
     @Query("SELECT CAST(pg_advisory_xact_lock(hashtextextended('shift:' || CAST(:id AS TEXT), 0)) AS TEXT)")
     String lockShiftById(@NonNull UUID id);
 

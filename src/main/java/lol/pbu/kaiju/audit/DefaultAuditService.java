@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Objects;
 import java.util.UUID;
 
 @Singleton
@@ -49,6 +50,10 @@ public class DefaultAuditService implements AuditService {
             @NonNull AuditAction action,
             @Nullable String reason
     ) {
+        Objects.requireNonNull(actor, "Audit actor is required.");
+        if (action == AuditAction.ESCALATED) {
+            throw new IllegalArgumentException("Use recordSystemProjectAudit for ESCALATED actions.");
+        }
         ProjectAuditLog log = new ProjectAuditLog(
                 null,
                 project,
@@ -56,6 +61,42 @@ public class DefaultAuditService implements AuditService {
                 action,
                 reason,
                 OffsetDateTime.now(ZoneOffset.UTC)
+        );
+        return projectAuditLogRepository.save(log);
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ProjectAuditLog recordSystemProjectAudit(
+            @NonNull Project project,
+            @NonNull AuditAction action,
+            @Nullable String reason
+    ) {
+        return recordSystemProjectAudit(project, action, reason, OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
+    @Override
+    @Transactional
+    @NonNull
+    public ProjectAuditLog recordSystemProjectAudit(
+            @NonNull Project project,
+            @NonNull AuditAction action,
+            @Nullable String reason,
+            @NonNull OffsetDateTime createdAt
+    ) {
+        Objects.requireNonNull(project, "Audit project is required.");
+        Objects.requireNonNull(createdAt, "Audit createdAt is required.");
+        if (action != AuditAction.ESCALATED) {
+            throw new IllegalArgumentException("System project audit only supports ESCALATED actions.");
+        }
+        ProjectAuditLog log = new ProjectAuditLog(
+                null,
+                project,
+                null,
+                action,
+                reason,
+                createdAt
         );
         return projectAuditLogRepository.save(log);
     }

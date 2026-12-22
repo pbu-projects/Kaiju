@@ -7,5 +7,6 @@ public enum AuditAction {
     CREATED,
     APPROVED,
     REJECTED,
-    EDITED
+    EDITED,
+    ESCALATED
 }

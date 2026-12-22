@@ -35,11 +35,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Singleton
@@ -190,6 +192,55 @@ public class NotificationService {
         );
     }
 
+    public void queueActiveProjectRejectionNotices(
+            Project project,
+            @Nullable String rejectionReason,
+            @Nullable List<String> affectedVolunteerEmails
+    ) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Objects.requireNonNull(project, PROJECT_REQUIRED);
+        UUID orgId = project.organization() != null ? project.organization().id() : null;
+        List<String> organizerEmails = distinctValidEmails(
+                recipientRepository.findOrganizerAndSponsorEmails(project.id(), orgId).stream()
+        );
+        Set<String> organizerLower = organizerEmails.stream()
+                .map(email -> email.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        Stream<String> volunteerStream = affectedVolunteerEmails != null
+                ? affectedVolunteerEmails.stream()
+                : Stream.empty();
+        List<String> volunteerOnlyEmails = distinctValidEmails(volunteerStream).stream()
+                .filter(email -> !organizerLower.contains(email.toLowerCase(Locale.ROOT)))
+                .toList();
+
+        UUID eventId = UUID.randomUUID();
+        UnaryOperator<String> dedupeKeyFn = email -> project.id() != null
+                ? "PROJECT_CANCELLED:" + project.id() + ":REJECTED:" + eventId + ":" + email.toLowerCase(Locale.ROOT)
+                : null;
+
+        queueBatch(
+                NotificationEventType.PROJECT_CANCELLED,
+                null,
+                organizerEmails,
+                dedupeKeyFn,
+                email -> templateRenderer.renderProjectCancellation(email, project, rejectionReason, "Rejection reason:")
+        );
+        queueBatch(
+                NotificationEventType.PROJECT_CANCELLED,
+                null,
+                volunteerOnlyEmails,
+                dedupeKeyFn,
+                email -> templateRenderer.renderProjectCancellation(
+                        email,
+                        project,
+                        "This project is no longer available and your upcoming signup has been cancelled.",
+                        "Update from Volunteer Monster:"
+                )
+        );
+    }
+
     public void queueReviewAssignmentNotices(
             Project project,
             AdministrativeRegion region,
@@ -319,6 +370,17 @@ public class NotificationService {
                 capDedupeKey(dedupeKeyFn.apply(email)),
                 messageFn.apply(email)
         ));
+    }
+
+    private static List<String> distinctValidEmails(Stream<String> emails) {
+        Map<String, String> uniqueByLower = new LinkedHashMap<>();
+        emails.forEach(raw -> {
+            String sanitized = EmailTemplateRenderer.sanitizeHeaderText(raw);
+            if (raw != null && sanitized != null && sanitized.equals(raw.trim())) {
+                uniqueByLower.putIfAbsent(sanitized.toLowerCase(Locale.ROOT), sanitized);
+            }
+        });
+        return List.copyOf(uniqueByLower.values());
     }
 
     private static List<String> distinctRecipients(Stream<String> emails) {

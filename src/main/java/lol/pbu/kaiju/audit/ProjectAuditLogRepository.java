@@ -10,6 +10,7 @@ import org.jspecify.annotations.NonNull;
 import java.util.Optional;
 import java.util.UUID;
 
+import static io.micronaut.data.annotation.Join.Type.LEFT_FETCH;
 import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 
 @JdbcRepository(dialect = POSTGRES)
@@ -18,13 +19,13 @@ public interface ProjectAuditLogRepository extends PageableRepository<ProjectAud
     @NonNull
     @Join("project")
     @Join("project.organization")
-    @Join("actor")
+    @Join(value = "actor", type = LEFT_FETCH)
     CursoredPage<ProjectAuditLog> findAll(@NonNull CursoredPageable pageable);
 
     @NonNull
     @Join("project")
     @Join("project.organization")
-    @Join("actor")
+    @Join(value = "actor", type = LEFT_FETCH)
     Optional<ProjectAuditLog> findById(@NonNull UUID id);
 
     long removeById(@NonNull UUID id);

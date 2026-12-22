@@ -34,9 +34,9 @@ import jakarta.annotation.Generated;
 @JsonPropertyOrder({
     ProjectAuditLog.JSON_PROPERTY_ID,
     ProjectAuditLog.JSON_PROPERTY_PROJECT,
-    ProjectAuditLog.JSON_PROPERTY_ACTOR,
     ProjectAuditLog.JSON_PROPERTY_ACTION,
     ProjectAuditLog.JSON_PROPERTY_CREATED_AT,
+    ProjectAuditLog.JSON_PROPERTY_ACTOR,
     ProjectAuditLog.JSON_PROPERTY_REASON,
 })
 @Serdeable
@@ -45,9 +45,9 @@ public class ProjectAuditLog {
 
     public static final String JSON_PROPERTY_ID = "id";
     public static final String JSON_PROPERTY_PROJECT = "project";
-    public static final String JSON_PROPERTY_ACTOR = "actor";
     public static final String JSON_PROPERTY_ACTION = "action";
     public static final String JSON_PROPERTY_CREATED_AT = "createdAt";
+    public static final String JSON_PROPERTY_ACTOR = "actor";
     public static final String JSON_PROPERTY_REASON = "reason";
 
     @NotNull
@@ -60,17 +60,18 @@ public class ProjectAuditLog {
     private Project project;
 
     @NotNull
-    @Valid
-    @JsonProperty(JSON_PROPERTY_ACTOR)
-    private User actor;
-
-    @NotNull
     @JsonProperty(JSON_PROPERTY_ACTION)
     private AuditAction action;
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_CREATED_AT)
     private ZonedDateTime createdAt;
+
+    @Nullable
+    @Valid
+    @JsonProperty(JSON_PROPERTY_ACTOR)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private User actor;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_REASON)
@@ -80,10 +81,9 @@ public class ProjectAuditLog {
     public ProjectAuditLog() {
     }
 
-    public ProjectAuditLog(UUID id, Project project, User actor, AuditAction action, ZonedDateTime createdAt) {
+    public ProjectAuditLog(UUID id, Project project, AuditAction action, ZonedDateTime createdAt) {
         this.id = id;
         this.project = project;
-        this.actor = actor;
         this.action = action;
         this.createdAt = createdAt;
     }
@@ -141,32 +141,6 @@ public class ProjectAuditLog {
     }
 
     /**
-     * @return the actor property value
-     */
-    public User getActor() {
-        return actor;
-    }
-
-    /**
-     * Set the actor property value
-     *
-     * @param actor property value to set
-     */
-    public void setActor(User actor) {
-        this.actor = actor;
-    }
-
-    /**
-     * Set actor in a chainable fashion.
-     *
-     * @return The same instance of ProjectAuditLog for chaining.
-     */
-    public ProjectAuditLog actor(User actor) {
-        this.actor = actor;
-        return this;
-    }
-
-    /**
      * @return the action property value
      */
     public AuditAction getAction() {
@@ -219,6 +193,32 @@ public class ProjectAuditLog {
     }
 
     /**
+     * @return the actor property value
+     */
+    public User getActor() {
+        return actor;
+    }
+
+    /**
+     * Set the actor property value
+     *
+     * @param actor property value to set
+     */
+    public void setActor(User actor) {
+        this.actor = actor;
+    }
+
+    /**
+     * Set actor in a chainable fashion.
+     *
+     * @return The same instance of ProjectAuditLog for chaining.
+     */
+    public ProjectAuditLog actor(User actor) {
+        this.actor = actor;
+        return this;
+    }
+
+    /**
      * @return the reason property value
      */
     public String getReason() {
@@ -255,15 +255,15 @@ public class ProjectAuditLog {
         var projectAuditLog = (ProjectAuditLog) o;
         return Objects.equals(this.id, projectAuditLog.id)
             && Objects.equals(this.project, projectAuditLog.project)
-            && Objects.equals(this.actor, projectAuditLog.actor)
             && Objects.equals(this.action, projectAuditLog.action)
             && Objects.equals(this.createdAt, projectAuditLog.createdAt)
+            && Objects.equals(this.actor, projectAuditLog.actor)
             && Objects.equals(this.reason, projectAuditLog.reason);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, project, actor, action, createdAt, reason);
+        return Objects.hash(id, project, action, createdAt, actor, reason);
     }
 
     @Override
@@ -271,9 +271,9 @@ public class ProjectAuditLog {
         return "ProjectAuditLog("
             + "id: " + getId() + ", "
             + "project: " + getProject() + ", "
-            + "actor: " + getActor() + ", "
             + "action: " + getAction() + ", "
             + "createdAt: " + getCreatedAt() + ", "
+            + "actor: " + getActor() + ", "
             + "reason: " + getReason()
             + ")";
     }

@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.notification
 
+import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Property
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
@@ -17,15 +18,21 @@ import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationService
 import lol.pbu.kaiju.organization.VerificationStatus
 import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectRepository
 import lol.pbu.kaiju.project.ProjectService
 import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.project.RejectProjectRequest
 import lol.pbu.kaiju.region.AdministrativeRegion
 import lol.pbu.kaiju.shift.Shift
+import lol.pbu.kaiju.shift.ShiftSlot
+import lol.pbu.kaiju.shift.ShiftSlotRepository
 import lol.pbu.kaiju.signup.ShiftSignup
 import lol.pbu.kaiju.signup.ShiftSignupRepository
 import lol.pbu.kaiju.signup.ShiftSignupView
+import lol.pbu.kaiju.signup.SignupStatus
 import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
 import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
@@ -62,6 +69,18 @@ class LifecycleNotificationSpec extends BaseControllerSpec {
 
     @Inject
     ModerationService moderationService
+
+    @Inject
+    ShiftSlotRepository shiftSlotRepository
+
+    @Inject
+    UserRepository userRepository
+
+    @Inject
+    ProjectRepository projectRepository
+
+    @Inject
+    NotificationService notificationService
 
     RecordingSender recordingSender = new RecordingSender()
 
@@ -699,6 +718,360 @@ class LifecycleNotificationSpec extends BaseControllerSpec {
                         it.bodyText() == null &&
                         it.bodyHtml() == null
             }
+        }
+    }
+
+    def "mistaken approval rejection cancels upcoming signups, preserves past/terminal states, skips outbox, and prevents reason leaks"() {
+        given: "an approved project with mixed roles, past/future shifts, past slot, terminal signups, and pre-queued outbox items"
+        String suffix = UUID.randomUUID().toString().take(8)
+        Organization org = dataBuilder.organization()
+                .withName("Mistaken Approval Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        User orgAdmin = dataBuilder.user().asStandardUser().persist()
+        User orgManager = dataBuilder.user().asStandardUser().persist()
+        User orgMember = dataBuilder.user().asStandardUser().persist()
+        User sponsor = dataBuilder.user().asStandardUser().persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User pastShiftVol = dataBuilder.user().asStandardUser().persist()
+        User pastSlotVol = dataBuilder.user().asStandardUser().persist()
+        User attendedVol = dataBuilder.user().asStandardUser().persist()
+        User noShowVol = dataBuilder.user().asStandardUser().persist()
+        User alreadyCancelledVol = dataBuilder.user().asStandardUser().persist()
+        User deletedVol = dataBuilder.user().asStandardUser().persist()
+
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+        dataBuilder.organizationUser().asOrgManager(orgManager, org).persist()
+        dataBuilder.organizationUser().asOrgMember(orgMember, org).persist()
+
+        Location location = dataBuilder.location()
+                .withName("Civic Center")
+                .withAddress("100 Main St", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project pendingProject = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Mistaken Approval ${suffix}")
+                .withDescription("Project mistakenly approved and later rejected with volunteers signed up.")
+                .withStatus(ProjectStatus.PENDING)
+                .atLocation(location)
+                .persist()
+        assignProjectSponsor(sponsor.id(), pendingProject.id())
+        Project activeProject = moderationService.approveProject(pendingProject.id(), globalAdmin.id())
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+        Shift futureShift = dataBuilder.shift()
+                .forProject(activeProject)
+                .atLocation(location)
+                .withTimes(now.plusDays(2), now.plusDays(2).plusHours(3))
+                .withCapacity(30)
+                .persist()
+        Shift secondFutureShift = dataBuilder.shift()
+                .forProject(activeProject)
+                .atLocation(location)
+                .withTimes(now.plusDays(3), now.plusDays(3).plusHours(3))
+                .withCapacity(10)
+                .persist()
+        Shift pastShift = dataBuilder.shift()
+                .forProject(activeProject)
+                .atLocation(location)
+                .withTimes(now.minusDays(3), now.minusDays(3).plusHours(2))
+                .withCapacity(10)
+                .persist()
+        Shift shiftWithPastSlot = dataBuilder.shift()
+                .forProject(activeProject)
+                .atLocation(location)
+                .withTimes(now.minusHours(4), now.plusHours(4))
+                .withCapacity(10)
+                .persist()
+        ShiftSlot pastSlot = shiftSlotRepository.save(
+                ShiftSlot.forCreation("Ended Slot", now.minusHours(3), now.minusHours(1), 5, null).withShift(shiftWithPastSlot)
+        )
+        dataBuilder.trackShiftSlot(pastSlot.id())
+
+        ShiftSignupView volBooking = client.exchange(
+                asStandardUser(HttpRequest.POST("/shifts/${futureShift.id()}/signups", [groupSize: 1]), volunteer.id().toString()),
+                ShiftSignupView
+        ).body()
+        String guestEmail = "rej-guest-${suffix}@example.com"
+        ShiftSignupView guestBooking = client.exchange(
+                HttpRequest.POST("/shifts/${futureShift.id()}/signups", [
+                        guestName : "Guest Volunteer",
+                        guestEmail: guestEmail,
+                        groupSize : 1
+                ]),
+                ShiftSignupView
+        ).body()
+        ShiftSignup orgMemberSignup = shiftSignupRepository.save(ShiftSignup.forUser(futureShift, null, orgMember, 1, null))
+        ShiftSignup orgAdminUserSignup = shiftSignupRepository.save(ShiftSignup.forUser(futureShift, null, orgAdmin, 1, null))
+        ShiftSignup orgAdminGuestSignup = shiftSignupRepository.save(
+                ShiftSignup.forGuest(secondFutureShift, null, "Org Admin Mixed", orgAdmin.email().toUpperCase(Locale.ROOT), 1, null, "hash-oa-${suffix}")
+        )
+        ShiftSignup pastShiftSignup = shiftSignupRepository.save(ShiftSignup.forUser(pastShift, null, pastShiftVol, 1, null))
+        ShiftSignup pastSlotSignup = shiftSignupRepository.save(ShiftSignup.forUser(shiftWithPastSlot, pastSlot, pastSlotVol, 1, null))
+        ShiftSignup attendedSignup = shiftSignupRepository.save(
+                ShiftSignup.forUser(futureShift, null, attendedVol, 1, null).withStatus(SignupStatus.ATTENDED, null)
+        )
+        ShiftSignup noShowSignup = shiftSignupRepository.save(
+                ShiftSignup.forUser(futureShift, null, noShowVol, 1, null).withStatus(SignupStatus.NO_SHOW, null)
+        )
+        OffsetDateTime originalCancelledAt = now.minusHours(5)
+        ShiftSignup alreadyCancelledSignup = shiftSignupRepository.save(
+                ShiftSignup.forUser(futureShift, null, alreadyCancelledVol, 1, null).withStatus(SignupStatus.CANCELLED, originalCancelledAt)
+        )
+        ShiftSignup deletedUserSignup = shiftSignupRepository.save(ShiftSignup.forUser(futureShift, null, deletedVol, 1, null))
+        userRepository.softDeleteById(deletedVol.id(), now.minusMinutes(1))
+
+        [volBooking.id(), guestBooking.id(), orgMemberSignup.id(), orgAdminUserSignup.id(),
+         orgAdminGuestSignup.id(), pastShiftSignup.id(), pastSlotSignup.id(), attendedSignup.id(),
+         noShowSignup.id(), alreadyCancelledSignup.id(), deletedUserSignup.id()].each { dataBuilder.trackShiftSignup(it) }
+
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == volunteer.email() } >= 1
+            assert recordingSender.sent.count { it.recipientEmail() == guestEmail } >= 1
+            def bookingRows = findAndTrackOutboxByRecipients([
+                    orgAdmin.email(), orgManager.email(), sponsor.email(), volunteer.email(), guestEmail
+            ])
+            assert bookingRows.every { it.status() == NotificationStatus.SENT }
+        }
+        List<String> allTrackEmails = [
+                orgAdmin.email(), orgManager.email(), sponsor.email(),
+                volunteer.email(), guestEmail, orgMember.email(),
+                pastShiftVol.email(), pastSlotVol.email(), attendedVol.email(),
+                noShowVol.email(), alreadyCancelledVol.email(), deletedVol.email()
+        ]
+        findAndTrackOutboxByRecipients(allTrackEmails)
+
+        UUID reminderOutboxId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
+                NotificationEventType.SHIFT_REMINDER,
+                volBooking.id(),
+                "SHIFT_REMINDER:${volBooking.id()}:${futureShift.startTime().toEpochSecond()}",
+                new EmailMessage(volunteer.email(), "Shift reminder: ${activeProject.title()}", "Reminder", "<p>Reminder</p>"),
+                now.minusSeconds(5)
+        )).orElseThrow()
+        UUID resendOutboxId = outboxRepository.insertIfAbsent(new NewNotificationOutbox(
+                NotificationEventType.MANAGEMENT_LINK_RESEND,
+                null,
+                futureShift.id(),
+                null,
+                new EmailMessage(guestEmail, "Your signup management link: ${activeProject.title()}", "Resend", "<p>Resend</p>"),
+                now.minusSeconds(5)
+        )).orElseThrow()
+        dataBuilder.trackNotificationOutbox(reminderOutboxId)
+        dataBuilder.trackNotificationOutbox(resendOutboxId)
+        recordingSender.sent.clear()
+
+        when: "rejecting the active project with an HTML-containing reason"
+        String unsafeReason = "Permit revoked: <b>Unsafe</b> wiring"
+        HttpResponse<Project> rejectResp = client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.POST("/projects/${activeProject.id()}/reject", new RejectProjectRequest(unsafeReason)),
+                        globalAdmin.id().toString()
+                ),
+                Project
+        )
+
+        then: "upcoming REGISTERED signups are cancelled while past/terminal signups stay untouched"
+        verifyAll(rejectResp) {
+            status == HttpStatus.OK
+            body().status() == ProjectStatus.REJECTED
+        }
+        verifyAll {
+            [volBooking.id(), guestBooking.id(), orgMemberSignup.id(), orgAdminUserSignup.id(),
+             orgAdminGuestSignup.id(), deletedUserSignup.id()].every { id ->
+                def row = shiftSignupRepository.findById(id).orElseThrow()
+                row.status() == SignupStatus.CANCELLED && row.cancelledAt() != null
+            }
+            shiftSignupRepository.findById(pastShiftSignup.id()).orElseThrow().status() == SignupStatus.REGISTERED
+            shiftSignupRepository.findById(pastSlotSignup.id()).orElseThrow().status() == SignupStatus.REGISTERED
+            shiftSignupRepository.findById(attendedSignup.id()).orElseThrow().status() == SignupStatus.ATTENDED
+            shiftSignupRepository.findById(noShowSignup.id()).orElseThrow().status() == SignupStatus.NO_SHOW
+            shiftSignupRepository.findById(alreadyCancelledSignup.id()).orElseThrow().with {
+                status() == SignupStatus.CANCELLED && cancelledAt().toInstant() == originalCancelledAt.toInstant()
+            }
+        }
+
+        and: "plans endpoint drops upcoming signup, moves it to PAST as CANCELLED, and guest manage returns 404"
+        Map upcomingPlans = client.exchange(
+                asStandardUser(HttpRequest.GET("/users/me/plans?scope=UPCOMING"), volunteer.id().toString()),
+                Map
+        ).body()
+        Map pastPlans = client.exchange(
+                asStandardUser(HttpRequest.GET("/users/me/plans?scope=PAST"), volunteer.id().toString()),
+                Map
+        ).body()
+        when: "guest looks up their management token"
+        client.exchange(
+                HttpRequest.POST("/signups/manage", [token: guestBooking.managementToken()]),
+                Map
+        )
+        then: "404 NOT_FOUND is returned"
+        HttpClientResponseException manageEx = thrown()
+        verifyAll {
+            manageEx.status == HttpStatus.NOT_FOUND
+            (upcomingPlans.content as List).every { it.id != volBooking.id().toString() }
+            (pastPlans.content as List).any { it.id == volBooking.id().toString() && it.status == "CANCELLED" }
+        }
+
+        and: "organizers get Rejection reason with XSS escaping, volunteers get neutral update without reason leak, and no double-emails"
+        List<String> expectedOrganizers = [orgAdmin.email(), orgManager.email(), sponsor.email()]
+        List<String> expectedVolunteers = [volunteer.email(), guestEmail, orgMember.email()]
+        List<String> excludedUsers = [pastShiftVol.email(), pastSlotVol.email(), attendedVol.email(), noShowVol.email(), alreadyCancelledVol.email(), deletedVol.email()]
+        conditions.eventually {
+            assert (expectedOrganizers + expectedVolunteers).every { email ->
+                recordingSender.sent.count { it.recipientEmail().equalsIgnoreCase(email) && it.subject().startsWith("Project cancelled:") } == 1
+            }
+            def rejRows = findAndTrackOutboxByRecipients(allTrackEmails)
+            assert rejRows.findAll { it.eventType() == NotificationEventType.PROJECT_CANCELLED }.every { it.status() == NotificationStatus.SENT }
+        }
+        findAndTrackOutboxByRecipients(allTrackEmails)
+        List<EmailMessage> orgEmails = recordingSender.sent.findAll { expectedOrganizers.contains(it.recipientEmail()) }
+        List<EmailMessage> volEmails = recordingSender.sent.findAll { expectedVolunteers.contains(it.recipientEmail()) }
+        verifyAll {
+            orgEmails.size() == 3
+            orgEmails.every {
+                it.bodyText().contains("Rejection reason:") &&
+                        it.bodyText().contains(unsafeReason) &&
+                        it.bodyHtml().contains("<strong>Rejection reason:</strong>") &&
+                        it.bodyHtml().contains("Permit revoked: &lt;b&gt;Unsafe&lt;/b&gt; wiring") &&
+                        !it.bodyHtml().contains("<b>Unsafe</b>")
+            }
+            volEmails.size() == 3
+            volEmails.every {
+                it.bodyText().contains("Update from Volunteer Monster:") &&
+                        it.bodyText().contains("This project is no longer available and your upcoming signup has been cancelled.") &&
+                        it.bodyHtml().contains("<strong>Update from Volunteer Monster:</strong>") &&
+                        !it.bodyText().contains("Rejection reason:") &&
+                        !it.bodyText().contains("Unsafe") &&
+                        !it.bodyText().contains("Permit revoked") &&
+                        !it.bodyHtml().contains("Unsafe")
+            }
+            excludedUsers.every { email -> recordingSender.sent.every { !it.recipientEmail().equalsIgnoreCase(email) } }
+        }
+
+        when: "delivering pre-queued SHIFT_REMINDER and MANAGEMENT_LINK_RESEND items and then soft-deleting the project"
+        notificationService.deliverOutboxItem(reminderOutboxId)
+        notificationService.deliverOutboxItem(resendOutboxId)
+        recordingSender.sent.clear()
+        projectService.deleteProject(activeProject.id(), globalAdmin.id(), "Post-rejection cleanup")
+        Thread.sleep(200)
+
+        then: "pre-queued reminder/resend are skipped and deleteProject sends zero emails to volunteers"
+        conditions.eventually {
+            def postDeleteRows = findAndTrackOutboxByRecipients(allTrackEmails)
+            assert postDeleteRows.findAll { it.id() != reminderOutboxId && it.id() != resendOutboxId }.every { it.status() == NotificationStatus.SENT }
+        }
+        verifyAll {
+            outboxRepository.findById(reminderOutboxId).orElseThrow().status() == NotificationStatus.FAILED
+            outboxRepository.findById(resendOutboxId).orElseThrow().status() == NotificationStatus.FAILED
+            recordingSender.sent.every { !it.subject().startsWith("Shift reminder:") && !it.subject().startsWith("Your signup management link:") }
+            expectedVolunteers.every { email -> recordingSender.sent.every { !it.recipientEmail().equalsIgnoreCase(email) } }
+        }
+    }
+
+    def "active rejection edge cases: zero volunteers notifies organizers, re-reject uses fresh dedupe keys, and disabled notifications still cancel signups"() {
+        given: "an active project with 0 signups, an org admin, and a global admin"
+        String suffix = UUID.randomUUID().toString().take(8)
+        Organization org = dataBuilder.organization()
+                .withName("ReReject Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        User orgAdmin = dataBuilder.user().asStandardUser().persist()
+        User volunteer = dataBuilder.user().asStandardUser().persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.organizationUser().asOrgAdmin(orgAdmin, org).persist()
+
+        Location location = dataBuilder.location()
+                .withName("South Hub")
+                .withAddress("200 Main St", "Denver", "CO", "80202", "US")
+                .withTimezone("America/Denver")
+                .persist()
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Zero Vol And ReReject ${suffix}")
+                .withDescription("Project testing 0-volunteer active rejection and re-rejection dedupe keys.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+        Shift futureShift = dataBuilder.shift()
+                .forProject(project)
+                .atLocation(location)
+                .withTimes(now.plusDays(4), now.plusDays(4).plusHours(2))
+                .withCapacity(10)
+                .persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "rejecting the active project while it has 0 signups"
+        moderationService.rejectProject(project.id(), "First rejection reason", globalAdmin.id())
+
+        then: "organizer still receives the rejection notice"
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == orgAdmin.email() && it.bodyText().contains("First rejection reason") } == 1
+            def rows = findAndTrackOutboxByRecipients([orgAdmin.email()])
+            assert rows.size() == 1
+            assert rows.every { it.status() == NotificationStatus.SENT }
+        }
+
+        when: "re-entering PENDING, re-approving, signing up a volunteer, and rejecting again"
+        projectRepository.update(projectRepository.findById(project.id()).orElseThrow().withStatus(ProjectStatus.PENDING))
+        moderationService.approveProject(project.id(), globalAdmin.id())
+        ShiftSignup secondSignup = shiftSignupRepository.save(ShiftSignup.forUser(futureShift, null, volunteer, 1, null))
+        dataBuilder.trackShiftSignup(secondSignup.id())
+        moderationService.rejectProject(project.id(), "Second rejection reason", globalAdmin.id())
+
+        then: "fresh dedupe keys deliver notices for the second rejection to both organizer and volunteer"
+        List<NotificationOutbox> outboxAfterSecond = []
+        conditions.eventually {
+            assert recordingSender.sent.count { it.recipientEmail() == orgAdmin.email() && it.bodyText().contains("Second rejection reason") } == 1
+            assert recordingSender.sent.count { it.recipientEmail() == volunteer.email() && it.bodyText().contains("Update from Volunteer Monster:") } == 1
+            outboxAfterSecond = findAndTrackOutboxByRecipients([orgAdmin.email(), volunteer.email()])
+            assert outboxAfterSecond.size() == 3
+            assert outboxAfterSecond.every { it.status() == NotificationStatus.SENT }
+        }
+        verifyAll {
+            outboxAfterSecond.count { it.recipientEmail() == orgAdmin.email() } == 2
+            outboxAfterSecond.count { it.recipientEmail() == volunteer.email() } == 1
+            shiftSignupRepository.findById(secondSignup.id()).orElseThrow().status() == SignupStatus.CANCELLED
+        }
+
+        when: "rejecting another active project with kaiju.notifications.enabled=false"
+        Project disabledNotifProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Disabled Notif Proj ${suffix}")
+                .withDescription("Project testing signup cancellation when notifications are disabled.")
+                .withStatus(ProjectStatus.ACTIVE)
+                .atLocation(location)
+                .persist()
+        Shift disabledShift = dataBuilder.shift()
+                .forProject(disabledNotifProj)
+                .atLocation(location)
+                .withTimes(now.plusDays(5), now.plusDays(5).plusHours(2))
+                .withCapacity(10)
+                .persist()
+        User disabledVol = dataBuilder.user().asStandardUser().persist()
+        ShiftSignup disabledSignup = shiftSignupRepository.save(ShiftSignup.forUser(disabledShift, null, disabledVol, 1, null))
+        dataBuilder.trackShiftSignup(disabledSignup.id())
+
+        try (ApplicationContext disabledCtx = ApplicationContext.run([
+                "flyway.enabled"             : "false",
+                "micronaut.security.enabled" : "false",
+                "kaiju.notifications.enabled": "false"
+        ], "test")) {
+            disabledCtx.getBean(ModerationService).rejectProject(disabledNotifProj.id(), "Disabled notif reject", globalAdmin.id())
+        }
+
+        then: "signup is still cancelled even though zero outbox rows are queued"
+        verifyAll {
+            projectRepository.findById(disabledNotifProj.id()).orElseThrow().status() == ProjectStatus.REJECTED
+            shiftSignupRepository.findById(disabledSignup.id()).orElseThrow().with {
+                status() == SignupStatus.CANCELLED && cancelledAt() != null
+            }
+            findAndTrackOutboxByRecipients([disabledVol.email()]).isEmpty()
         }
     }
 

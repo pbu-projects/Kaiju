@@ -6,7 +6,10 @@ import io.micronaut.test.annotation.MockBean
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import io.micronaut.transaction.TransactionOperations
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AuditAction
 import lol.pbu.kaiju.audit.AuditService
+import lol.pbu.kaiju.audit.ProjectAuditLog
+import lol.pbu.kaiju.audit.ProjectAuditLogRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.notification.EmailMessage
@@ -14,6 +17,7 @@ import lol.pbu.kaiju.notification.EmailSender
 import lol.pbu.kaiju.notification.NotificationOutbox
 import lol.pbu.kaiju.notification.NotificationOutboxRepository
 import lol.pbu.kaiju.notification.NotificationService
+import lol.pbu.kaiju.notification.NotificationStatus
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationRepository
 import lol.pbu.kaiju.project.Project
@@ -89,6 +93,9 @@ class ModerationEscalationSpec extends BaseControllerSpec {
     AuditService auditService
 
     @Inject
+    ProjectAuditLogRepository projectAuditLogRepository
+
+    @Inject
     NotificationService notificationService
 
     @Inject
@@ -106,6 +113,26 @@ class ModerationEscalationSpec extends BaseControllerSpec {
 
     def setup() {
         recordingSender.sent.clear()
+    }
+
+    def cleanup() {
+        awaitOutboxIdle()
+    }
+
+    private void awaitOutboxIdle() {
+        new PollingConditions(timeout: 5, initialDelay: 0.01, delay: 0.02).eventually {
+            assert countActiveOutboxRows() == 0
+        }
+    }
+
+    private int countActiveOutboxRows() {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM notification_outbox WHERE status IN ('PENDING', 'PROCESSING')"
+             );
+             ResultSet rs = stmt.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0
+        }
     }
 
     private Polygon boxPolygon(double minLon, double minLat, double maxLon, double maxLat) {
@@ -170,6 +197,22 @@ class ModerationEscalationSpec extends BaseControllerSpec {
         }
         ids.each { dataBuilder.trackNotificationOutbox(it) }
         return ids.collect { outboxRepository.findById(it).orElseThrow() }
+    }
+
+    private List<ProjectAuditLog> findEscalatedAuditLogs(UUID projectId) {
+        List<UUID> ids = []
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "SELECT id FROM project_audit_logs WHERE project_id = ? AND action = 'ESCALATED' ORDER BY created_at ASC, id ASC"
+             )) {
+            stmt.setObject(1, projectId)
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    ids.add(rs.getObject("id", UUID))
+                }
+            }
+        }
+        return ids.collect { projectAuditLogRepository.findById(it).orElseThrow() }
     }
 
     @Unroll
@@ -463,10 +506,15 @@ class ModerationEscalationSpec extends BaseControllerSpec {
             assert recordingSender.sent.any { it.recipientEmail() == globalAdmin.email() && it.subject().contains(goodProj.title()) }
         }
         trackOutboxForRecipients([globalAdmin.email()])
+        List<ProjectAuditLog> goodAudits = findEscalatedAuditLogs(goodProj.id())
         verifyAll {
             escalated == 1
             projectRepository.findById(badProj.id()).get().moderationTier() == ModerationTier.TIER_2
             projectRepository.findById(goodProj.id()).get().moderationTier() == ModerationTier.HQ
+            findEscalatedAuditLogs(badProj.id()).isEmpty()
+            goodAudits.size() == 1
+            goodAudits[0].actor() == null
+            goodAudits[0].reason() == "Escalated from TIER_2 to HQ"
         }
     }
 
@@ -519,6 +567,7 @@ class ModerationEscalationSpec extends BaseControllerSpec {
         then: "at most one escalation succeeds during the race, any skipped escalation drains cleanly, and final DB state is consistent"
         int followUpEscalated = totalEscalated == 0 ? moderationService.processDueEscalations(now, 100, 20) : 0
         Project persisted = projectRepository.findById(proj.id()).get()
+        List<ProjectAuditLog> escalatedAudits = findEscalatedAuditLogs(proj.id())
         trackOutboxForRecipients([parentDirector.email()])
         verifyAll {
             totalEscalated <= 1
@@ -526,7 +575,74 @@ class ModerationEscalationSpec extends BaseControllerSpec {
             persisted.title() == "Concurrent Updated Title"
             persisted.moderationTier() == ModerationTier.TIER_2
             persisted.managingRegion()?.id() == parent.id()
+            escalatedAudits.size() == 1
+            escalatedAudits[0].actor() == null
         }
+    }
+
+    @Unroll
+    def "ESCALATION AUDIT | #scenario records ESCALATED audit log with null actor and matching timestamp"() {
+        given: "child/parent regions and an overdue PENDING project in '#scenario'"
+        String suffix = UUID.randomUUID().toString().take(4)
+        AdministrativeRegion parent = persistRegion("Audit Parent ${suffix}", null, boxPolygon(86.0, 86.0, 90.0, 90.0), 2)
+        if (blankTargetName) {
+            try (Connection conn = rawDataSource.connection;
+                 PreparedStatement stmt = conn.prepareStatement("UPDATE administrative_regions SET name = '   ' WHERE id = ?")) {
+                stmt.setObject(1, parent.id())
+                stmt.executeUpdate()
+            }
+        }
+        AdministrativeRegion child = persistRegion("Audit Child ${suffix}", parent.id(), boxPolygon(87.0, 87.0, 88.0, 88.0), 3)
+        AdministrativeRegion orphan = persistRegion("Audit Orphan ${suffix}", null, boxPolygon(87.0, 87.0, 88.0, 88.0), 3)
+
+        User parentDirector = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.regionUser().asRegionDirector(parentDirector, parent).persist()
+
+        Organization org = dataBuilder.organization().withName("Audit Esc Org ${suffix}").asPublic().unverified().persist()
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+        AdministrativeRegion startRegion = hasParent ? child : orphan
+
+        Project project = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(startRegion)
+                .withTitle("Audit Esc Proj ${suffix}")
+                .withDescription("Project testing ESCALATED audit log persistence.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        setModerationColumns(project.id(), initialTier, now.minusMinutes(2), null)
+
+        when: "running processDueEscalations"
+        int escalated = moderationService.processDueEscalations(now, 100, 20)
+
+        then: "exactly one ESCALATED audit log is saved with null actor, expected reason, and matching createdAt"
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+        conditions.eventually {
+            def rows = findAndTrackOutboxByRecipients([parentDirector.email(), globalAdmin.email()])
+            assert rows.size() == 1
+            assert rows.every { it.status() == NotificationStatus.SENT }
+        }
+        Project after = projectRepository.findById(project.id()).get()
+        List<ProjectAuditLog> audits = findEscalatedAuditLogs(project.id())
+        String expectedReason = expectedTarget == "TIER_2"
+                ? "Escalated from ${initialTier.name()} to TIER_2 (${blankTargetName ? 'Assigned Region' : parent.name()})"
+                : "Escalated from ${initialTier?.name() ?: 'UNASSIGNED'} to HQ"
+        verifyAll {
+            escalated == 1
+            audits.size() == 1
+            audits[0].action() == AuditAction.ESCALATED
+            audits[0].actor() == null
+            audits[0].reason() == expectedReason
+            audits[0].createdAt().toInstant() == after.escalatedAt().toInstant()
+        }
+
+        where:
+        scenario                     | initialTier           | hasParent | blankTargetName || expectedTarget
+        "TIER_1 -> TIER_2 named"     | ModerationTier.TIER_1 | true      | false           || "TIER_2"
+        "TIER_1 -> TIER_2 blank name"| ModerationTier.TIER_1 | true      | true            || "TIER_2"
+        "TIER_1 -> HQ"               | ModerationTier.TIER_1 | false     | false           || "HQ"
+        "TIER_2 -> HQ"               | ModerationTier.TIER_2 | true      | false           || "HQ"
+        "NULL tier -> HQ"            | null                  | false     | false           || "HQ"
     }
 
     def "SCHEDULER | ModerationEscalationScheduler bean is active when scheduler-enabled is true and absent when false"() {

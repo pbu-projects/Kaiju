@@ -9,7 +9,15 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRole
+import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.SQLException
+import java.sql.Types
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -22,20 +30,28 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
     @Inject
     ProjectAuditLogController projectAuditLogController
 
+    @Inject
+    AuditService auditService
+
+    private Project testProject
+    private User testAdmin
     private UUID createdLogId
+    private UUID escalatedLogId
     private List<UUID> createdLogIds = []
 
     def setup() {
         createdLogIds = []
-        def project = dataBuilder.project()
+        testProject = dataBuilder.project()
                 .withTitle("Audit Test Proj")
                 .withDescription("Test project description exceeding 20 chars")
                 .persist()
-        def user = dataBuilder.user().asAdmin().persist()
-        def log1 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.CREATED, OffsetDateTime.now()))
-        def log2 = projectAuditLogRepository.save(new ProjectAuditLog(null, project, user, AuditAction.REJECTED, "Needs clearer meeting address", OffsetDateTime.now()))
+        testAdmin = dataBuilder.user().asAdmin().persist()
+        def log1 = projectAuditLogRepository.save(new ProjectAuditLog(null, testProject, testAdmin, AuditAction.CREATED, OffsetDateTime.now()))
+        def log2 = projectAuditLogRepository.save(new ProjectAuditLog(null, testProject, testAdmin, AuditAction.REJECTED, "Needs clearer meeting address", OffsetDateTime.now()))
+        def log3 = auditService.recordSystemProjectAudit(testProject, AuditAction.ESCALATED, "Escalated from TIER_1 to HQ")
         createdLogId = log1.id()
-        createdLogIds = [log1.id(), log2.id()]
+        escalatedLogId = log3.id()
+        createdLogIds = [log1.id(), log2.id(), log3.id()]
     }
 
     def cleanup() {
@@ -113,14 +129,110 @@ class ProjectAuditLogControllerSpec extends BaseControllerSpec {
             pageable = page.hasNext() ? page.nextPageable() : null
         }
 
-        then: "collected logs have no duplicates, respect cursor order, and include all created logs"
+        then: "collected logs have no duplicates, respect cursor order, and include all created logs including ESCALATED"
         List<UUID> collectedIds = allLogs.collect { it.id() }
         List<String> collectedIdStrings = collectedIds.collect { it.toString() }
+        ProjectAuditLog escalatedRow = allLogs.find { it.id() == escalatedLogId }
         verifyAll {
             collectedIds.size() == collectedIds.toSet().size()
             collectedIdStrings == collectedIdStrings.toSorted()
             collectedIds.containsAll(createdLogIds)
             allLogs.size() >= createdLogIds.size()
+            escalatedRow != null
+            escalatedRow.action() == AuditAction.ESCALATED
+            escalatedRow.actor() == null
+            escalatedRow.reason() == "Escalated from TIER_1 to HQ"
         }
+    }
+
+    def "READ | should retrieve ESCALATED project audit log with null actor via HTTP GET"() {
+        when: "requesting the ESCALATED audit log by ID"
+        def resp = client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs/${escalatedLogId}")), ProjectAuditLog)
+        ProjectAuditLog body = resp.body()
+
+        then: "200 OK is returned with null actor and ESCALATED details"
+        verifyAll(body) {
+            resp.status == HttpStatus.OK
+            id() == escalatedLogId
+            action() == AuditAction.ESCALATED
+            actor() == null
+            reason() == "Escalated from TIER_1 to HQ"
+            project().id() == testProject.id()
+        }
+    }
+
+    @Unroll
+    def "AUTH | rejects non-admin role #role with 403 FORBIDDEN on project audit log endpoints"() {
+        given: "a non-admin caller with role #role"
+        User caller = dataBuilder.user().withRole(role).persist()
+
+        when: "requesting GET /project-audit-logs"
+        client.exchange(authenticated(HttpRequest.GET("/project-audit-logs"), caller.id().toString(), [role.name()]), Map)
+
+        then: "403 FORBIDDEN is returned"
+        def listEx = thrown(HttpClientResponseException)
+        listEx.status == HttpStatus.FORBIDDEN
+
+        when: "requesting GET /project-audit-logs/{id}"
+        client.exchange(authenticated(HttpRequest.GET("/project-audit-logs/${escalatedLogId}"), caller.id().toString(), [role.name()]), ProjectAuditLog)
+
+        then: "403 FORBIDDEN is returned"
+        def getEx = thrown(HttpClientResponseException)
+        getEx.status == HttpStatus.FORBIDDEN
+
+        where:
+        role << [UserRole.STANDARD_USER, UserRole.REGION_AGENT, UserRole.REGION_DIRECTOR]
+    }
+
+    @Unroll
+    def "CHECK CONSTRAINT | rejects #scenario with SQLState 23514"() {
+        when: "inserting an invalid actor_id / action pair directly into project_audit_logs"
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "INSERT INTO project_audit_logs (project_id, actor_id, action, reason) VALUES (?, ?, ?, ?)"
+             )) {
+            stmt.setObject(1, testProject.id())
+            if (useActor) {
+                stmt.setObject(2, testAdmin.id())
+            } else {
+                stmt.setNull(2, Types.OTHER)
+            }
+            stmt.setString(3, action.name())
+            stmt.setString(4, "Constraint test")
+            stmt.executeUpdate()
+        }
+
+        then: "PostgreSQL rejects the row with CHECK violation 23514"
+        SQLException sqlEx = thrown()
+        sqlEx.SQLState == "23514"
+
+        where:
+        scenario                     | useActor | action
+        "null actor on CREATED"      | false    | AuditAction.CREATED
+        "null actor on APPROVED"     | false    | AuditAction.APPROVED
+        "null actor on REJECTED"     | false    | AuditAction.REJECTED
+        "null actor on EDITED"       | false    | AuditAction.EDITED
+        "non-null actor on ESCALATED"| true     | AuditAction.ESCALATED
+    }
+
+    @Unroll
+    def "SERVICE GUARD | DefaultAuditService rejects invalid system/actor audit call (#scenario)"() {
+        when: "calling the mismatched audit recording method"
+        if (callSystemMethod) {
+            auditService.recordSystemProjectAudit(testProject, action, "Invalid")
+        } else {
+            auditService.recordProjectAudit(testProject, testAdmin, action, "Invalid")
+        }
+
+        then: "IllegalArgumentException is thrown"
+        thrown(IllegalArgumentException)
+
+        where:
+        scenario                              | callSystemMethod | action
+        "recordProjectAudit with ESCALATED"   | false            | AuditAction.ESCALATED
+        "recordSystemProjectAudit with CREATED"| true            | AuditAction.CREATED
+        "recordSystemProjectAudit with APPROVED"| true           | AuditAction.APPROVED
+        "recordSystemProjectAudit with REJECTED"| true           | AuditAction.REJECTED
+        "recordSystemProjectAudit with EDITED"| true             | AuditAction.EDITED
     }
 }

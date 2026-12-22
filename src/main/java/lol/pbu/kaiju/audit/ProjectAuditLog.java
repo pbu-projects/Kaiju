@@ -28,7 +28,7 @@ public record ProjectAuditLog(
         Project project,
 
         @Relation(MANY_TO_ONE)
-        @NotNull(message = "Audit log actor is required.")
+        @Nullable
         User actor,
 
         @NotNull(message = "Audit log action is required.")

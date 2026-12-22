@@ -719,4 +719,53 @@ class EmailTemplateRendererSpec extends Specification {
             !bodyHtml().contains("null")
         }
     }
+
+    def "ProjectCancelledView 5-arg constructor preserves default message heading"() {
+        when: "constructing ProjectCancelledView with the 5-arg compatibility constructor"
+        def view = new ProjectCancelledView(
+                "Park Cleanup",
+                "City Helpers",
+                "https://cityhelpers.org",
+                "Heavy rain expected.",
+                "https://volunteer.monster/projects"
+        )
+
+        then: "messageHeading defaults to DEFAULT_MESSAGE_HEADING"
+        verifyAll(view) {
+            messageHeading() == ProjectCancelledView.DEFAULT_MESSAGE_HEADING
+            customMessage() == "Heavy rain expected."
+        }
+    }
+
+    @Unroll
+    def "renders project cancellation heading '#label' and escapes HTML"() {
+        given: "a project and an organizer/rejection/update message"
+        def org = buildOrg("City Helpers", "https://cityhelpers.org")
+        def project = buildProject(org, "Park Cleanup")
+
+        when: "rendering project cancellation with heading '#rawHeading'"
+        EmailMessage msg = renderer.renderProjectCancellation(
+                "recipient@example.com",
+                project,
+                "Reason with <b>Unsafe</b> tag.",
+                rawHeading
+        )
+
+        then: "expected heading appears in text and HTML with HTML escaped"
+        verifyAll(msg) {
+            bodyText().contains("\n${expectedHeading}\nReason with <b>Unsafe</b> tag.\n")
+            bodyHtml().contains("<strong>${expectedHtmlHeading}</strong>")
+            bodyHtml().contains("Reason with &lt;b&gt;Unsafe&lt;/b&gt; tag.")
+            !bodyHtml().contains("<b>Unsafe</b>")
+            !bodyHtml().contains("<script>")
+        }
+
+        where:
+        label          | rawHeading                       || expectedHeading                 | expectedHtmlHeading
+        "custom rej"   | "Rejection reason:"              || "Rejection reason:"             | "Rejection reason:"
+        "custom upd"   | "Update from Volunteer Monster:" || "Update from Volunteer Monster:" | "Update from Volunteer Monster:"
+        "null fallback"| null                             || "Message from the organizer:"   | "Message from the organizer:"
+        "blank fallback"| "   \t\r\n  "                   || "Message from the organizer:"   | "Message from the organizer:"
+        "xss heading"  | "Note <script>x()</script>:"     || "Note <script>x()</script>:"    | "Note &lt;script&gt;x()&lt;/script&gt;:"
+    }
 }
