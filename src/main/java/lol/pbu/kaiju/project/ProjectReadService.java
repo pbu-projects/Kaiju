@@ -148,8 +148,9 @@ public class ProjectReadService {
         ProjectSearchFilters effectiveFilters = filters != null ? filters : ProjectSearchFilters.empty();
         String keywordPattern = normalizeKeywordPattern(effectiveFilters.keyword());
         validateDateRange(effectiveFilters.startDate(), effectiveFilters.endDate());
-        ProjectSearchSort effectiveSort = effectiveFilters.sort() != null
-                ? effectiveFilters.sort()
+        ProjectSearchSort requestedSort = effectiveFilters.sort();
+        ProjectSearchSort effectiveSort = requestedSort != null
+                ? requestedSort
                 : ProjectSearchSort.NEAREST;
         Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Page<ProjectSearchCardRow> rows = projectRepository.searchByLocation(
@@ -177,8 +178,9 @@ public class ProjectReadService {
         ProjectSearchFilters effectiveFilters = filters != null ? filters : ProjectSearchFilters.empty();
         String keywordPattern = normalizeKeywordPattern(effectiveFilters.keyword());
         validateDateRange(effectiveFilters.startDate(), effectiveFilters.endDate());
-        ProjectSearchSort effectiveSort = effectiveFilters.sort() != null
-                ? effectiveFilters.sort()
+        ProjectSearchSort requestedSort = effectiveFilters.sort();
+        ProjectSearchSort effectiveSort = requestedSort != null
+                ? requestedSort
                 : ProjectSearchSort.SOONEST;
         if (effectiveSort == ProjectSearchSort.NEAREST) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "NEAREST sort is not supported for remote search");

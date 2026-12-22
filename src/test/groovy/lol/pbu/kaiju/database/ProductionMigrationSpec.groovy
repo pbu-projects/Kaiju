@@ -9,6 +9,7 @@ import spock.lang.Specification
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.DriverManager
+import java.sql.Statement
 import java.util.regex.Pattern
 
 class ProductionMigrationSpec extends Specification {
@@ -71,36 +72,11 @@ class ProductionMigrationSpec extends Specification {
         long timezoneBoundaryCount = -1L
 
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).withCloseable { conn ->
-            List<String> appTables = []
             conn.createStatement().withCloseable { stmt ->
-                stmt.executeQuery(
-                    """
-                    SELECT table_name
-                    FROM information_schema.tables
-                    WHERE table_schema = 'public'
-                      AND table_type = 'BASE TABLE'
-                    ORDER BY table_name
-                    """.stripIndent()
-                ).withCloseable { rs ->
-                    while (rs.next()) {
-                        String tableName = rs.getString("table_name")
-                        if (!EXCLUDED_TABLES.contains(tableName)) {
-                            appTables.add(tableName)
-                        }
-                    }
+                appTableRowCounts = readAppTables(stmt).collectEntries { tableName ->
+                    [(tableName): countRows(stmt, tableName)]
                 }
-
-                appTables.each { tableName ->
-                    stmt.executeQuery("SELECT COUNT(*) FROM public.\"${tableName}\"").withCloseable { rs ->
-                        rs.next()
-                        appTableRowCounts[tableName] = rs.getLong(1)
-                    }
-                }
-
-                stmt.executeQuery("SELECT COUNT(*) FROM public.timezone_boundaries").withCloseable { rs ->
-                    rs.next()
-                    timezoneBoundaryCount = rs.getLong(1)
-                }
+                timezoneBoundaryCount = countRows(stmt, "timezone_boundaries")
             }
         }
 
@@ -143,6 +119,31 @@ class ProductionMigrationSpec extends Specification {
             disallowedInserts.isEmpty()
             copyStatements.isEmpty()
             testEmailMatches.isEmpty()
+        }
+    }
+
+    private List<String> readAppTables(Statement stmt) {
+        List<String> tables = []
+        stmt.executeQuery(
+            """
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_type = 'BASE TABLE'
+            ORDER BY table_name
+            """.stripIndent()
+        ).withCloseable { rs ->
+            while (rs.next()) {
+                tables.add(rs.getString("table_name"))
+            }
+        }
+        return tables.findAll { !EXCLUDED_TABLES.contains(it) }
+    }
+
+    private long countRows(Statement stmt, String tableName) {
+        stmt.executeQuery("SELECT COUNT(*) FROM public.\"${tableName}\"").withCloseable { rs ->
+            rs.next()
+            return rs.getLong(1)
         }
     }
 }

@@ -114,7 +114,8 @@ public class DefaultOrganizationService implements OrganizationService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Personal workspaces must be private");
         }
 
-        if (organization.parentId() != null && !organizationRepository.existsById(organization.parentId())) {
+        UUID parentId = organization.parentId();
+        if (parentId != null && !organizationRepository.existsById(parentId)) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Parent organization does not exist");
         }
 

@@ -70,10 +70,11 @@ public class ProjectRelationService {
     @Transactional(readOnly = true)
     @NonNull
     public PreparedRelations prepareForCreate(@NonNull Project project) {
-        List<Location> domainLocations = project.locations() != null
-                ? LocationTimezones.resolveNewLocations(locationRepository, project.locations())
+        List<Location> requestedLocations = project.locations();
+        List<Location> domainLocations = requestedLocations != null
+                ? LocationTimezones.resolveNewLocations(locationRepository, requestedLocations)
                 : List.of();
-        List<Boundary> domainBoundaries = project.boundaries() != null ? project.boundaries() : List.of();
+        List<Boundary> domainBoundaries = nonNullList(project.boundaries());
         List<ProjectContribution> domainContributions = normalizeContributions(project.contributions());
         return new PreparedRelations(
                 domainLocations,
@@ -91,30 +92,34 @@ public class ProjectRelationService {
     @Transactional(readOnly = true)
     @NonNull
     public PreparedRelations prepareForUpdate(@NonNull Project existing, @NonNull Project requested) {
-        List<Location> existingLocations = existing.locations() != null ? existing.locations() : List.of();
-        List<Boundary> existingBoundaries = existing.boundaries() != null ? existing.boundaries() : List.of();
-        List<ProjectContribution> existingContributions = existing.contributions() != null ? existing.contributions() : List.of();
+        List<Location> existingLocations = nonNullList(existing.locations());
+        List<Boundary> existingBoundaries = nonNullList(existing.boundaries());
+        List<ProjectContribution> existingContributions = nonNullList(existing.contributions());
 
-        List<Location> domainLocations = resolveRequestedLocations(requested.locations(), existingLocations);
-        List<Boundary> domainBoundaries = resolveRequestedBoundaries(requested.boundaries(), existingBoundaries);
-        List<ProjectContribution> domainContributions = requested.contributions() != null
-                ? normalizeContributions(requested.contributions())
+        List<Location> requestedLocations = requested.locations();
+        List<Boundary> requestedBoundaries = requested.boundaries();
+        List<ProjectContribution> requestedContributions = requested.contributions();
+
+        List<Location> domainLocations = resolveRequestedLocations(requestedLocations, existingLocations);
+        List<Boundary> domainBoundaries = resolveRequestedBoundaries(requestedBoundaries, existingBoundaries);
+        List<ProjectContribution> domainContributions = requestedContributions != null
+                ? normalizeContributions(requestedContributions)
                 : existingContributions;
 
         boolean locationsModified = !hasSameItems(
-                requested.locations(),
+                requestedLocations,
                 domainLocations,
                 existingLocations,
                 ProjectRelationService::samePersistedOrSemanticLocation
         );
         boolean boundariesModified = !hasSameItems(
-                requested.boundaries(),
+                requestedBoundaries,
                 domainBoundaries,
                 existingBoundaries,
                 ProjectRelationService::samePersistedOrSemanticBoundary
         );
         boolean contributionsModified = !hasSameItems(
-                requested.contributions(),
+                requestedContributions,
                 domainContributions,
                 existingContributions,
                 ProjectRelationService::sameContribution
@@ -164,6 +169,12 @@ public class ProjectRelationService {
         return new SyncedRelations(syncedLocations, syncedBoundaries, syncedContributions);
     }
 
+    @NonNull
+    private static <T> List<T> nonNullList(@Nullable List<T> items) {
+        return items != null ? items : List.of();
+    }
+
+    @NonNull
     private List<ProjectContribution> normalizeContributions(@Nullable List<ProjectContribution> contributions) {
         if (contributions == null) {
             return List.of();
@@ -178,6 +189,7 @@ public class ProjectRelationService {
                 .toList();
     }
 
+    @NonNull
     private List<Location> resolveRequestedLocations(
             @Nullable List<Location> requestedLocations,
             List<Location> existingLocations
@@ -194,6 +206,7 @@ public class ProjectRelationService {
         );
     }
 
+    @NonNull
     private List<Boundary> resolveRequestedBoundaries(
             @Nullable List<Boundary> requestedBoundaries,
             List<Boundary> existingBoundaries

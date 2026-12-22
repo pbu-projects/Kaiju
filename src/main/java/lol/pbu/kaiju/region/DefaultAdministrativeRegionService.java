@@ -162,9 +162,10 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
         User actor = resolveActor(actorUserId);
         Polygon polygon = spatialMappingService.toValidPolygon(request.coordinates(), INVALID_GEOMETRY);
 
+        UUID parentRegionId = request.parentRegionId();
         AdministrativeRegion parent = null;
-        if (request.parentRegionId() != null) {
-            parent = regionRepository.findById(request.parentRegionId())
+        if (parentRegionId != null) {
+            parent = regionRepository.findById(parentRegionId)
                     .orElseThrow(() -> new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND));
         }
 
@@ -175,7 +176,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
 
         AdministrativeRegion region = AdministrativeRegion.forCreation(
                 request.name(),
-                request.parentRegionId(),
+                parentRegionId,
                 polygon,
                 level,
                 countryCode,
@@ -200,12 +201,14 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
         User actor = resolveActor(actorUserId);
         Polygon polygon = spatialMappingService.toValidPolygon(request.coordinates(), INVALID_GEOMETRY);
 
-        if (request.parentRegionId() != null && id.equals(request.parentRegionId())) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An administrative region cannot be its own parent");
-        }
-
-        if (request.parentRegionId() != null && !regionRepository.existsById(request.parentRegionId())) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
+        UUID parentRegionId = request.parentRegionId();
+        if (parentRegionId != null) {
+            if (id.equals(parentRegionId)) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An administrative region cannot be its own parent");
+            }
+            if (!regionRepository.existsById(parentRegionId)) {
+                throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
+            }
         }
 
         AdministrativeRegion existing = regionRepository.findById(id)
@@ -213,7 +216,7 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
 
         AdministrativeRegion updated = existing.withUpdatedDetails(
                 request.name(),
-                request.parentRegionId(),
+                parentRegionId,
                 polygon
         );
         AdministrativeRegion saved = regionRepository.update(updated);
