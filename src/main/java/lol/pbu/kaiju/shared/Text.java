@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.shared;
 
+import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,11 +19,8 @@ public final class Text {
         return value.trim();
     }
 
-    @Nullable
-    public static String escapeSqlLike(@Nullable String value) {
-        if (value == null) {
-            return null;
-        }
+    @NonNull
+    public static String escapeSqlLike(@NonNull String value) {
         return value.replace("\\", "\\\\")
                 .replace("%", "\\%")
                 .replace("_", "\\_");
