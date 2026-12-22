@@ -1,7 +1,6 @@
 package lol.pbu.kaiju.signup;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.DateCreated;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
@@ -18,6 +17,7 @@ import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.shift.ShiftSlot;
 import lol.pbu.kaiju.user.User;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.Locale;

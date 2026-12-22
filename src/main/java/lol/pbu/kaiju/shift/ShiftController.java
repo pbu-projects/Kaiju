@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.shift;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.http.HttpResponse;
@@ -33,6 +32,7 @@ import lol.pbu.kaiju.signup.ShiftSignupView;
 import lol.pbu.kaiju.signup.SignupService;
 import lol.pbu.kaiju.signup.SignupStatus;
 import lol.pbu.kaiju.tag.Tag;
+import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.List;

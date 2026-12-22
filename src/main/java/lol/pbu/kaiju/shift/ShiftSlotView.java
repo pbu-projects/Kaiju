@@ -1,8 +1,8 @@
 package lol.pbu.kaiju.shift;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.project.ContributionType;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;

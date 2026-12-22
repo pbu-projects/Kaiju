@@ -1,11 +1,11 @@
 package lol.pbu.kaiju.shift;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.tag.Tag;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.List;

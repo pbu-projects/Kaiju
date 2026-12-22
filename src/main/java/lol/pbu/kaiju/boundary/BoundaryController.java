@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.boundary;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.http.annotation.Body;
@@ -14,6 +13,7 @@ import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import jakarta.validation.Valid;
+import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.Optional;

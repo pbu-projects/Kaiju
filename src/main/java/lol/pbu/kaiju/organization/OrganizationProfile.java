@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.organization;
 
-import io.micronaut.core.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 public record OrganizationProfile(
         @Nullable String slug,

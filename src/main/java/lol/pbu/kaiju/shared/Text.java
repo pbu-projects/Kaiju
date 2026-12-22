@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.shared;
 
-import io.micronaut.core.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Shared text helpers.

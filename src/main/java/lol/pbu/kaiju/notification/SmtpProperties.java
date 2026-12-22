@@ -1,9 +1,9 @@
 package lol.pbu.kaiju.notification;
 
 import io.micronaut.context.annotation.ConfigurationProperties;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.bind.annotation.Bindable;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.Nullable;
 
 @ConfigurationProperties("kaiju.notifications.smtp")
 public record SmtpProperties(

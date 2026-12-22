@@ -1,9 +1,9 @@
 package lol.pbu.kaiju.project;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.organization.OrganizationSummary;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.List;

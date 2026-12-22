@@ -1,7 +1,5 @@
 package lol.pbu.kaiju.organization;
 
-import io.micronaut.core.annotation.NonNull;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.data.model.Page;
@@ -25,6 +23,8 @@ import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
 
 import java.security.Principal;

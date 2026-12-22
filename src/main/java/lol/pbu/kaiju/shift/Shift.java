@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.shift;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
 import io.micronaut.data.annotation.MappedEntity;
@@ -15,6 +14,7 @@ import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.tag.Tag;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.List;

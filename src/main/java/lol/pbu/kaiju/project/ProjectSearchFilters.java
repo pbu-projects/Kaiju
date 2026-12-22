@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.project;
 
-import io.micronaut.core.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.time.LocalDate;
 

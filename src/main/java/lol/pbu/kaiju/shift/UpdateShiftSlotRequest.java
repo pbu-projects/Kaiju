@@ -1,11 +1,11 @@
 package lol.pbu.kaiju.shift;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.project.ContributionType;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 

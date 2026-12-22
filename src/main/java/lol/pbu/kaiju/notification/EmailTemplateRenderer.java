@@ -11,7 +11,6 @@ import gg.jte.generated.precompiled.emails.JteshiftreminderGenerated;
 import gg.jte.html.HtmlTemplateOutput;
 import gg.jte.html.OwaspHtmlTemplateOutput;
 import gg.jte.output.StringOutput;
-import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.organization.Organization;
@@ -23,6 +22,7 @@ import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.shift.ShiftSlot;
 import lol.pbu.kaiju.signup.ShiftSignup;
 import lol.pbu.kaiju.user.User;
+import org.jspecify.annotations.Nullable;
 
 import java.net.URI;
 import java.time.DateTimeException;

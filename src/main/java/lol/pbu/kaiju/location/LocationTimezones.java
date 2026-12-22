@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.location;
 
-import io.micronaut.core.annotation.Nullable;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
 
 import java.util.List;

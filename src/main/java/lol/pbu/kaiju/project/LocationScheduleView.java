@@ -1,10 +1,10 @@
 package lol.pbu.kaiju.project;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.shared.Coordinates;
+import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
 
 import java.util.List;

@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.project;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -9,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.location.LocationTimezones;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Location details sent inside a project create or update request.

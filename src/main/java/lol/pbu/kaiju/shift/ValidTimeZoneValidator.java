@@ -1,10 +1,10 @@
 package lol.pbu.kaiju.shift;
 
 import io.micronaut.core.annotation.Introspected;
-import io.micronaut.core.annotation.Nullable;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.Nullable;
 
 import java.time.ZoneId;
 import java.util.Set;

@@ -1,7 +1,7 @@
 package lol.pbu.kaiju.organization;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 

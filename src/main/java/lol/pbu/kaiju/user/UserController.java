@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.user;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.http.HttpStatus;
@@ -21,6 +20,7 @@ import lol.pbu.kaiju.security.ClaimExtractor;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.signup.ClaimSignupsResult;
 import lol.pbu.kaiju.signup.SignupService;
+import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.time.OffsetDateTime;

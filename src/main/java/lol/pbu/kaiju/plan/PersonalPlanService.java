@@ -1,6 +1,5 @@
 package lol.pbu.kaiju.plan;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.transaction.annotation.Transactional;
@@ -10,6 +9,7 @@ import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.signup.ShiftSignup;
 import lol.pbu.kaiju.signup.SignupService;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 

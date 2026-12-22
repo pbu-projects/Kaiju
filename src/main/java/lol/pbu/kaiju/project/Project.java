@@ -1,7 +1,6 @@
 package lol.pbu.kaiju.project;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
 import io.micronaut.data.annotation.MappedEntity;
@@ -20,6 +19,7 @@ import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.List;

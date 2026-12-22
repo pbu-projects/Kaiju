@@ -1,6 +1,6 @@
 package lol.pbu.kaiju.notification;
 
-import io.micronaut.core.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;

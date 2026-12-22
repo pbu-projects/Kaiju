@@ -1,8 +1,8 @@
 package lol.pbu.kaiju.signup;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.shared.Text;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Request body for cancelling a guest signup using its private management token.

@@ -1,7 +1,6 @@
 package lol.pbu.kaiju.notification;
 
 import io.micronaut.context.event.ApplicationEventPublisher;
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.transaction.TransactionDefinition;
@@ -16,6 +15,7 @@ import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.region.AdministrativeRegion;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.signup.ShiftSignup;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

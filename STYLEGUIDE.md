@@ -41,7 +41,7 @@ Name classes, methods, and files so anyone can tell what they do without opening
 * **Functional Idioms:** Prefer Java Streams and method references over imperative loops when transforming, filtering, or aggregating collections.
 * **Thread-Safety & Lifecycle:** Avoid unmanaged `ThreadLocal` allocations in singleton beans (Sonar rule `java:S5164`). Prefer lightweight direct instantiation or managed container lifecycles.
 * **Control Flow:** Avoid nested ternary operators (Sonar rule `java:S3358`) and collapsible nested `if` statements (Sonar rule `java:S1066`).
-* **Null Safety:** Return empty collections or empty arrays rather than `null` from query and builder methods.
+* **Null Safety:** Use [JSpecify](https://jspecify.dev/) nullability annotations (`org.jspecify.annotations.Nullable` and `org.jspecify.annotations.NonNull`) in all new and updated code instead of `io.micronaut.core.annotation.Nullable` or `io.micronaut.core.annotation.NonNull`. Return empty collections or empty arrays rather than `null` from query and builder methods.
 * **Serialization (`Micronaut Serde`, No `jackson-databind`):** Never use `jackson-databind` or `com.fasterxml.jackson.databind.ObjectMapper` in `src/main/`. Use `io.micronaut.serde.ObjectMapper`, `@Serdeable`, and Jackson annotations supported at compile time by `micronaut-serde-jackson` (such as `@JsonInclude(NON_NULL)`) so serialization stays reflection-free for AOT and GraalVM native builds.
 
 ---

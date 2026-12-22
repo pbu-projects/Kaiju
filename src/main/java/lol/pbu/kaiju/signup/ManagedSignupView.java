@@ -1,12 +1,12 @@
 package lol.pbu.kaiju.signup;
 
-import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.organization.Organization;
 import lol.pbu.kaiju.project.Project;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.shift.ShiftSlot;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 import java.util.Objects;
