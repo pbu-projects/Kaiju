@@ -172,14 +172,24 @@ class ModerationServiceSpec extends BaseControllerSpec {
     }
 
     private static List<ProjectBoundaryRequest> defaultBoundaryRequests() {
+        return boundaryRequestsInBox(10.0d, 10.0d, 11.0d, 11.0d)
+    }
+
+    private static List<ProjectBoundaryRequest> boundaryRequestsInBox(
+            double minLon,
+            double minLat,
+            double maxLon,
+            double maxLat
+    ) {
         return [
                 new ProjectBoundaryRequest(
                         "Area",
                         [
-                                new Coordinates(10.0d, 10.0d),
-                                new Coordinates(11.0d, 10.0d),
-                                new Coordinates(11.0d, 11.0d),
-                                new Coordinates(10.0d, 10.0d)
+                                new Coordinates(minLon, minLat),
+                                new Coordinates(maxLon, minLat),
+                                new Coordinates(maxLon, maxLat),
+                                new Coordinates(minLon, maxLat),
+                                new Coordinates(minLon, minLat)
                         ]
                 )
         ]
@@ -657,7 +667,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         projectType   : ProjectType.STANDARD,
                         status        : ProjectStatus.PENDING,
                         locations     : [[name: "City Site", addressLine: "1 Main", city: "City", countryCode: "US", longitude: 17.2d, latitude: 17.2d]],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : boundaryRequestsInBox(17.1d, 17.1d, 17.4d, 17.4d)
                 ]), submitter.id().toString()),
                 Project
         ).body())
@@ -673,7 +683,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         projectType   : ProjectType.STANDARD,
                         status        : ProjectStatus.PENDING,
                         locations     : [[name: "Unstaffed Site", addressLine: "2 Main", city: "City2", countryCode: "US", longitude: 16.75d, latitude: 16.75d]],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : boundaryRequestsInBox(16.6d, 16.6d, 16.9d, 16.9d)
                 ]), submitter.id().toString()),
                 Project
         ).body())
@@ -692,7 +702,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                                 [name: "West Site", addressLine: "3 Main", city: "West", countryCode: "US", longitude: 17.2d, latitude: 17.2d],
                                 [name: "East Site", addressLine: "4 Main", city: "East", countryCode: "US", longitude: 18.8d, latitude: 17.2d]
                         ],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : boundaryRequestsInBox(17.0d, 17.0d, 19.0d, 17.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body())
@@ -768,6 +778,11 @@ class ModerationServiceSpec extends BaseControllerSpec {
         def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
 
         when: "creating a virtual PENDING project without explicit managingRegionId"
+        List<ProjectBoundaryRequest> virtualBoundaries = switch (scenario) {
+            case "director-staffed org region" -> boundaryRequestsInBox(22.2d, 22.2d, 22.8d, 22.8d)
+            case "agent-only org region" -> boundaryRequestsInBox(24.2d, 22.2d, 24.8d, 22.8d)
+            default -> defaultBoundaryRequests()
+        }
         Project created = track(client.exchange(
                 asStandardUser(HttpRequest.POST("/projects", [
                         organizationId: org.id(),
@@ -776,7 +791,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         projectType   : ProjectType.STANDARD,
                         status        : ProjectStatus.PENDING,
                         locations     : [],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : virtualBoundaries
                 ]), submitter.id().toString()),
                 Project
         ).body())
@@ -823,7 +838,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         projectType   : ProjectType.STANDARD,
                         status        : targetStatus,
                         locations     : [[name: "Site", addressLine: "1 Main", city: "City", countryCode: "US", longitude: 26.5d, latitude: 26.5d]],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : boundaryRequestsInBox(26.2d, 26.2d, 26.8d, 26.8d)
                 ]), manager.id().toString()),
                 Project
         ).body())
@@ -867,7 +882,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         projectType   : ProjectType.STANDARD,
                         status        : ProjectStatus.PENDING,
                         locations     : [[name: "Loc A", addressLine: "1 A", city: "A", countryCode: "US", longitude: 41.0d, latitude: 41.0d]],
-                        boundaries    : defaultBoundaryRequests()
+                        boundaries    : boundaryRequestsInBox(40.5d, 40.5d, 41.5d, 41.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body())
@@ -886,7 +901,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         description     : "Updated description keeping the same location in region A.",
                         projectType     : ProjectType.STANDARD,
                         locations       : [[name: "Loc A", addressLine: "1 A", city: "A", countryCode: "US", longitude: 41.0d, latitude: 41.0d]],
-                        boundaries      : defaultBoundaryRequests()
+                        boundaries      : boundaryRequestsInBox(40.5d, 40.5d, 41.5d, 41.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body()
@@ -909,7 +924,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         description     : "Moved physical location from region A into region B.",
                         projectType     : ProjectType.STANDARD,
                         locations       : [[name: "Loc B", addressLine: "2 B", city: "B", countryCode: "US", longitude: 45.0d, latitude: 41.0d]],
-                        boundaries      : defaultBoundaryRequests()
+                        boundaries      : boundaryRequestsInBox(44.5d, 40.5d, 45.5d, 41.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body()
@@ -950,7 +965,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                         description     : "Added physical location inside region A to former virtual HQ project.",
                         projectType     : ProjectType.STANDARD,
                         locations       : [[name: "Loc A2", addressLine: "3 A", city: "A", countryCode: "US", longitude: 41.2d, latitude: 41.2d]],
-                        boundaries      : defaultBoundaryRequests()
+                        boundaries      : boundaryRequestsInBox(40.5d, 40.5d, 41.5d, 41.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body()
@@ -1022,7 +1037,7 @@ class ModerationServiceSpec extends BaseControllerSpec {
                                 latitude          : 41.0d,
                                 accessibilityNotes: "Wheelchair ramp at north entrance"
                         ]],
-                        boundaries      : defaultBoundaryRequests()
+                        boundaries      : boundaryRequestsInBox(47.5d, 40.5d, 48.5d, 41.5d)
                 ]), submitter.id().toString()),
                 Project
         ).body()
@@ -1044,53 +1059,55 @@ class ModerationServiceSpec extends BaseControllerSpec {
     }
 
     def "POSTGIS | spatial auto-assignment query executes and uses GIST index in Testcontainers PostGIS 15-3.5"() {
-        given: "a multipoint WKB inside a persisted region"
-        persistRegion("Explain Reg ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(50.0, 50.0, 52.0, 52.0), 2)
-        byte[] wkb = spatialMappingService.buildMultiPointWkb([spatialMappingService.toPoint(51.0d, 51.0d)]).orElseThrow()
+        given: "a multipoint WKB and multipolygon WKB inside a persisted region"
+        Polygon regPoly = boxPolygon(50.0, 50.0, 52.0, 52.0)
+        persistRegion("Explain Reg ${UUID.randomUUID().toString().take(5)}", null, regPoly, 2)
+        byte[] pointWkb = spatialMappingService.buildMultiPointWkb([spatialMappingService.toPoint(51.0d, 51.0d)]).orElseThrow()
+        byte[] boundaryWkb = spatialMappingService.buildMultiPolygonWkb([boxPolygon(50.5, 50.5, 51.5, 51.5)]).orElseThrow()
 
-        when: "running EXPLAIN on the spatial auto-assignment query with seqscan disabled"
-        List<String> planLines = explainSpatialAutoAssign(wkb)
+        when: "running EXPLAIN on all 3 spatial auto-assignment queries with seqscan disabled"
+        List<String> locationsPlanLines = explainQuery(
+                ModerationRepository.FIND_AUTO_REGION_FOR_LOCATIONS_SQL,
+                pointWkb
+        )
+        List<String> physicalPlanLines = explainQuery(
+                ModerationRepository.FIND_AUTO_REGION_FOR_PHYSICAL_WITH_BOUNDARIES_SQL,
+                pointWkb,
+                boundaryWkb
+        )
+        List<String> virtualPlanLines = explainQuery(
+                ModerationRepository.FIND_AUTO_DIRECTOR_REGION_FOR_VIRTUAL_BOUNDARIES_SQL,
+                boundaryWkb
+        )
 
-        then: "PostgreSQL plans with idx_admin_regions_geom"
-        planLines.any { it.contains("idx_admin_regions_geom") }
+        then: "PostgreSQL plans all 3 queries with idx_admin_regions_geom"
+        verifyAll {
+            locationsPlanLines.any { it.contains("idx_admin_regions_geom") }
+            physicalPlanLines.any { it.contains("idx_admin_regions_geom") }
+            virtualPlanLines.any { it.contains("idx_admin_regions_geom") }
+        }
     }
 
-    private List<String> explainSpatialAutoAssign(byte[] wkb) {
+    private List<String> explainQuery(String sql, byte[]... params) {
         try (Connection conn = rawDataSource.connection) {
             conn.autoCommit = false
             try (PreparedStatement disableSeq = conn.prepareStatement("SET LOCAL enable_seqscan = off")) {
                 disableSeq.execute()
             }
-            List<String> planLines = runExplainQuery(conn, wkb)
+            List<String> planLines = []
+            try (PreparedStatement explain = conn.prepareStatement("EXPLAIN\n" + sql)) {
+                params.eachWithIndex { byte[] param, int idx ->
+                    explain.setBytes(idx + 1, param)
+                }
+                try (ResultSet rs = explain.executeQuery()) {
+                    while (rs.next()) {
+                        planLines.add(rs.getString(1))
+                    }
+                }
+            }
             conn.rollback()
             return planLines
         }
-    }
-
-    private static List<String> runExplainQuery(Connection conn, byte[] wkb) {
-        List<String> planLines = []
-        try (PreparedStatement explain = conn.prepareStatement("""
-                EXPLAIN
-                WITH input_geom AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
-                SELECT r.id
-                FROM administrative_regions r
-                CROSS JOIN input_geom ig
-                WHERE NOT ST_IsEmpty(ig.mp)
-                  AND ST_Covers(r.geom, ST_GeometryN(ig.mp, 1)::geography)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM ST_Dump(ig.mp) d
-                      WHERE NOT ST_Covers(r.geom, d.geom::geography)
-                  )
-                LIMIT 1
-                """)) {
-            explain.setBytes(1, wkb)
-            try (ResultSet rs = explain.executeQuery()) {
-                while (rs.next()) {
-                    planLines.add(rs.getString(1))
-                }
-            }
-        }
-        return planLines
     }
 
     @Unroll
@@ -1331,6 +1348,304 @@ class ModerationServiceSpec extends BaseControllerSpec {
             recordingSender.sent.count { it.recipientEmail() == orgAdmin.email() } == 1
             recordingSender.sent.count { it.recipientEmail() == volunteer.email() } == 1
             shiftSignupRepository.findById(signup.id()).orElseThrow().status() == SignupStatus.CANCELLED
+        }
+    }
+
+    def "BOUNDARY ROUTING | physical location in City A with boundary overhanging County A routes to County A, and outside all regions routes to HQ"() {
+        given: "nested State -> County A -> staffed City A regions with reviewers"
+        AdministrativeRegion state = persistRegion("Bnd State ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(60.0, 60.0, 64.0, 64.0), 1)
+        AdministrativeRegion countyA = persistRegion("Bnd County A ${UUID.randomUUID().toString().take(5)}", state.id(), boxPolygon(60.5, 60.5, 62.5, 62.5), 2)
+        AdministrativeRegion cityA = persistRegion("Bnd City A ${UUID.randomUUID().toString().take(5)}", countyA.id(), boxPolygon(61.0, 61.0, 61.5, 61.5), 3)
+
+        User countyReviewer = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        User cityReviewer = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.regionUser().asRegionAgent(countyReviewer, countyA).persist()
+        dataBuilder.regionUser().asRegionAgent(cityReviewer, cityA).persist()
+
+        Organization org = dataBuilder.organization().withName("Bnd Routing Org ${UUID.randomUUID().toString().take(5)}").asPublic().unverified().persist()
+        User submitter = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(submitter, org).persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "submitting a PENDING project with location in City A and boundary overhanging into County A"
+        Project countyRouted = track(client.exchange(
+                asStandardUser(HttpRequest.POST("/projects", [
+                        organizationId: org.id(),
+                        title         : "Overhang County ${UUID.randomUUID().toString().take(5)}".toString(),
+                        description   : "Location inside City A but boundary extends into County A.",
+                        projectType   : ProjectType.STANDARD,
+                        status        : ProjectStatus.PENDING,
+                        locations     : [[name: "City Site", addressLine: "1 Main", city: "City", countryCode: "US", longitude: 61.25d, latitude: 61.25d]],
+                        boundaries    : boundaryRequestsInBox(61.1d, 61.1d, 62.0d, 62.0d)
+                ]), submitter.id().toString()),
+                Project
+        ).body())
+        countyRouted.locations().each { trackLocation(it.id()) }
+        countyRouted.boundaries().each { trackBoundary(it.id()) }
+
+        and: "submitting a PENDING project with location in City A and boundary overhanging outside all regions"
+        Project hqRouted = track(client.exchange(
+                asStandardUser(HttpRequest.POST("/projects", [
+                        organizationId: org.id(),
+                        title         : "Overhang Outside ${UUID.randomUUID().toString().take(5)}".toString(),
+                        description   : "Location inside City A but boundary extends outside State.",
+                        projectType   : ProjectType.STANDARD,
+                        status        : ProjectStatus.PENDING,
+                        locations     : [[name: "City Site 2", addressLine: "2 Main", city: "City", countryCode: "US", longitude: 61.25d, latitude: 61.25d]],
+                        boundaries    : boundaryRequestsInBox(61.1d, 61.1d, 65.0d, 65.0d)
+                ]), submitter.id().toString()),
+                Project
+        ).body())
+        hqRouted.locations().each { trackLocation(it.id()) }
+        hqRouted.boundaries().each { trackBoundary(it.id()) }
+
+        then: "first project routes to County A and second routes to HQ"
+        conditions.eventually {
+            assert recordingSender.sent.any { it.recipientEmail() == countyReviewer.email() && it.subject().contains(countyRouted.title()) }
+            assert recordingSender.sent.any { it.recipientEmail() == globalAdmin.email() && it.subject().contains(hqRouted.title()) }
+        }
+        trackOutboxForRecipients([cityReviewer.email(), countyReviewer.email(), globalAdmin.email()])
+        verifyAll {
+            countyRouted.managingRegion()?.id() == countyA.id()
+            countyRouted.moderationTier() == ModerationTier.TIER_1
+            hqRouted.managingRegion() == null
+            hqRouted.moderationTier() == ModerationTier.HQ
+        }
+    }
+
+    @Unroll
+    def "VIRTUAL BOUNDARY ROUTING | org in director Region A with boundary in #boundaryTarget -> routes to #expectedTarget"() {
+        given: "director Region A, #boundaryTarget Region B, and org linked to Region A"
+        AdministrativeRegion regA = persistRegion("VirtA ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(70.0, 70.0, 71.0, 71.0), 2)
+        AdministrativeRegion regB = persistRegion("VirtB ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(72.0, 70.0, 73.0, 71.0), 2)
+        User dirA = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        dataBuilder.regionUser().asRegionDirector(dirA, regA).persist()
+        User reviewerB = boundaryTarget == "director-staffed"
+                ? dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+                : dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        if (boundaryTarget == "director-staffed") {
+            dataBuilder.regionUser().asRegionDirector(reviewerB, regB).persist()
+        } else {
+            dataBuilder.regionUser().asRegionAgent(reviewerB, regB).persist()
+        }
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+
+        Organization org = dataBuilder.organization().withName("VirtBndOrg ${UUID.randomUUID().toString().take(5)}").asPublic().unverified().persist()
+        dataBuilder.linkOrganizationToRegion(org, regA)
+        User submitter = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(submitter, org).persist()
+        def conditions = new PollingConditions(timeout: 5, initialDelay: 0.05, delay: 0.05)
+
+        when: "creating a virtual PENDING project with boundary inside Region B"
+        Project created = track(client.exchange(
+                asStandardUser(HttpRequest.POST("/projects", [
+                        organizationId: org.id(),
+                        title         : "Virt Cross-Bnd ${UUID.randomUUID().toString().take(5)}".toString(),
+                        description   : "Virtual project whose boundary sits in Region B rather than org Region A.",
+                        projectType   : ProjectType.STANDARD,
+                        status        : ProjectStatus.PENDING,
+                        locations     : [],
+                        boundaries    : boundaryRequestsInBox(72.2d, 70.2d, 72.8d, 70.8d)
+                ]), submitter.id().toString()),
+                Project
+        ).body())
+        created.boundaries().each { trackBoundary(it.id()) }
+
+        then: "routes to Region B director when director-staffed, or HQ when Region B is agent-only"
+        String expectedEmail = expectedTarget == "Region B" ? reviewerB.email() : globalAdmin.email()
+        conditions.eventually {
+            assert recordingSender.sent.any { it.recipientEmail() == expectedEmail && it.subject().contains(created.title()) }
+        }
+        trackOutboxForRecipients([dirA.email(), reviewerB.email(), globalAdmin.email()])
+        if (expectedTarget == "Region B") {
+            verifyAll(created) {
+                managingRegion()?.id() == regB.id()
+                moderationTier() == ModerationTier.TIER_1
+            }
+        } else {
+            verifyAll(created) {
+                managingRegion() == null
+                moderationTier() == ModerationTier.HQ
+                recordingSender.sent.every { !it.subject().contains(created.title()) || it.recipientEmail() != reviewerB.email() }
+            }
+        }
+
+        where:
+        boundaryTarget     || expectedTarget
+        "director-staffed" || "Region B"
+        "agent-only"       || "HQ"
+    }
+
+    def "PENDING VIRTUAL EDIT | editing boundary inside explicit managingRegion keeps managingRegion without false HQ reroute"() {
+        given: "a director-staffed region, unregioned org, and PENDING virtual project with explicit managingRegion"
+        AdministrativeRegion reg = persistRegion("VirtEditReg ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(75.0, 75.0, 77.0, 77.0), 2)
+        User director = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        dataBuilder.regionUser().asRegionDirector(director, reg).persist()
+
+        Organization org = dataBuilder.organization().withName("VirtEditOrg ${UUID.randomUUID().toString().take(5)}").asPublic().unverified().persist()
+        User submitter = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(submitter, org).persist()
+        User admin = dataBuilder.user().asAdmin().persist()
+
+        Project created = track(client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", [
+                        organizationId  : org.id(),
+                        managingRegionId: reg.id(),
+                        title           : "Virt Keep Reg ${UUID.randomUUID().toString().take(5)}".toString(),
+                        description     : "Virtual project with explicit managingRegion whose boundary stays inside.",
+                        projectType     : ProjectType.STANDARD,
+                        status          : ProjectStatus.PENDING,
+                        locations       : [],
+                        boundaries      : boundaryRequestsInBox(75.2d, 75.2d, 75.8d, 75.8d)
+                ]), admin.id().toString()),
+                Project
+        ).body())
+        created.boundaries().each { trackBoundary(it.id()) }
+
+        when: "submitter edits the virtual project's boundary to a new polygon still inside the explicit managingRegion"
+        Project edited = client.exchange(
+                asStandardUser(HttpRequest.PUT("/projects/${created.id()}", [
+                        organizationId  : org.id(),
+                        managingRegionId: null,
+                        title           : "Virt Still Inside ${UUID.randomUUID().toString().take(5)}".toString(),
+                        description     : "Updated boundary still inside the assigned managingRegion.",
+                        projectType     : ProjectType.STANDARD,
+                        locations       : [],
+                        boundaries      : boundaryRequestsInBox(76.0d, 76.0d, 76.8d, 76.8d)
+                ]), submitter.id().toString()),
+                Project
+        ).body()
+        edited.boundaries().each { trackBoundary(it.id()) }
+
+        then: "managingRegion and TIER_1 SLA are preserved (no false HQ reroute)"
+        trackOutboxForRecipients([director.email()])
+        verifyAll(edited) {
+            managingRegion()?.id() == reg.id()
+            moderationTier() == ModerationTier.TIER_1
+            escalationDeadlineAt().toInstant() == created.escalationDeadlineAt().toInstant()
+        }
+    }
+
+    def "PENDING VIRTUAL EDIT | SLA-escalated HQ virtual project keeps HQ and escalatedAt when editing boundary inside managingRegion"() {
+        given: "a director-staffed region, org, and SLA-escalated virtual HQ project with managingRegion = regA"
+        AdministrativeRegion regA = persistRegion("EscVirt Keep Reg ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(86.0, 10.0, 88.0, 12.0), 2)
+        User directorA = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        User globalAdmin = dataBuilder.user().asAdmin().persist()
+        dataBuilder.regionUser().asRegionDirector(directorA, regA).persist()
+
+        Organization org = dataBuilder.organization().withName("EscVirt Keep Org ${UUID.randomUUID().toString().take(5)}").asPublic().unverified().persist()
+        dataBuilder.linkOrganizationToRegion(org, regA)
+        User submitter = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(submitter, org).persist()
+
+        def initialBoundary = dataBuilder.boundary()
+                .withName("Original Virtual Area")
+                .withGeometry(boxPolygon(86.2, 10.2, 86.8, 10.8))
+                .persist()
+        Project escalatedVirtual = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(regA)
+                .withBoundary(initialBoundary)
+                .withTitle("Escalated Virtual HQ ${UUID.randomUUID().toString().take(5)}")
+                .withDescription("Virtual pending project escalated to HQ before boundary edit inside regA.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        OffsetDateTime initialEscalatedAt = OffsetDateTime.now(ZoneOffset.UTC).minusHours(2).truncatedTo(ChronoUnit.MICROS)
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "UPDATE projects SET moderation_tier = 'HQ', escalation_deadline_at = NULL, escalated_at = ? WHERE id = ?"
+             )) {
+            stmt.setObject(1, initialEscalatedAt)
+            stmt.setObject(2, escalatedVirtual.id())
+            stmt.executeUpdate()
+        }
+
+        when: "submitter renames and adjusts the boundary while staying inside regA with managingRegionId=null"
+        List<ProjectBoundaryRequest> updatedBoundaries = [
+                new ProjectBoundaryRequest(
+                        "Renamed Virtual Area",
+                        [
+                                new Coordinates(86.3d, 10.3d),
+                                new Coordinates(87.5d, 10.3d),
+                                new Coordinates(87.5d, 11.5d),
+                                new Coordinates(86.3d, 11.5d),
+                                new Coordinates(86.3d, 10.3d)
+                        ]
+                )
+        ]
+        Project edited = client.exchange(
+                asStandardUser(HttpRequest.PUT("/projects/${escalatedVirtual.id()}", [
+                        organizationId  : org.id(),
+                        managingRegionId: null,
+                        title           : escalatedVirtual.title(),
+                        description     : escalatedVirtual.description(),
+                        projectType     : ProjectType.STANDARD,
+                        locations       : [],
+                        boundaries      : updatedBoundaries
+                ]), submitter.id().toString()),
+                Project
+        ).body()
+        edited.boundaries().each { trackBoundary(it.id()) }
+
+        then: "project remains in HQ, keeps escalatedAt, and does not reset to TIER_1 or notify directorA"
+        Project persisted = projectRepository.findById(escalatedVirtual.id()).get()
+        List<NotificationOutbox> outboxRows = findAndTrackOutboxByRecipients([directorA.email(), globalAdmin.email()])
+        verifyAll(edited) {
+            managingRegion()?.id() == regA.id()
+            moderationTier() == ModerationTier.HQ
+            escalationDeadlineAt() == null
+            escalatedAt()?.toInstant() == initialEscalatedAt.toInstant()
+            persisted.moderationTier() == ModerationTier.HQ
+            persisted.escalatedAt()?.toInstant() == initialEscalatedAt.toInstant()
+            outboxRows.every { it.recipientEmail() != directorA.email() }
+        }
+    }
+
+    def "ESCALATION | skips parent County if County does not cover boundary and escalates to enclosing State"() {
+        given: "State -> County -> City hierarchy where boundary overhangs County into State"
+        AdministrativeRegion state = persistRegion("EscBnd State ${UUID.randomUUID().toString().take(5)}", null, boxPolygon(80.0, 80.0, 84.0, 84.0), 1)
+        AdministrativeRegion county = persistRegion("EscBnd County ${UUID.randomUUID().toString().take(5)}", state.id(), boxPolygon(80.5, 80.5, 82.0, 82.0), 2)
+        AdministrativeRegion city = persistRegion("EscBnd City ${UUID.randomUUID().toString().take(5)}", county.id(), boxPolygon(80.8, 80.8, 81.2, 81.2), 3)
+
+        User stateDirector = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        User countyAgent = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        dataBuilder.regionUser().asRegionDirector(stateDirector, state).persist()
+        dataBuilder.regionUser().asRegionAgent(countyAgent, county).persist()
+
+        Organization org = dataBuilder.organization().withName("EscBnd Org ${UUID.randomUUID().toString().take(5)}").asPublic().unverified().persist()
+        Location loc = dataBuilder.location().withName("EscBnd Site").withAddress("1 St", "City", "CO", "80202", "US").atPoint(81.0d, 81.0d).persist()
+        def bnd = dataBuilder.boundary().withName("Overhang State Bnd").withGeometry(boxPolygon(80.9, 80.9, 83.0, 83.0)).persist()
+
+        Project dueProject = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(city)
+                .atLocation(loc)
+                .withBoundary(bnd)
+                .withTitle("Escalate Overhang Bnd ${UUID.randomUUID().toString().take(5)}")
+                .withDescription("Pending physical project in city with boundary extending into state.")
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+        OffsetDateTime pastDeadline = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(10).truncatedTo(ChronoUnit.MICROS)
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(
+                     "UPDATE projects SET moderation_tier = 'TIER_1', escalation_deadline_at = ? WHERE id = ?"
+             )) {
+            stmt.setObject(1, pastDeadline)
+            stmt.setObject(2, dueProject.id())
+            stmt.executeUpdate()
+        }
+
+        when: "running due escalations"
+        int escalated = moderationService.processDueEscalations()
+
+        then: "County is skipped because it does not cover the boundary and project escalates to State TIER_2"
+        Project updated = projectRepository.findById(dueProject.id()).orElseThrow()
+        trackOutboxForRecipients([stateDirector.email(), countyAgent.email()])
+        verifyAll(updated) {
+            escalated >= 1
+            managingRegion()?.id() == state.id()
+            moderationTier() == ModerationTier.TIER_2
         }
     }
 

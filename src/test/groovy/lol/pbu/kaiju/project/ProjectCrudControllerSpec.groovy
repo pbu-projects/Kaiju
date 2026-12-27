@@ -9,15 +9,21 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.ProjectAuditLogRepository
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.shared.Coordinates
+import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
+import org.locationtech.jts.geom.Coordinate
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.util.UUID
 
 import static lol.pbu.kaiju.project.ProjectStatus.DRAFT
@@ -33,7 +39,18 @@ class ProjectCrudControllerSpec extends BaseControllerSpec {
     BoundaryRepository boundaryRepository
 
     @Inject
+    ProjectAuditLogRepository projectAuditLogRepository
+
+    @Inject
     ProjectController projectController
+
+    private long countOutboxRows() {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement("SELECT COUNT(*) FROM notification_outbox");
+             ResultSet rs = stmt.executeQuery()) {
+            return rs.next() ? rs.getLong(1) : 0L
+        }
+    }
 
     @Shared
     Faker faker = new Faker()
@@ -1147,5 +1164,178 @@ class ProjectCrudControllerSpec extends BaseControllerSpec {
         ].combinations()
         callerLabel = callerSpec.label
         expectedStatus = callerSpec.status
+    }
+
+    @Unroll
+    def "CREATE | #actorRole with initial status #initialStatus produces expected outcome"() {
+        given: "a region, verified org in that region, and actor matching #actorRole"
+        Coordinate[] regionCoords = [
+                new Coordinate(-105.1, 39.6),
+                new Coordinate(-104.7, 39.6),
+                new Coordinate(-104.7, 39.8),
+                new Coordinate(-105.1, 39.8),
+                new Coordinate(-105.1, 39.6)
+        ]
+        def region = dataBuilder.region()
+                .withName("Initial Status Region ${UUID.randomUUID().toString().take(5)}")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon(regionCoords))
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("Initial Status Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        def actor = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> dataBuilder.user().asAdmin().persist()
+            case "ORG_MANAGER" -> {
+                def u = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgManager(u, org).persist()
+                yield u
+            }
+            case "ORG_MEMBER" -> {
+                def u = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgMember(u, org).persist()
+                yield u
+            }
+            case "REGION_AGENT" -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+                dataBuilder.regionUser().asRegionAgent(u, region).persist()
+                yield u
+            }
+            case "REGION_DIRECTOR" -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+                dataBuilder.regionUser().asRegionDirector(u, region).persist()
+                yield u
+            }
+            default -> dataBuilder.user().asStandardUser().persist()
+        }
+
+        long projectCountBefore = projectRepository.count()
+        long auditCountBefore = projectAuditLogRepository.count()
+        long outboxCountBefore = countOutboxRows()
+
+        Map payload = [
+                organizationId: org.id(),
+                title         : "Init Status ${actorRole} ${initialStatus}".toString(),
+                description   : "Description with at least twenty characters here.",
+                projectType   : "STANDARD",
+                status        : initialStatus?.name(),
+                locations     : [[
+                        name       : "Denver Init Loc",
+                        addressLine: "100 Main St",
+                        city       : "Denver",
+                        countryCode: "US",
+                        longitude  : -104.9903d,
+                        latitude   : 39.7392d
+                ]],
+                boundaries    : [[
+                        name       : "Denver Init Bnd",
+                        coordinates: [
+                                [longitude: -105.0, latitude: 39.65],
+                                [longitude: -104.8, latitude: 39.65],
+                                [longitude: -104.8, latitude: 39.75],
+                                [longitude: -105.0, latitude: 39.65]
+                        ]
+                ]]
+        ]
+        def req = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> asGlobalAdmin(HttpRequest.POST("/projects", payload), actor.id().toString())
+            case "REGION_AGENT" -> asRegionAgent(HttpRequest.POST("/projects", payload), actor.id().toString())
+            case "REGION_DIRECTOR" -> asRegionDirector(HttpRequest.POST("/projects", payload), actor.id().toString())
+            default -> asStandardUser(HttpRequest.POST("/projects", payload), actor.id().toString())
+        }
+
+        when: "creating the project via HTTP POST"
+        Project created = null
+        HttpStatus actualHttpStatus = HttpStatus.OK
+        try {
+            def resp = client.exchange(req, Project)
+            actualHttpStatus = resp.status
+            created = track(resp.body())
+            created.locations()?.each { trackLocation(it.id()) }
+            created.boundaries()?.each { trackBoundary(it.id()) }
+        } catch (HttpClientResponseException ex) {
+            actualHttpStatus = ex.status
+        }
+
+        then: "HTTP status, persisted state, and side effects match expectations"
+        boolean allowed = initialStatus in [null, DRAFT, PENDING, ProjectStatus.ACTIVE]
+        HttpStatus expectedHttpStatus = actorRole == "STANDARD_USER_NON_MEMBER"
+                ? HttpStatus.FORBIDDEN
+                : (allowed ? HttpStatus.OK : HttpStatus.BAD_REQUEST)
+        ProjectStatus expectedSavedStatus = switch (initialStatus) {
+            case null, DRAFT -> DRAFT
+            case PENDING, ProjectStatus.ACTIVE -> (actorRole in ["ORG_MANAGER", "REGION_AGENT", "REGION_DIRECTOR"])
+                    ? ProjectStatus.ACTIVE
+                    : PENDING
+            default -> null
+        }
+        if (expectedHttpStatus == HttpStatus.OK) {
+            verifyAll {
+                actualHttpStatus == HttpStatus.OK
+                created != null
+                created.status() == expectedSavedStatus
+            }
+        } else {
+            verifyAll {
+                actualHttpStatus == expectedHttpStatus
+                projectRepository.count() == projectCountBefore
+                projectAuditLogRepository.count() == auditCountBefore
+                countOutboxRows() == outboxCountBefore
+            }
+        }
+
+        where:
+        [actorRole, initialStatus] << [
+                ["GLOBAL_ADMIN", "ORG_MANAGER", "ORG_MEMBER", "REGION_AGENT", "REGION_DIRECTOR", "STANDARD_USER_NON_MEMBER"],
+                [null, DRAFT, PENDING, ProjectStatus.ACTIVE, ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED]
+        ].combinations()
+    }
+
+    def "CREATE | non-member gets 403 before validation on REJECTED bowtie payload, and GLOBAL_ADMIN gets 400 on REJECTED without org"() {
+        given: "a non-member standard user, a global admin, and a valid organization"
+        def org = getRandomOrganization()
+        def nonMember = dataBuilder.user().asStandardUser().persist()
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        when: "non-member submits REJECTED status with a self-intersecting bowtie boundary"
+        client.exchange(
+                asStandardUser(HttpRequest.POST("/projects", [
+                        organizationId: org.id(),
+                        title         : "Non-member Rejected Bowtie",
+                        description   : "Description with at least twenty characters here.",
+                        projectType   : "STANDARD",
+                        status        : "REJECTED",
+                        boundaries    : [[name: "Bowtie", coordinates: [
+                                [longitude: 0.0, latitude: 0.0],
+                                [longitude: 1.0, latitude: 1.0],
+                                [longitude: 1.0, latitude: 0.0],
+                                [longitude: 0.0, latitude: 1.0]
+                        ]]]
+                ]), nonMember.id().toString()),
+                Project
+        )
+
+        then: "403 Forbidden is thrown before status or geometry validation"
+        def forbiddenEx = thrown(HttpClientResponseException)
+        forbiddenEx.status == HttpStatus.FORBIDDEN
+
+        when: "global admin submits REJECTED status without an organization"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.POST("/projects", [
+                        organizationId: null,
+                        title         : "Admin Rejected Missing Org",
+                        description   : "Description with at least twenty characters here.",
+                        projectType   : "STANDARD",
+                        status        : "REJECTED",
+                        boundaries    : defaultBoundaries()
+                ]), admin.id().toString()),
+                Project
+        )
+
+        then: "400 Bad Request is thrown"
+        def badEx = thrown(HttpClientResponseException)
+        badEx.status == HttpStatus.BAD_REQUEST
     }
 }

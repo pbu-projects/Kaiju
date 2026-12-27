@@ -5,6 +5,7 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.boundary.Boundary
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
@@ -3019,5 +3020,246 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         then:
         HttpStatusException ex = thrown()
         ex.status == HttpStatus.FORBIDDEN
+    }
+
+    def "SQL 3-valued logic regression: actor with zero regions and outside boundary returns false and 403"() {
+        given: "a REGION_AGENT with no region_users rows and a physical project with an outside boundary"
+        User rootlessAgent = saveUser(UserRole.REGION_AGENT)
+        def org = dataBuilder.organization().withName("3VL Org").asPublic().verified().persist()
+        def loc = dataBuilder.location().withName("3VL Site").withAddress("1 St", "Denver", "CO", "80202", "US").atPoint(-104.9, 39.7).persist()
+        def bnd = dataBuilder.boundary().withName("3VL Outside Bnd").withGeometry(wyomingBoxPolygon()).persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withBoundary(bnd)
+                .withTitle("3VL Regression Project")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+
+        expect: "boundary jurisdiction checks fail closed (false)"
+        verifyAll {
+            !service.areAllBoundariesInRegion(project, UUID.randomUUID())
+            !service.areAllBoundariesInOrgRegion(project, org.id())
+            !service.canModifyProject(rootlessAgent, project)
+            !service.canManageShift(rootlessAgent, project)
+            !service.canReassignProject(rootlessAgent, project, org.id())
+        }
+
+        when: "rootless agent attempts to approve the project"
+        service.authorizeRegionalAdminApproval(rootlessAgent.id(), project.id())
+
+        then: "403 Forbidden is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+    }
+
+    def "split-role director in Region A and agent in Region B is blocked on virtual project boundary in Region B"() {
+        given: "Region A and Region B, an org in Region A, and a user who is director in A and agent in B"
+        def regionA = dataBuilder.region().withName("Split Reg A").withGeometry(polygonBox(-105.2, 39.6, -104.9, 39.8)).persist()
+        def regionB = dataBuilder.region().withName("Split Reg B").withGeometry(polygonBox(-104.9, 39.6, -104.6, 39.8)).persist()
+        def org = dataBuilder.organization().withName("Split Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(org, regionA)
+        def targetOrg = dataBuilder.organization().withName("Split Target Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(targetOrg, regionA)
+
+        User splitUser = saveUser(UserRole.REGION_DIRECTOR)
+        dataBuilder.regionUser().asRegionDirector(splitUser, regionA).persist()
+        dataBuilder.regionUser().asRegionAgent(splitUser, regionB).persist()
+
+        def bndInB = dataBuilder.boundary().withName("Split Bnd B").withGeometry(polygonBox(-104.85, 39.65, -104.65, 39.75)).persist()
+        def virtProject = dataBuilder.project()
+                .forOrg(org)
+                .withBoundary(bndInB)
+                .withTitle("Split Role Virtual Project")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+
+        expect: "director cannot modify, manage shifts, or reassign virtual project with boundary in agent-only Region B"
+        verifyAll {
+            !service.canModifyProject(splitUser, virtProject)
+            !service.canManageShift(splitUser, virtProject)
+            !service.canReassignProject(splitUser, virtProject, targetOrg.id())
+        }
+
+        when: "attempting to approve the virtual project"
+        service.authorizeRegionalAdminApproval(splitUser.id(), virtProject.id())
+
+        then: "403 Forbidden is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+    }
+
+    def "downgraded user with stale region_users row is blocked on boundary checks and reassignment"() {
+        given: "a region, verified org, physical project with boundary, and a user downgraded from REGION_DIRECTOR to STANDARD_USER"
+        def region = dataBuilder.region().withName("Downgrade Bnd Reg").withGeometry(denverBoxPolygon()).persist()
+        def org = dataBuilder.organization().withName("Downgrade Bnd Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        def targetOrg = dataBuilder.organization().withName("Downgrade Target Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(targetOrg, region)
+        def loc = dataBuilder.location().withName("Downgrade Site").withAddress("1 St", "Denver", "CO", "80202", "US").atPoint(-104.9, 39.7).persist()
+        def bnd = dataBuilder.boundary().withName("Downgrade Bnd").withGeometry(polygonBox(-105.0, 39.65, -104.8, 39.75)).persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withBoundary(bnd)
+                .withTitle("Downgrade Project")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+
+        User staleUser = saveUser(UserRole.REGION_DIRECTOR)
+        dataBuilder.regionUser().asRegionDirector(staleUser, region).persist()
+        User globalAdmin = saveUser(UserRole.GLOBAL_ADMIN)
+        userService.updateRole(staleUser.id(), UserRole.STANDARD_USER, globalAdmin.id())
+        User reloaded = userService.getUserById(staleUser.id(), globalAdmin.id()).orElseThrow()
+
+        expect: "stale region_users row grants zero boundary or reassignment privileges"
+        verifyAll {
+            !service.canModifyProject(reloaded, project)
+            !service.canManageShift(reloaded, project)
+            !service.canReassignProject(reloaded, project, targetOrg.id())
+            !queryRepository.hasJurisdictionOverAllProjectBoundaries(reloaded.id(), project.id())
+            !queryRepository.hasDirectorJurisdictionOverAllProjectBoundaries(reloaded.id(), project.id())
+        }
+    }
+
+    def "persisted project boundary outside region blocks canModifyProject, canManageShift, and approval even when locations are inside"() {
+        given: "a region, org, regional agent, in-region location, and out-of-region persisted boundary"
+        def region = dataBuilder.region().withName("Persisted Bnd Guard Reg").withGeometry(denverBoxPolygon()).persist()
+        def org = dataBuilder.organization().withName("Persisted Bnd Guard Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        def agent = saveUser(UserRole.REGION_AGENT)
+        dataBuilder.regionUser().asRegionAgent(agent, region).persist()
+
+        def loc = dataBuilder.location().withName("Inside Site").withAddress("1 St", "Denver", "CO", "80202", "US").atPoint(-104.9, 39.7).persist()
+        def outBnd = dataBuilder.boundary().withName("Outside Bnd").withGeometry(wyomingBoxPolygon()).persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withBoundary(outBnd)
+                .withTitle("Inside Loc Outside Bnd")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+
+        expect: "canModifyProject and canManageShift return false"
+        verifyAll {
+            !service.canModifyProject(agent, project)
+            !service.canManageShift(agent, project)
+        }
+
+        when: "attempting regional approval"
+        service.authorizeRegionalAdminApproval(agent.id(), project.id())
+
+        then: "403 Forbidden is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+    }
+
+    def "overlapping valid project boundaries straddling two adjacent regions succeed when both regions are assigned"() {
+        given: "two adjacent regions assigned to an agent, and two overlapping valid boundaries straddling them"
+        def regWest = dataBuilder.region().withName("Straddle West").withGeometry(polygonBox(-105.0, 39.0, -104.0, 40.0)).persist()
+        def regEast = dataBuilder.region().withName("Straddle East").withGeometry(polygonBox(-104.0, 39.0, -103.0, 40.0)).persist()
+        def org = dataBuilder.organization().withName("Straddle Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(org, regWest)
+        dataBuilder.linkOrganizationToRegion(org, regEast)
+        def agent = saveUser(UserRole.REGION_AGENT)
+        dataBuilder.regionUser().asRegionAgent(agent, regWest).persist()
+        dataBuilder.regionUser().asRegionAgent(agent, regEast).persist()
+
+        def loc = dataBuilder.location().withName("Straddle Loc").withAddress("1 St", "Denver", "CO", "80202", "US").atPoint(-104.5, 39.5).persist()
+        def bnd1 = dataBuilder.boundary().withName("Overlap 1").withGeometry(polygonBox(-104.5, 39.2, -103.5, 39.8)).persist()
+        def bnd2 = dataBuilder.boundary().withName("Overlap 2").withGeometry(polygonBox(-104.3, 39.4, -103.7, 39.9)).persist()
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withBoundary(bnd1)
+                .withBoundary(bnd2)
+                .withTitle("Straddle Overlap Project")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.PENDING)
+                .persist()
+
+        expect: "all boundary and jurisdiction checks pass"
+        verifyAll {
+            service.areAllBoundariesInOrgRegion(project, org.id())
+            service.canModifyProject(agent, project)
+            service.canManageShift(agent, project)
+            service.evaluateProjectCreationByUser(agent.id(), project) == ProjectStatus.ACTIVE
+        }
+    }
+
+    @Unroll
+    def "evaluateProjectCreationByUser 2-arg and 3-arg reject #badStatus with 400 and default null to DRAFT"() {
+        given: "an org manager, verified org, and project with status #badStatus"
+        def region = dataBuilder.region().withName("Init Auth Reg").withGeometry(denverBoxPolygon()).persist()
+        def org = dataBuilder.organization().withName("Init Auth Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        def manager = saveUser(UserRole.STANDARD_USER)
+        dataBuilder.organizationUser().asOrgManager(manager, org).persist()
+        def loc = dataBuilder.location().withName("Init Auth Loc").withAddress("1 St", "Denver", "CO", "80202", "US").atPoint(-104.9, 39.7).persist()
+        def auth = new AuthorizationService.CreationAuthority(false, false, true, true, false)
+
+        def nullStatusProj = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withTitle("Null Status")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(null)
+                .build()
+        def badStatusProj = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withTitle("Bad Status")
+                .withDescription("Desc")
+                .withType(ProjectType.STANDARD)
+                .withStatus(badStatus)
+                .build()
+
+        expect: "null status returns DRAFT in both overloads"
+        verifyAll {
+            service.evaluateProjectCreationByUser(manager, nullStatusProj) == ProjectStatus.DRAFT
+            service.evaluateProjectCreationByUser(manager, nullStatusProj, auth) == ProjectStatus.DRAFT
+        }
+
+        when: "evaluating #badStatus via 2-arg overload"
+        service.evaluateProjectCreationByUser(manager, badStatusProj)
+
+        then: "400 Bad Request is thrown"
+        HttpStatusException ex2 = thrown()
+        ex2.status == HttpStatus.BAD_REQUEST
+
+        when: "evaluating #badStatus via 3-arg overload"
+        service.evaluateProjectCreationByUser(manager, badStatusProj, auth)
+
+        then: "400 Bad Request is thrown"
+        HttpStatusException ex3 = thrown()
+        ex3.status == HttpStatus.BAD_REQUEST
+
+        where:
+        badStatus << [ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED]
+    }
+
+    def "canReassignProject 3-arg returns false for unsaved project or missing permission and true for global admin"() {
+        given: "an unsaved project, standard user, global admin, and target org"
+        def admin = saveUser(UserRole.GLOBAL_ADMIN)
+        def standard = saveUser(UserRole.STANDARD_USER)
+        def unsaved = dataBuilder.project().withoutOrg().withTitle("Unsaved").withDescription("Desc").build()
+        UUID targetOrgId = UUID.randomUUID()
+
+        expect:
+        verifyAll {
+            service.canReassignProject(admin, unsaved, targetOrgId)
+            !service.canReassignProject(standard, unsaved, targetOrgId)
+            !service.canReassignProject(saveUser(UserRole.REGION_AGENT), unsaved, targetOrgId)
+        }
     }
 }

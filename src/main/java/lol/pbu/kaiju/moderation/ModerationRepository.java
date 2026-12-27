@@ -43,7 +43,7 @@ class ModerationRepository {
                   AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
             )""";
 
-    private static final String FIND_AUTO_REGION_FOR_LOCATIONS_SQL = """
+    static final String FIND_AUTO_REGION_FOR_LOCATIONS_SQL = """
             WITH input_geom AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
             SELECT r.id
             FROM administrative_regions r
@@ -61,6 +61,51 @@ class ModerationRepository {
                 r.id ASC
             LIMIT 1
             """.formatted(ACTIVE_SPECIALIST_EXISTS_SQL.formatted("r.id"));
+
+    static final String FIND_AUTO_REGION_FOR_PHYSICAL_WITH_BOUNDARIES_SQL = """
+            WITH input_points AS (SELECT ST_GeomFromWKB(?, 4326) AS mp),
+                 input_boundaries AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
+            SELECT r.id
+            FROM administrative_regions r
+            CROSS JOIN input_points ip
+            CROSS JOIN input_boundaries ib
+            WHERE NOT ST_IsEmpty(ip.mp)
+              AND NOT ST_IsEmpty(ib.mp)
+              AND ST_Covers(r.geom, ST_GeometryN(ip.mp, 1)::geography)
+              AND NOT EXISTS (
+                  SELECT 1 FROM ST_Dump(ip.mp) d
+                  WHERE NOT ST_Covers(r.geom, d.geom::geography)
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM ST_Dump(ib.mp) b
+                  WHERE NOT ST_Covers(r.geom::geometry, b.geom)
+              )
+            ORDER BY
+                CASE WHEN %s THEN 0 ELSE 1 END ASC,
+                r.level DESC NULLS LAST,
+                COALESCE(r.area_sq_m, ST_Area(r.geom)) ASC,
+                r.id ASC
+            LIMIT 1
+            """.formatted(ACTIVE_SPECIALIST_EXISTS_SQL.formatted("r.id"));
+
+    static final String FIND_AUTO_DIRECTOR_REGION_FOR_VIRTUAL_BOUNDARIES_SQL = """
+            WITH input_boundaries AS (SELECT ST_GeomFromWKB(?, 4326) AS mp)
+            SELECT r.id
+            FROM administrative_regions r
+            CROSS JOIN input_boundaries ib
+            WHERE NOT ST_IsEmpty(ib.mp)
+              AND ST_Intersects(r.geom, ST_GeometryN(ib.mp, 1)::geography)
+              AND %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM ST_Dump(ib.mp) b
+                  WHERE NOT ST_Covers(r.geom::geometry, b.geom)
+              )
+            ORDER BY
+                r.level DESC NULLS LAST,
+                COALESCE(r.area_sq_m, ST_Area(r.geom)) ASC,
+                r.id ASC
+            LIMIT 1
+            """.formatted(ACTIVE_DIRECTOR_EXISTS_SQL.formatted("r.id"));
 
     private static final String FIND_AUTO_REGION_FOR_ORG_SQL = """
             SELECT r.id AS region_id,
@@ -164,24 +209,77 @@ class ModerationRepository {
             ORDER BY email ASC
             """;
 
+    private static final String ARE_ALL_BOUNDARIES_IN_REGION_SQL = """
+            SELECT NOT ST_IsEmpty(ST_GeomFromWKB(?, 4326))
+               AND NOT EXISTS (
+                SELECT 1 FROM ST_Dump(ST_GeomFromWKB(?, 4326)) d
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM administrative_regions r
+                    WHERE r.id = ?
+                      AND ST_Intersects(r.geom, d.geom::geography)
+                      AND ST_Covers(r.geom::geometry, d.geom)
+                )
+            )
+            """;
+
     private final JdbcOperations jdbcOperations;
 
     ModerationRepository(JdbcOperations jdbcOperations) {
         this.jdbcOperations = jdbcOperations;
     }
 
-    Optional<UUID> findAutoAssignedRegionForLocations(byte @Nullable [] multiPointWkb) {
+    Optional<UUID> findAutoAssignedRegionForPhysicalProject(
+            byte @Nullable [] multiPointWkb,
+            byte @Nullable [] multiPolygonWkb
+    ) {
         if (multiPointWkb == null || multiPointWkb.length == 0) {
             return Optional.empty();
         }
+        boolean hasBoundaries = multiPolygonWkb != null && multiPolygonWkb.length > 0;
+        String sql = hasBoundaries
+                ? FIND_AUTO_REGION_FOR_PHYSICAL_WITH_BOUNDARIES_SQL
+                : FIND_AUTO_REGION_FOR_LOCATIONS_SQL;
         return jdbcOperations.execute(connection -> {
-            try (PreparedStatement stmt = connection.prepareStatement(FIND_AUTO_REGION_FOR_LOCATIONS_SQL)) {
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
                 stmt.setBytes(1, multiPointWkb);
+                if (hasBoundaries) {
+                    stmt.setBytes(2, multiPolygonWkb);
+                }
                 try (ResultSet rs = stmt.executeQuery()) {
                     return rs.next() ? Optional.ofNullable(rs.getObject("id", UUID.class)) : Optional.empty();
                 }
             }
         });
+    }
+
+    Optional<UUID> findAutoAssignedDirectorRegionForVirtualBoundaries(byte @Nullable [] multiPolygonWkb) {
+        if (multiPolygonWkb == null || multiPolygonWkb.length == 0) {
+            return Optional.empty();
+        }
+        return jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(FIND_AUTO_DIRECTOR_REGION_FOR_VIRTUAL_BOUNDARIES_SQL)) {
+                stmt.setBytes(1, multiPolygonWkb);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() ? Optional.ofNullable(rs.getObject("id", UUID.class)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    boolean areAllBoundariesCoveredByRegion(@Nullable UUID regionId, byte @Nullable [] multiPolygonWkb) {
+        if (regionId == null || multiPolygonWkb == null || multiPolygonWkb.length == 0) {
+            return false;
+        }
+        return Boolean.TRUE.equals(jdbcOperations.execute(connection -> {
+            try (PreparedStatement stmt = connection.prepareStatement(ARE_ALL_BOUNDARIES_IN_REGION_SQL)) {
+                stmt.setBytes(1, multiPolygonWkb);
+                stmt.setBytes(2, multiPolygonWkb);
+                stmt.setObject(3, regionId);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        }));
     }
 
     Optional<OrgRegionCandidate> findAutoAssignedRegionForOrganization(@Nullable UUID organizationId) {

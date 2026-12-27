@@ -184,6 +184,7 @@ public class DefaultProjectService implements ProjectService {
         if (project.organization() == null || project.organization().id() == null) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, ProjectAccessService.ORGANIZATION_REQUIRED);
         }
+        projectAccessService.validateInitialStatus(project.status());
 
         String normalizedImageUrl = validateProjectDetails(project);
         Project normalizedProject = project.withImageUrl(normalizedImageUrl);
@@ -252,6 +253,7 @@ public class DefaultProjectService implements ProjectService {
                     org.id(),
                     managingRegion,
                     prepared.locations(),
+                    prepared.boundaries(),
                     OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
             );
             toSave = toSave.withModerationState(
@@ -313,12 +315,25 @@ public class DefaultProjectService implements ProjectService {
                 prepared.existingContributions()
         );
 
-        if (normalizedProject.locations() != null) {
-            projectAccessService.authorizeProjectLocationUpdate(actor, candidate);
+        boolean reassigned = !Objects.equals(effectiveOrgId, existingOrgId);
+        if (normalizedProject.locations() != null || normalizedProject.boundaries() != null) {
+            projectAccessService.authorizeProjectSpatialUpdate(
+                    actor,
+                    existingOrgId,
+                    reassigned,
+                    candidate,
+                    normalizedProject.locations() != null,
+                    normalizedProject.boundaries() != null
+            );
         }
         UUID requestedRegionId = normalizedProject.managingRegion() != null ? normalizedProject.managingRegion().id() : null;
-        if (requestedRegionId != null || !isPendingStatus(existing.status()) || !prepared.locationsModified()) {
-            projectAccessService.validateLocationsInRegion(candidate, targetRegion, !prepared.locations().isEmpty());
+        if (shouldValidateSpatialBoundsInRegion(existing, requestedRegionId, prepared)) {
+            projectAccessService.validateSpatialBoundsInRegion(
+                    candidate,
+                    targetRegion,
+                    !prepared.locations().isEmpty(),
+                    !prepared.boundaries().isEmpty()
+            );
         }
 
         ProjectStatus newStatus = projectAccessService.determineUpdatedStatus(
@@ -326,7 +341,8 @@ public class DefaultProjectService implements ProjectService {
                 existing,
                 candidate,
                 normalizedProject.status(),
-                prepared.locationsModified()
+                prepared.locationsModified(),
+                prepared.boundariesModified()
         );
 
         SyncedRelations synced = projectRelationService.syncRelations(id, normalizedProject, prepared);
@@ -501,6 +517,7 @@ public class DefaultProjectService implements ProjectService {
                     ctx.effectiveOrgId(),
                     ctx.targetRegion(),
                     ctx.prepared().locations(),
+                    ctx.prepared().boundaries(),
                     nowUtc
             );
             Project withState = ctx.baseToSave().withModerationState(
@@ -535,21 +552,13 @@ public class DefaultProjectService implements ProjectService {
         Project existing = ctx.existing();
         AdministrativeRegion targetRegion = ctx.targetRegion();
         PreparedRelations prepared = ctx.prepared();
-        boolean locationLeftTargetRegion = targetRegion != null && targetRegion.id() != null
-                && (prepared.locations().isEmpty()
-                    || !projectAccessService.areAllLocationsInRegion(ctx.candidate(), targetRegion.id()));
-        boolean movedIntoRegionFromHq = !prepared.locations().isEmpty()
-                && (targetRegion == null
-                    || (existing.moderationTier() == ModerationTier.HQ && prepared.existingLocations().isEmpty()));
-        boolean shouldReroute = ctx.requestedRegionId() == null
-                && prepared.locationsModified()
-                && (locationLeftTargetRegion || movedIntoRegionFromHq);
 
-        if (shouldReroute) {
+        if (shouldReroutePendingUpdate(ctx)) {
             ModerationAssignment assignment = moderationService.resolveSubmissionAssignment(
                     ctx.effectiveOrgId(),
                     null,
                     prepared.locations(),
+                    prepared.boundaries(),
                     nowUtc
             );
             UUID newRegionId = assignment.managingRegion() != null ? assignment.managingRegion().id() : null;
@@ -577,12 +586,13 @@ public class DefaultProjectService implements ProjectService {
                     ctx.effectiveOrgId(),
                     targetRegion,
                     prepared.locations(),
+                    prepared.boundaries(),
                     nowUtc
             );
             Project withState = ctx.baseToSave().withModerationState(
                     assignment.managingRegion(),
                     null,
-                    ModerationTier.TIER_1,
+                    assignment.tier(),
                     assignment.escalationDeadlineAt(),
                     null
             );
@@ -594,6 +604,67 @@ public class DefaultProjectService implements ProjectService {
                 null,
                 false
         );
+    }
+
+    private static boolean shouldValidateSpatialBoundsInRegion(
+            Project existing,
+            @Nullable UUID requestedRegionId,
+            PreparedRelations prepared
+    ) {
+        if (requestedRegionId != null) {
+            return true;
+        }
+        return !isPendingStatus(existing.status())
+                && (prepared.locationsModified() || prepared.boundariesModified());
+    }
+
+    private boolean shouldReroutePendingUpdate(ModerationUpdateContext ctx) {
+        if (ctx.requestedRegionId() != null) {
+            return false;
+        }
+        return hasLocationLeftRegion(ctx)
+                || hasBoundaryLeftRegion(ctx)
+                || hasMovedIntoRegionFromHq(ctx);
+    }
+
+    private boolean hasLocationLeftRegion(ModerationUpdateContext ctx) {
+        AdministrativeRegion targetRegion = ctx.targetRegion();
+        PreparedRelations prepared = ctx.prepared();
+        if (targetRegion == null || targetRegion.id() == null || !prepared.locationsModified()) {
+            return false;
+        }
+        return prepared.locations().isEmpty()
+                || !projectAccessService.areAllLocationsInRegion(ctx.candidate(), targetRegion.id());
+    }
+
+    private boolean hasBoundaryLeftRegion(ModerationUpdateContext ctx) {
+        AdministrativeRegion targetRegion = ctx.targetRegion();
+        PreparedRelations prepared = ctx.prepared();
+        if (targetRegion == null || targetRegion.id() == null
+                || !prepared.boundariesModified() || prepared.boundaries().isEmpty()) {
+            return false;
+        }
+        return !projectAccessService.areAllBoundariesInRegion(ctx.candidate(), targetRegion.id());
+    }
+
+    private static boolean hasMovedIntoRegionFromHq(ModerationUpdateContext ctx) {
+        PreparedRelations prepared = ctx.prepared();
+        boolean hasLocations = !prepared.locations().isEmpty();
+        boolean hasBoundaries = !prepared.boundaries().isEmpty();
+        if ((!prepared.locationsModified() && !prepared.boundariesModified())
+                || (!hasLocations && !hasBoundaries)) {
+            return false;
+        }
+        AdministrativeRegion targetRegion = ctx.targetRegion();
+        if (targetRegion == null || targetRegion.id() == null) {
+            return true;
+        }
+        if (ctx.existing().moderationTier() != ModerationTier.HQ
+                || ctx.existing().escalatedAt() != null) {
+            return false;
+        }
+        return (prepared.locationsModified() && prepared.existingLocations().isEmpty())
+                || (prepared.boundariesModified() && !hasLocations && prepared.existingBoundaries().isEmpty());
     }
 
     private record ModerationUpdateContext(

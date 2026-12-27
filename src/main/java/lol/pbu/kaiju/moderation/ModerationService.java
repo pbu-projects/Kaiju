@@ -9,6 +9,7 @@ import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.audit.AuditAction;
 import lol.pbu.kaiju.audit.AuditService;
+import lol.pbu.kaiju.boundary.Boundary;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.moderation.ModerationRepository.DueEscalationCandidate;
 import lol.pbu.kaiju.moderation.ModerationRepository.LockedEscalationProject;
@@ -233,6 +234,7 @@ public class ModerationService {
             @Nullable UUID organizationId,
             @Nullable AdministrativeRegion explicitRegion,
             @Nullable List<Location> locations,
+            @Nullable List<Boundary> boundaries,
             @NonNull OffsetDateTime nowUtc
     ) {
         if (explicitRegion != null) {
@@ -244,43 +246,110 @@ public class ModerationService {
         }
 
         if (locations != null && !locations.isEmpty()) {
-            return resolveLocationsAssignment(locations, nowUtc);
+            return resolvePhysicalAssignment(locations, boundaries, nowUtc);
         }
 
-        if (organizationId != null) {
-            return resolveOrganizationAssignment(organizationId, nowUtc);
-        }
-
-        return new ModerationAssignment(null, ModerationTier.HQ, null);
+        return resolveVirtualAssignment(organizationId, boundaries, nowUtc);
     }
 
-    private ModerationAssignment resolveLocationsAssignment(List<Location> locations, OffsetDateTime nowUtc) {
+    private ModerationAssignment resolvePhysicalAssignment(
+            List<Location> locations,
+            @Nullable List<Boundary> boundaries,
+            OffsetDateTime nowUtc
+    ) {
         List<Point> points = locations.stream()
                 .map(loc -> loc != null ? loc.geom() : null)
                 .toList();
-        return spatialMappingService.buildMultiPointWkb(points)
-                .flatMap(moderationRepository::findAutoAssignedRegionForLocations)
+        Optional<byte[]> multiPointWkb = spatialMappingService.buildMultiPointWkb(points);
+        if (multiPointWkb.isEmpty()) {
+            return new ModerationAssignment(null, ModerationTier.HQ, null);
+        }
+        byte[] boundaryWkb = buildBoundaryWkbOrNull(boundaries);
+        if (hasInvalidBoundaryInput(boundaries, boundaryWkb)) {
+            return new ModerationAssignment(null, ModerationTier.HQ, null);
+        }
+        return moderationRepository.findAutoAssignedRegionForPhysicalProject(multiPointWkb.get(), boundaryWkb)
+                .flatMap(regionId -> buildTier1Assignment(regionId, nowUtc))
+                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+    }
+
+    private ModerationAssignment resolveVirtualAssignment(
+            @Nullable UUID organizationId,
+            @Nullable List<Boundary> boundaries,
+            OffsetDateTime nowUtc
+    ) {
+        byte[] boundaryWkb = buildBoundaryWkbOrNull(boundaries);
+        if (hasInvalidBoundaryInput(boundaries, boundaryWkb)) {
+            return new ModerationAssignment(null, ModerationTier.HQ, null);
+        }
+
+        Optional<OrgRegionCandidate> orgCandidate = resolveCoveringOrgCandidate(organizationId, boundaryWkb);
+        if (orgCandidate.isPresent() && orgCandidate.get().hasActiveDirector()) {
+            Optional<ModerationAssignment> directOrgAssignment =
+                    buildTier1Assignment(orgCandidate.get().regionId(), nowUtc);
+            if (directOrgAssignment.isPresent()) {
+                return directOrgAssignment.get();
+            }
+        }
+
+        if (boundaryWkb != null) {
+            Optional<ModerationAssignment> boundaryDirectorAssignment = moderationRepository
+                    .findAutoAssignedDirectorRegionForVirtualBoundaries(boundaryWkb)
+                    .flatMap(regionId -> buildTier1Assignment(regionId, nowUtc));
+            if (boundaryDirectorAssignment.isPresent()) {
+                return boundaryDirectorAssignment.get();
+            }
+        }
+
+        return orgCandidate
+                .map(OrgRegionCandidate::regionId)
                 .flatMap(administrativeRegionRepository::findById)
+                .map(region -> new ModerationAssignment(region, ModerationTier.HQ, null))
+                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+    }
+
+    private Optional<OrgRegionCandidate> resolveCoveringOrgCandidate(
+            @Nullable UUID organizationId,
+            byte @Nullable [] boundaryWkb
+    ) {
+        if (organizationId == null) {
+            return Optional.empty();
+        }
+        Optional<OrgRegionCandidate> candidateOpt =
+                moderationRepository.findAutoAssignedRegionForOrganization(organizationId);
+        if (candidateOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        OrgRegionCandidate candidate = candidateOpt.get();
+        if (boundaryWkb != null
+                && !moderationRepository.areAllBoundariesCoveredByRegion(candidate.regionId(), boundaryWkb)) {
+            return Optional.empty();
+        }
+        return Optional.of(candidate);
+    }
+
+    private Optional<ModerationAssignment> buildTier1Assignment(UUID regionId, OffsetDateTime nowUtc) {
+        return administrativeRegionRepository.findById(regionId)
                 .map(region -> new ModerationAssignment(
                         region,
                         ModerationTier.TIER_1,
                         nowUtc.plus(properties.tier1Window())
-                ))
-                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+                ));
     }
 
-    private ModerationAssignment resolveOrganizationAssignment(UUID organizationId, OffsetDateTime nowUtc) {
-        Optional<OrgRegionCandidate> candidateOpt =
-                moderationRepository.findAutoAssignedRegionForOrganization(organizationId);
-        if (candidateOpt.isEmpty()) {
-            return new ModerationAssignment(null, ModerationTier.HQ, null);
+    private static boolean hasInvalidBoundaryInput(@Nullable List<Boundary> boundaries, byte @Nullable [] boundaryWkb) {
+        return boundaries != null && !boundaries.isEmpty() && boundaryWkb == null;
+    }
+
+    private byte @Nullable [] buildBoundaryWkbOrNull(@Nullable List<Boundary> boundaries) {
+        if (boundaries == null || boundaries.isEmpty()) {
+            return null;
         }
-        OrgRegionCandidate candidate = candidateOpt.get();
-        return administrativeRegionRepository.findById(candidate.regionId())
-                .map(region -> candidate.hasActiveDirector()
-                        ? new ModerationAssignment(region, ModerationTier.TIER_1, nowUtc.plus(properties.tier1Window()))
-                        : new ModerationAssignment(region, ModerationTier.HQ, null))
-                .orElseGet(() -> new ModerationAssignment(null, ModerationTier.HQ, null));
+        return spatialMappingService.buildMultiPolygonWkb(
+                boundaries.stream()
+                        .map(boundary -> boundary != null ? boundary.geom() : null)
+                        .toList()
+        ).orElse(null);
     }
 
     public int processDueEscalations() {
@@ -457,10 +526,13 @@ public class ModerationService {
         Optional<AdministrativeRegion> ancestorOpt =
                 nextUnvisitedAncestor(currentRegion.parentRegionId(), visited);
 
+        boolean hasBoundaries = project.boundaries() != null && !project.boundaries().isEmpty();
         for (int depth = 0; depth < MAX_PARENT_HOPS && ancestorOpt.isPresent(); depth++) {
             AdministrativeRegion ancestor = ancestorOpt.get();
             boolean hasReviewer = moderationRepository.hasActiveReviewer(ancestor.id(), isVirtual);
-            if (hasReviewer && (isVirtual || authorizationService.areAllLocationsInRegion(project, ancestor.id()))) {
+            boolean spatialOk = (isVirtual || authorizationService.areAllLocationsInRegion(project, ancestor.id()))
+                    && (!hasBoundaries || authorizationService.areAllBoundariesInRegion(project, ancestor.id()));
+            if (hasReviewer && spatialOk) {
                 return Optional.of(ancestor);
             }
             ancestorOpt = depth + 1 < MAX_PARENT_HOPS

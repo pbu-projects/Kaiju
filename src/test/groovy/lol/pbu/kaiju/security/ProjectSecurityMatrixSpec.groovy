@@ -4,6 +4,7 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.boundary.Boundary
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.organization.Organization
@@ -17,6 +18,9 @@ import org.locationtech.jts.geom.Point
 import org.locationtech.jts.io.WKTReader
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+
 import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
 import static lol.pbu.kaiju.project.ProjectStatus.PENDING
 
@@ -28,27 +32,37 @@ class ProjectSecurityMatrixSpec extends BaseControllerSpec {
 
     // Simplified polygon roughly tracing the civic boundary of Denver, Colorado
     static final String DENVER_WKT = "POLYGON((-105.1099 39.7891, -104.7432 39.7912, -104.7528 39.6158, -105.0536 39.6137, -105.1099 39.7891))"
-    
+
     // Coordinates known to be physically inside and outside the Denver polygon
     static final String POINT_INSIDE = "POINT(-104.9903 39.7392)"   // Downtown Denver
     static final String POINT_OUTSIDE = "POINT(-105.2705 40.0150)"  // Boulder, CO
 
+    static final String BOUNDARY_INSIDE = "POLYGON((-105.00 39.75, -104.95 39.75, -104.95 39.70, -105.00 39.70, -105.00 39.75))"
+    static final String BOUNDARY_PARTIAL = "POLYGON((-105.20 39.75, -104.95 39.75, -104.95 39.70, -105.20 39.70, -105.20 39.75))"
+    static final String BOUNDARY_OUTSIDE = "POLYGON((-105.35 40.05, -105.25 40.05, -105.25 40.00, -105.35 40.00, -105.35 40.05))"
+
     // Ground truth rules for verification
-    static ProjectStatus getGroundTruthExpectedState(String orgStatus, String userRole, String location) {
-        if (orgStatus == "VERIFIED" && userRole == "ORG_MANAGER" && location == "INSIDE_BOUNDARY") {
-            return ACTIVE
-        }
-        if (userRole == "REGION_AGENT") {
-            return location == "INSIDE_BOUNDARY" ? ACTIVE : null // null means FORBIDDEN
-        }
+    static ProjectStatus getGroundTruthExpectedState(
+            String orgStatus,
+            String userRole,
+            String location,
+            String boundaryScope
+    ) {
         if (userRole == "STANDARD_USER") {
-            return null // Non-member standard user is FORBIDDEN
+            return null
+        }
+        boolean spatiallyInside = location == "INSIDE" && boundaryScope == "INSIDE"
+        if (userRole == "ORG_MANAGER") {
+            return (orgStatus == "VERIFIED" && spatiallyInside) ? ACTIVE : PENDING
+        }
+        if (userRole == "REGION_AGENT" || userRole == "REGION_DIRECTOR") {
+            return spatiallyInside ? ACTIVE : null
         }
         return PENDING
     }
 
     @Unroll
-    def "should enforce matrix: Org[#orgStatus] + Role[#userRole] + Location[#location] -> Expect: #expectedApprovalState"() {
+    def "should enforce matrix: Org[#orgStatus] + Role[#userRole] + Location[#locationScope] + Boundary[#boundaryScope] -> Expect: #expectedApprovalState"() {
         given: "a real civic boundary (Denver) in the administrative_regions table"
         Geometry denverGeom = new WKTReader().read(DENVER_WKT)
         def region = dataBuilder.region()
@@ -57,15 +71,24 @@ class ProjectSecurityMatrixSpec extends BaseControllerSpec {
                 .persist()
 
         and: "the test user, organization, and roles are seeded"
-        UserRole mappedUserRole = userRole == "REGION_AGENT" ? UserRole.REGION_AGENT : UserRole.STANDARD_USER
+        UserRole mappedUserRole = switch (userRole) {
+            case "REGION_AGENT" -> UserRole.REGION_AGENT
+            case "REGION_DIRECTOR" -> UserRole.REGION_DIRECTOR
+            default -> UserRole.STANDARD_USER
+        }
         def user = dataBuilder.user().withRole(mappedUserRole).persist()
         def userId = user.id()
 
-        VerificationStatus mappedOrgStatus = orgStatus == "VERIFIED" ? VerificationStatus.VERIFIED : VerificationStatus.UNVERIFIED
-        def org = dataBuilder.organization()
+        VerificationStatus mappedOrgStatus = orgStatus == "UNVERIFIED"
+                ? VerificationStatus.UNVERIFIED
+                : VerificationStatus.VERIFIED
+        def orgBuilder = dataBuilder.organization()
                 .withName("Test Org")
                 .withVerificationStatus(mappedOrgStatus)
-                .persist()
+        if (orgStatus == "EXPIRED") {
+            orgBuilder.withVerificationExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).minusHours(1))
+        }
+        def org = orgBuilder.persist()
         def orgId = org.id()
 
         // Link the org to the region so we can test the civic boundary logic
@@ -80,13 +103,26 @@ class ProjectSecurityMatrixSpec extends BaseControllerSpec {
         if (userRole == "REGION_AGENT") {
             dataBuilder.regionUser().asRegionAgent(user, region).persist()
         }
+        if (userRole == "REGION_DIRECTOR") {
+            dataBuilder.regionUser().asRegionDirector(user, region).persist()
+        }
 
-        and: "the target geographic point"
-        String targetPointWkt = location == "INSIDE_BOUNDARY" ? POINT_INSIDE : POINT_OUTSIDE
+        and: "the target geographic point and boundary"
+        String targetPointWkt = locationScope == "INSIDE" ? POINT_INSIDE : POINT_OUTSIDE
         Geometry geom = new WKTReader().read(targetPointWkt)
         Location dummyLocation = dataBuilder.location()
                 .withId(UUID.randomUUID())
                 .withGeometry((Point) geom)
+                .build()
+        String boundaryWkt = switch (boundaryScope) {
+            case "INSIDE" -> BOUNDARY_INSIDE
+            case "PARTIAL_OVERHANG" -> BOUNDARY_PARTIAL
+            default -> BOUNDARY_OUTSIDE
+        }
+        Boundary dummyBoundary = dataBuilder.boundary()
+                .withId(UUID.randomUUID())
+                .withName("Matrix Boundary")
+                .withGeometry(new WKTReader().read(boundaryWkt))
                 .build()
         Organization dummyOrg = dataBuilder.organization()
                 .withId(orgId)
@@ -99,6 +135,7 @@ class ProjectSecurityMatrixSpec extends BaseControllerSpec {
                 .withType(ProjectType.STANDARD)
                 .withStatus(PENDING)
                 .atLocation(dummyLocation)
+                .withBoundary(dummyBoundary)
                 .build()
 
         when: "the system evaluates the project creation request"
@@ -112,20 +149,28 @@ class ProjectSecurityMatrixSpec extends BaseControllerSpec {
         }
 
         then: "the project is placed into the correct state via PostGIS logic"
-        verifyAll {
-            actualResult == expectedApprovalState
-            if (expectedApprovalState == null) {
+        if (expectedApprovalState == null) {
+            verifyAll {
+                actualResult == null
                 thrownException?.status == HttpStatus.FORBIDDEN
+            }
+        } else {
+            verifyAll {
+                thrownException == null
+                actualResult == expectedApprovalState
             }
         }
 
         where:
-        [orgStatus, userRole, location] << [
-                ["VERIFIED", "UNVERIFIED"],
-                ["ORG_MANAGER", "ORG_MEMBER", "STANDARD_USER", "REGION_AGENT"],
-                ["INSIDE_BOUNDARY", "OUTSIDE_BOUNDARY"]
+        [orgStatus, userRole, locationScope, boundaryScope] << [
+                ["VERIFIED", "UNVERIFIED", "EXPIRED"],
+                ["ORG_MANAGER", "ORG_MEMBER", "STANDARD_USER", "REGION_AGENT", "REGION_DIRECTOR"],
+                ["INSIDE", "OUTSIDE"],
+                ["INSIDE", "PARTIAL_OVERHANG", "OUTSIDE"]
         ].combinations()
-        
-        expectedApprovalState = ProjectSecurityMatrixSpec.getGroundTruthExpectedState(orgStatus, userRole, location)
+
+        expectedApprovalState = ProjectSecurityMatrixSpec.getGroundTruthExpectedState(
+                orgStatus, userRole, locationScope, boundaryScope
+        )
     }
 }

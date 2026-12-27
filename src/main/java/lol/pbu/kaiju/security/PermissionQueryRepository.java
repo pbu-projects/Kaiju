@@ -218,4 +218,164 @@ public interface PermissionQueryRepository extends GenericRepository<User, UUID>
         )
     """)
     boolean isVerifiedOrgInDirectorRegion(@NonNull UUID regionalAdminId, @NonNull UUID organizationId);
+
+    // Planar ST_Covers avoids PostGIS 3.5.2 geodesic false negatives on box edges while staying accurate at city/county scale.
+    @Query("""
+        SELECT NOT ST_IsEmpty(ST_GeomFromWKB(:wkb, 4326))
+           AND NOT EXISTS (
+            SELECT 1 FROM ST_Dump(ST_GeomFromWKB(:wkb, 4326)) d
+            WHERE NOT COALESCE((
+                SELECT ST_Covers(ST_Union(r.geom::geometry), d.geom)
+                FROM administrative_regions r
+                JOIN organization_regions or_reg ON or_reg.region_id = r.id
+                WHERE or_reg.organization_id = :organizationId
+                  AND ST_Intersects(r.geom, d.geom::geography)
+            ), FALSE)
+        )
+    """)
+    boolean areAllBoundariesInOrgRegion(UUID organizationId, byte[] wkb);
+
+    @Query("""
+        SELECT NOT ST_IsEmpty(ST_GeomFromWKB(:wkb, 4326))
+           AND NOT EXISTS (
+            SELECT 1 FROM ST_Dump(ST_GeomFromWKB(:wkb, 4326)) d
+            WHERE NOT COALESCE((
+                SELECT ST_Covers(ST_Union(r.geom::geometry), d.geom)
+                FROM administrative_regions r
+                JOIN region_users ru ON ru.region_id = r.id
+                JOIN users u ON u.id = ru.user_id
+                WHERE ru.user_id = :userId
+                  AND ru.role IN ('REGION_AGENT', 'REGION_DIRECTOR')
+                  AND u.deleted_at IS NULL
+                  AND u.role IN ('REGION_AGENT', 'REGION_DIRECTOR', 'GLOBAL_ADMIN')
+                  AND ST_Intersects(r.geom, d.geom::geography)
+            ), FALSE)
+        )
+    """)
+    boolean areAllBoundariesInAgentAssignedRegion(UUID userId, byte[] wkb);
+
+    @Query("""
+        SELECT NOT ST_IsEmpty(ST_GeomFromWKB(:wkb, 4326))
+           AND NOT EXISTS (
+            SELECT 1 FROM ST_Dump(ST_GeomFromWKB(:wkb, 4326)) d
+            WHERE NOT COALESCE((
+                SELECT ST_Covers(ST_Union(r.geom::geometry), d.geom)
+                FROM administrative_regions r
+                JOIN region_users ru ON ru.region_id = r.id
+                JOIN users u ON u.id = ru.user_id
+                WHERE ru.user_id = :userId
+                  AND ru.role = 'REGION_DIRECTOR'
+                  AND u.deleted_at IS NULL
+                  AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+                  AND ST_Intersects(r.geom, d.geom::geography)
+            ), FALSE)
+        )
+    """)
+    boolean areAllBoundariesInDirectorAssignedRegion(UUID userId, byte[] wkb);
+
+    @Query("""
+        SELECT NOT ST_IsEmpty(ST_GeomFromWKB(:wkb, 4326))
+           AND NOT EXISTS (
+            SELECT 1 FROM ST_Dump(ST_GeomFromWKB(:wkb, 4326)) d
+            WHERE NOT EXISTS (
+                SELECT 1 FROM administrative_regions r
+                WHERE r.id = :regionId
+                  AND ST_Intersects(r.geom, d.geom::geography)
+                  AND ST_Covers(r.geom::geometry, d.geom)
+            )
+        )
+    """)
+    boolean areAllBoundariesInRegion(UUID regionId, byte[] wkb);
+
+    @Query("""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM project_boundaries pb
+            JOIN boundaries b ON b.id = pb.boundary_id
+            WHERE pb.project_id = :projectId
+              AND NOT COALESCE((
+                  SELECT ST_Covers(ST_Union(r.geom::geometry), b.geom::geometry)
+                  FROM administrative_regions r
+                  JOIN region_users ru ON ru.region_id = r.id
+                  JOIN users u ON u.id = ru.user_id
+                  WHERE ru.user_id = :regionalAdminId
+                    AND ru.role IN ('REGION_AGENT', 'REGION_DIRECTOR')
+                    AND u.deleted_at IS NULL
+                    AND u.role IN ('REGION_AGENT', 'REGION_DIRECTOR', 'GLOBAL_ADMIN')
+                    AND ST_Intersects(r.geom, b.geom)
+              ), FALSE)
+        )
+    """)
+    boolean hasJurisdictionOverAllProjectBoundaries(@NonNull UUID regionalAdminId, @NonNull UUID projectId);
+
+    @Query("""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM project_boundaries pb
+            JOIN boundaries b ON b.id = pb.boundary_id
+            WHERE pb.project_id = :projectId
+              AND NOT COALESCE((
+                  SELECT ST_Covers(ST_Union(r.geom::geometry), b.geom::geometry)
+                  FROM administrative_regions r
+                  JOIN region_users ru ON ru.region_id = r.id
+                  JOIN users u ON u.id = ru.user_id
+                  WHERE ru.user_id = :regionalAdminId
+                    AND ru.role = 'REGION_DIRECTOR'
+                    AND u.deleted_at IS NULL
+                    AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+                    AND ST_Intersects(r.geom, b.geom)
+              ), FALSE)
+        )
+    """)
+    boolean hasDirectorJurisdictionOverAllProjectBoundaries(@NonNull UUID regionalAdminId, @NonNull UUID projectId);
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM organizations o
+            JOIN region_users ru ON ru.user_id = :actorUserId
+            JOIN users u ON u.id = ru.user_id
+            JOIN administrative_regions r ON r.id = ru.region_id
+            WHERE o.id = :organizationId
+              AND o.organization_type <> 'PERSONAL_WORKSPACE'
+              AND o.verification_status = 'VERIFIED'
+              AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
+              AND ru.role IN ('REGION_AGENT', 'REGION_DIRECTOR')
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_AGENT', 'REGION_DIRECTOR', 'GLOBAL_ADMIN')
+              AND (
+                  EXISTS (
+                      SELECT 1
+                      FROM organization_regions org_reg
+                      WHERE org_reg.organization_id = o.id
+                        AND org_reg.region_id = ru.region_id
+                  )
+                  OR EXISTS (
+                      SELECT 1
+                      FROM organization_locations ol
+                      JOIN locations l ON l.id = ol.location_id
+                      WHERE ol.organization_id = o.id
+                        AND ST_Intersects(r.geom, l.geom)
+                  )
+              )
+        )
+    """)
+    boolean isEligibleReassignmentTargetForRegionalReviewer(@NonNull UUID actorUserId, @NonNull UUID organizationId);
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM organizations o
+            JOIN region_users ru ON ru.user_id = :actorUserId
+            JOIN users u ON u.id = ru.user_id
+            JOIN organization_regions org_reg ON org_reg.organization_id = o.id
+                AND org_reg.region_id = ru.region_id
+            WHERE o.id = :organizationId
+              AND o.organization_type <> 'PERSONAL_WORKSPACE'
+              AND o.verification_status = 'VERIFIED'
+              AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
+              AND ru.role = 'REGION_DIRECTOR'
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+        )
+    """)
+    boolean isEligibleReassignmentTargetForRegionDirector(@NonNull UUID actorUserId, @NonNull UUID organizationId);
 }
