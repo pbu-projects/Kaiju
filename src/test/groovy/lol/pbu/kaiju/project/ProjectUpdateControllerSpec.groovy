@@ -10,12 +10,16 @@ import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.location.LocationRepository
 import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
 import lol.pbu.kaiju.shared.Coordinates
+import lol.pbu.kaiju.user.User
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
@@ -50,6 +54,20 @@ class ProjectUpdateControllerSpec extends BaseControllerSpec {
                                 new Coordinates(-104.0, 39.0),
                                 new Coordinates(-104.0, 40.0),
                                 new Coordinates(-105.0, 39.0)
+                        ]
+                )
+        ]
+    }
+
+    private List<ProjectBoundaryRequest> denverBoundaries(String name = "Denver Boundary") {
+        [
+                new ProjectBoundaryRequest(
+                        name,
+                        [
+                                new Coordinates(-105.0, 39.65),
+                                new Coordinates(-104.8, 39.65),
+                                new Coordinates(-104.8, 39.75),
+                                new Coordinates(-105.0, 39.65)
                         ]
                 )
         ]
@@ -513,7 +531,7 @@ class ProjectUpdateControllerSpec extends BaseControllerSpec {
                 "Updated description with at least twenty characters.",
                 STANDARD,
                 null,
-                defaultBoundaries()
+                denverBoundaries()
         )
 
         when: "updating via HTTP PUT"
@@ -1292,5 +1310,297 @@ class ProjectUpdateControllerSpec extends BaseControllerSpec {
             dbProject.boundaries().size() == 1
             dbProject.boundaries()[0].id() == updated.boundaries()[0].id()
         }
+    }
+
+    @Unroll
+    def "UPDATE | org[#orgState] + mutation[#mutationKind] -> results in #expectedStatus"() {
+        given: "a Denver region, organization in state #orgState, org manager, and ACTIVE physical project"
+        Coordinate[] denverCoords = [
+                new Coordinate(-105.1099, 39.7891),
+                new Coordinate(-104.7432, 39.7912),
+                new Coordinate(-104.7528, 39.6158),
+                new Coordinate(-105.0536, 39.6137),
+                new Coordinate(-105.1099, 39.7891)
+        ]
+        def region = dataBuilder.region()
+                .withName("Journey1 Matrix Region ${UUID.randomUUID().toString().take(5)}")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon(denverCoords))
+                .persist()
+        def orgBuilder = dataBuilder.organization()
+                .withName("Journey1 Matrix Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+        switch (orgState) {
+            case "VERIFIED" -> orgBuilder.verified()
+            case "UNVERIFIED" -> orgBuilder.unverified()
+            case "PENDING_REVIEW" -> orgBuilder.withVerificationStatus(VerificationStatus.PENDING_REVIEW)
+            case "SUSPENDED" -> orgBuilder.withVerificationStatus(VerificationStatus.SUSPENDED)
+            case "REVOKED" -> orgBuilder.withVerificationStatus(VerificationStatus.REVOKED)
+            case "EXPIRED" -> orgBuilder.verified().withVerificationExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).minusHours(1))
+        }
+        def org = orgBuilder.persist()
+        dataBuilder.linkOrganizationToRegion(org, region)
+        User manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, org).persist()
+
+        def initialLoc = dataBuilder.location()
+                .withName("Matrix Initial Loc")
+                .withAddressLine("1600 Stout St")
+                .withCity("Denver")
+                .withStateProvince("CO")
+                .withPostalCode("80202")
+                .withCountryCode("US")
+                .atPoint(-104.9903, 39.7392)
+                .persist()
+        def initialBoundary = dataBuilder.boundary()
+                .withName("Matrix Initial Bnd")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-105.00, 39.65),
+                        new Coordinate(-104.85, 39.65),
+                        new Coordinate(-104.85, 39.75),
+                        new Coordinate(-105.00, 39.75),
+                        new Coordinate(-105.00, 39.65)
+                ] as Coordinate[]))
+                .persist()
+        def saved = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Matrix Active Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .atLocation(initialLoc)
+                .withBoundary(initialBoundary)
+                .persist()
+
+        def sameLocReq = new ProjectLocationRequest("Matrix Initial Loc", "1600 Stout St", "Denver", "CO", "80202", "US", -104.9903d, 39.7392d)
+        def movedLocReq = new ProjectLocationRequest("Matrix Moved Loc", "1700 Lincoln St", "Denver", "CO", "80203", "US", -104.9850d, 39.7435d)
+        def sameBndReq = new ProjectBoundaryRequest("Matrix Initial Bnd", [
+                new Coordinates(-105.00d, 39.65d),
+                new Coordinates(-104.85d, 39.65d),
+                new Coordinates(-104.85d, 39.75d),
+                new Coordinates(-105.00d, 39.75d),
+                new Coordinates(-105.00d, 39.65d)
+        ])
+        def inRegionBndReq = new ProjectBoundaryRequest("Matrix Moved In-Region Bnd", [
+                new Coordinates(-104.95d, 39.66d),
+                new Coordinates(-104.80d, 39.66d),
+                new Coordinates(-104.80d, 39.76d),
+                new Coordinates(-104.95d, 39.76d),
+                new Coordinates(-104.95d, 39.66d)
+        ])
+        def partialBndReq = new ProjectBoundaryRequest("Matrix Partial Overhang Bnd", [
+                new Coordinates(-105.20d, 39.66d),
+                new Coordinates(-104.85d, 39.66d),
+                new Coordinates(-104.85d, 39.76d),
+                new Coordinates(-105.20d, 39.76d),
+                new Coordinates(-105.20d, 39.66d)
+        ])
+        def outsideBndReq = new ProjectBoundaryRequest("Matrix Outside Bnd", [
+                new Coordinates(-105.35d, 40.00d),
+                new Coordinates(-105.25d, 40.00d),
+                new Coordinates(-105.25d, 40.05d),
+                new Coordinates(-105.35d, 40.05d),
+                new Coordinates(-105.35d, 40.00d)
+        ])
+
+        List<ProjectLocationRequest> reqLocs = mutationKind == "MOVE_LOCATION_IN_REGION" ? [movedLocReq] : [sameLocReq]
+        List<ProjectBoundaryRequest> reqBnds = switch (mutationKind) {
+            case "MOVE_BOUNDARY_IN_REGION" -> [inRegionBndReq]
+            case "MOVE_BOUNDARY_PARTIAL_OVERHANG" -> [partialBndReq]
+            case "MOVE_BOUNDARY_OUTSIDE_REGION" -> [outsideBndReq]
+            default -> [sameBndReq]
+        }
+
+        when: "the org manager updates the ACTIVE project"
+        def updateReq = new UpdateProjectRequest(
+                org.id(),
+                null,
+                "Updated Matrix Title",
+                "Updated description with at least twenty characters.",
+                STANDARD,
+                reqLocs,
+                reqBnds
+        )
+        def response = client.exchange(
+                asStandardUser(HttpRequest.PUT("/projects/${saved.id()}", updateReq), manager.id().toString()),
+                Project
+        )
+        Project updated = response.body()
+        updated.locations()?.each { trackLocation(it.id()) }
+        updated.boundaries()?.each { trackBoundary(it.id()) }
+
+        then: "status in response and DB matches #expectedStatus"
+        Project dbRow = projectRepository.findById(saved.id()).orElse(null)
+        verifyAll {
+            response.status == HttpStatus.OK
+            updated.status() == expectedStatus
+            dbRow != null
+            dbRow.status() == expectedStatus
+        }
+
+        where:
+        [orgState, mutationKind] << [
+                ["VERIFIED", "UNVERIFIED", "PENDING_REVIEW", "SUSPENDED", "REVOKED", "EXPIRED"],
+                [
+                        "MOVE_LOCATION_IN_REGION",
+                        "MOVE_BOUNDARY_IN_REGION",
+                        "MOVE_BOUNDARY_PARTIAL_OVERHANG",
+                        "MOVE_BOUNDARY_OUTSIDE_REGION",
+                        "TITLE_ONLY_UNCHANGED_SPATIAL"
+                ]
+        ].combinations()
+
+        expectedStatus = (mutationKind == "TITLE_ONLY_UNCHANGED_SPATIAL"
+                || (orgState == "VERIFIED" && mutationKind in ["MOVE_LOCATION_IN_REGION", "MOVE_BOUNDARY_IN_REGION"]))
+                ? ACTIVE
+                : PENDING
+    }
+
+    @Unroll
+    def "UPDATE | boundary expiry precision (#expiryLabel) and box-edge/multi-region/overlapping/virtual checks"() {
+        given: "two adjacent integer-box regions linked to a verified org with an org manager"
+        def regWest = dataBuilder.region()
+                .withName("Adjacent West ${UUID.randomUUID().toString().take(5)}")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-105.0, 39.0),
+                        new Coordinate(-104.0, 39.0),
+                        new Coordinate(-104.0, 40.0),
+                        new Coordinate(-105.0, 40.0),
+                        new Coordinate(-105.0, 39.0)
+                ] as Coordinate[]))
+                .persist()
+        def regEast = dataBuilder.region()
+                .withName("Adjacent East ${UUID.randomUUID().toString().take(5)}")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-104.0, 39.0),
+                        new Coordinate(-103.0, 39.0),
+                        new Coordinate(-103.0, 40.0),
+                        new Coordinate(-104.0, 40.0),
+                        new Coordinate(-104.0, 39.0)
+                ] as Coordinate[]))
+                .persist()
+
+        OffsetDateTime expiresAt = switch (expiryLabel) {
+            case "1s past" -> OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(1)
+            case "1h future" -> OffsetDateTime.now(ZoneOffset.UTC).plusHours(1)
+            default -> null
+        }
+        def org = dataBuilder.organization()
+                .withName("Journey1 Edge Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .withVerificationExpiresAt(expiresAt)
+                .persist()
+        dataBuilder.linkOrganizationToRegion(org, regWest)
+        dataBuilder.linkOrganizationToRegion(org, regEast)
+        User manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, org).persist()
+
+        def loc = dataBuilder.location()
+                .withName("Box Site")
+                .withAddressLine("10 Box Rd")
+                .withCity("Denver")
+                .withStateProvince("CO")
+                .withPostalCode("80202")
+                .withCountryCode("US")
+                .atPoint(-104.5d, 39.5d)
+                .persist()
+        def savedBuilder = dataBuilder.project()
+                .forOrg(org)
+                .withTitle("Journey1 Edge Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+        if (!isVirtual) {
+            savedBuilder.atLocation(loc)
+        }
+        def saved = savedBuilder.persist()
+
+        List<ProjectLocationRequest> reqLocs = isVirtual
+                ? []
+                : [new ProjectLocationRequest("Box Site", "10 Box Rd", "Denver", "CO", "80202", "US", -104.5d, 39.5d)]
+
+        List<ProjectBoundaryRequest> reqBnds = switch (boundaryCase) {
+            case "exact box edge" -> [
+                    new ProjectBoundaryRequest("Exact Box", [
+                            new Coordinates(-105.0d, 39.0d),
+                            new Coordinates(-104.0d, 39.0d),
+                            new Coordinates(-104.0d, 40.0d),
+                            new Coordinates(-105.0d, 40.0d),
+                            new Coordinates(-105.0d, 39.0d)
+                    ])
+            ]
+            case "spanning overlapping boundaries" -> [
+                    new ProjectBoundaryRequest("Span West-East", [
+                            new Coordinates(-104.5d, 39.2d),
+                            new Coordinates(-103.5d, 39.2d),
+                            new Coordinates(-103.5d, 39.8d),
+                            new Coordinates(-104.5d, 39.8d),
+                            new Coordinates(-104.5d, 39.2d)
+                    ]),
+                    new ProjectBoundaryRequest("Overlapping Zone", [
+                            new Coordinates(-104.3d, 39.4d),
+                            new Coordinates(-103.7d, 39.4d),
+                            new Coordinates(-103.7d, 39.9d),
+                            new Coordinates(-104.3d, 39.9d),
+                            new Coordinates(-104.3d, 39.4d)
+                    ])
+            ]
+            case "second boundary outside" -> [
+                    new ProjectBoundaryRequest("First Inside", [
+                            new Coordinates(-104.8d, 39.2d),
+                            new Coordinates(-104.2d, 39.2d),
+                            new Coordinates(-104.2d, 39.8d),
+                            new Coordinates(-104.8d, 39.8d),
+                            new Coordinates(-104.8d, 39.2d)
+                    ]),
+                    new ProjectBoundaryRequest("Second Outside", [
+                            new Coordinates(-106.0d, 41.0d),
+                            new Coordinates(-105.5d, 41.0d),
+                            new Coordinates(-105.5d, 41.5d),
+                            new Coordinates(-106.0d, 41.5d),
+                            new Coordinates(-106.0d, 41.0d)
+                    ])
+            ]
+            default -> [
+                    new ProjectBoundaryRequest("Inside Box", [
+                            new Coordinates(-104.8d, 39.2d),
+                            new Coordinates(-104.2d, 39.2d),
+                            new Coordinates(-104.2d, 39.8d),
+                            new Coordinates(-104.8d, 39.8d),
+                            new Coordinates(-104.8d, 39.2d)
+                    ])
+            ]
+        }
+
+        when: "updating the ACTIVE project boundary"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.PUT("/projects/${saved.id()}", new UpdateProjectRequest(
+                        org.id(),
+                        null,
+                        "Edge Updated Title",
+                        "Updated description with at least twenty characters.",
+                        STANDARD,
+                        reqLocs,
+                        reqBnds
+                )), manager.id().toString()),
+                Project
+        )
+        Project updated = response.body()
+        updated.boundaries()?.each { trackBoundary(it.id()) }
+
+        then: "resulting status matches #expectedStatus"
+        verifyAll(updated) {
+            status() == expectedStatus
+            projectRepository.findById(saved.id()).orElseThrow().status() == expectedStatus
+        }
+
+        where:
+        expiryLabel | isVirtual | boundaryCase                        || expectedStatus
+        "1s past"   | false     | "inside"                            || PENDING
+        "1h future" | false     | "inside"                            || ACTIVE
+        "none"      | false     | "exact box edge"                    || ACTIVE
+        "none"      | false     | "spanning overlapping boundaries"   || ACTIVE
+        "none"      | false     | "second boundary outside"           || PENDING
+        "none"      | true      | "inside"                            || PENDING
     }
 }

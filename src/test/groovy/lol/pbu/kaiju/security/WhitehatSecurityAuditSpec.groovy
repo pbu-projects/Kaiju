@@ -14,10 +14,14 @@ import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.organization.OrganizationRepository
 import lol.pbu.kaiju.organization.VerificationStatus
 import lol.pbu.kaiju.project.Project
+import lol.pbu.kaiju.project.ProjectBoundaryRequest
+import lol.pbu.kaiju.project.ProjectLocationRequest
 import lol.pbu.kaiju.project.ProjectRepository
 import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.project.UpdateProjectRequest
 import lol.pbu.kaiju.region.RegionUserRole
+import lol.pbu.kaiju.shared.Coordinates
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.PrecisionModel
@@ -242,5 +246,101 @@ class WhitehatSecurityAuditSpec extends BaseControllerSpec {
             !permissionQueryRepository.isOrgVerified(expiredOrg.id())
             !(searchRes.body().content as List).any { it.id == expiredOrg.id().toString() }
         }
+    }
+
+    def "expired organization manager cannot keep ACTIVE status when updating boundary"() {
+        given: "Denver region, expired verified org linked to Denver, org manager, and ACTIVE project"
+        def denverReg = dataBuilder.region()
+                .withName("Whitehat Expiry Reg ${UUID.randomUUID().toString().take(5)}")
+                .withGeometry(geometryFactory.createPolygon([
+                        new Coordinate(-105.1, 39.6),
+                        new Coordinate(-104.7, 39.6),
+                        new Coordinate(-104.7, 39.8),
+                        new Coordinate(-105.1, 39.8),
+                        new Coordinate(-105.1, 39.6)
+                ] as Coordinate[]))
+                .persist()
+        def expiredOrg = dataBuilder.organization()
+                .withName("Whitehat Expired Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .withVerificationExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).minusHours(1))
+                .persist()
+        dataBuilder.linkOrganizationToRegion(expiredOrg, denverReg)
+        def manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, expiredOrg).persist()
+        def loc = dataBuilder.location().withName("WH Loc").withAddress("1 Main", "Denver", "CO", "80202", "US").atPoint(-104.9, 39.7).persist()
+        def project = dataBuilder.project()
+                .forOrg(expiredOrg)
+                .atLocation(loc)
+                .withTitle("Expired Active Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(ProjectType.STANDARD)
+                .withStatus(ProjectStatus.ACTIVE)
+                .persist()
+
+        when: "manager updates the project boundary inside Denver"
+        def resp = client.exchange(
+                asStandardUser(HttpRequest.PUT(
+                        "/projects/${project.id()}",
+                        new UpdateProjectRequest(
+                                expiredOrg.id(),
+                                null,
+                                "Expired Boundary Update",
+                                "Description with at least twenty characters here.",
+                                ProjectType.STANDARD,
+                                [new ProjectLocationRequest("WH Loc", "1 Main", "Denver", "CO", "80202", "US", -104.9d, 39.7d)],
+                                [new ProjectBoundaryRequest("WH Bnd", [
+                                        new Coordinates(-105.0d, 39.65d),
+                                        new Coordinates(-104.8d, 39.65d),
+                                        new Coordinates(-104.8d, 39.75d),
+                                        new Coordinates(-105.0d, 39.65d)
+                                ])]
+                        )
+                ), manager.id().toString()),
+                Project
+        )
+        resp.body().boundaries()?.each { trackBoundary(it.id()) }
+
+        then: "ACTIVE status is demoted to PENDING"
+        verifyAll(resp.body()) {
+            status() == ProjectStatus.PENDING
+            projectRepository.findById(project.id()).orElseThrow().status() == ProjectStatus.PENDING
+        }
+    }
+
+    @Unroll
+    def "attacker cannot smuggle #badStatus initial status on POST /projects"() {
+        given: "a verified org and org manager"
+        def org = dataBuilder.organization().withName("Smuggle Org ${UUID.randomUUID().toString().take(5)}").asPublic().verified().persist()
+        def manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, org).persist()
+
+        when: "org manager submits #badStatus on create"
+        client.exchange(
+                asStandardUser(HttpRequest.POST("/projects", [
+                        organizationId: org.id(),
+                        title         : "Smuggled Status ${badStatus}".toString(),
+                        description   : "Description with at least twenty characters here.",
+                        projectType   : ProjectType.STANDARD.name(),
+                        status        : badStatus.name(),
+                        boundaries    : [[
+                                name       : "Area",
+                                coordinates: [
+                                        [longitude: -105.0, latitude: 39.65],
+                                        [longitude: -104.8, latitude: 39.65],
+                                        [longitude: -104.8, latitude: 39.75]
+                                ]
+                        ]]
+                ]), manager.id().toString()),
+                Project
+        )
+
+        then: "400 Bad Request is thrown"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        badStatus << [ProjectStatus.PENDING_UPDATE, ProjectStatus.FLAGGED, ProjectStatus.REJECTED]
     }
 }

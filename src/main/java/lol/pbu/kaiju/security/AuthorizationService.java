@@ -4,6 +4,7 @@ import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.boundary.Boundary;
 import lol.pbu.kaiju.boundary.BoundaryRepository;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.location.LocationRepository;
@@ -27,8 +28,10 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+import static io.micronaut.http.HttpStatus.BAD_REQUEST;
 import static io.micronaut.http.HttpStatus.FORBIDDEN;
 import static io.micronaut.http.HttpStatus.NOT_FOUND;
 import static io.micronaut.http.HttpStatus.UNAUTHORIZED;
@@ -38,6 +41,12 @@ import static lol.pbu.kaiju.project.ProjectStatus.PENDING;
 @Singleton
 @Transactional(readOnly = true)
 public class AuthorizationService {
+
+    public static final Set<ProjectStatus> ALLOWED_INITIAL_STATUSES = Set.of(
+            ProjectStatus.DRAFT,
+            ProjectStatus.PENDING,
+            ProjectStatus.ACTIVE
+    );
 
     private static final String ACTOR_NOT_FOUND = "Actor user not found";
     private static final String OUTSIDE_LOCATION_REGION_ERROR =
@@ -128,16 +137,27 @@ public class AuthorizationService {
         return evaluateProjectCreationByUser(user, project, requireCreationAuthority(user, project));
     }
 
+    public void validateInitialStatus(@Nullable ProjectStatus status) {
+        if (status != null && !ALLOWED_INITIAL_STATUSES.contains(status)) {
+            throw new HttpStatusException(BAD_REQUEST, "Initial project status must be DRAFT, PENDING, or ACTIVE");
+        }
+    }
+
+    public boolean isOrgVerified(@NonNull UUID organizationId) {
+        return queryRepository.isOrgVerified(organizationId);
+    }
+
     @NonNull
     public ProjectStatus evaluateProjectCreationByUser(
             @NonNull User user,
             @NonNull Project project,
             @NonNull CreationAuthority auth
     ) {
+        validateInitialStatus(project.status());
         UUID userId = user.id();
         UUID organizationId = project.organization() != null ? project.organization().id() : null;
 
-        if (project.status() == ProjectStatus.DRAFT) {
+        if (project.status() == null || project.status() == ProjectStatus.DRAFT) {
             return ProjectStatus.DRAFT;
         }
 
@@ -163,23 +183,33 @@ public class AuthorizationService {
     }
 
     private boolean isInAssignedRegion(Project project, UUID userId, boolean hasLocations) {
+        boolean baseInRegion;
         if (hasLocations) {
-            return areAllLocationsInAssignedRegion(project, userId);
+            baseInRegion = areAllLocationsInAssignedRegion(project, userId);
+        } else {
+            baseInRegion = project.managingRegion() != null
+                    && project.managingRegion().id() != null
+                    && queryRepository.isUserInRegion(userId, project.managingRegion().id());
         }
-        return project.managingRegion() != null
-                && project.managingRegion().id() != null
-                && queryRepository.isUserInRegion(userId, project.managingRegion().id());
+        return baseInRegion && (!hasBoundaries(project) || areAllBoundariesInAssignedRegion(project, userId, false));
     }
 
     private boolean isVerifiedOrgManagerInRegion(UUID userId, UUID organizationId, Project project) {
         return queryRepository.isOrgVerified(organizationId)
                 && queryRepository.isOrgManager(userId, organizationId)
-                && areAllLocationsInOrgRegion(project, organizationId);
+                && areAllLocationsInOrgRegion(project, organizationId)
+                && (!hasBoundaries(project) || areAllBoundariesInOrgRegion(project, organizationId));
     }
 
     public boolean areAllLocationsInOrgRegion(@NonNull Project project, @NonNull UUID organizationId) {
         return buildMultiPointWkb(project)
                 .map(wkb -> queryRepository.areAllPointsInOrgRegion(organizationId, wkb))
+                .orElse(false);
+    }
+
+    public boolean areAllBoundariesInOrgRegion(@NonNull Project project, @NonNull UUID organizationId) {
+        return buildMultiPolygonWkb(project)
+                .map(wkb -> queryRepository.areAllBoundariesInOrgRegion(organizationId, wkb))
                 .orElse(false);
     }
 
@@ -189,10 +219,28 @@ public class AuthorizationService {
                 .orElse(false);
     }
 
+    private boolean areAllBoundariesInAssignedRegion(@NonNull Project project, @NonNull UUID userId, boolean directorOnly) {
+        return buildMultiPolygonWkb(project)
+                .map(wkb -> directorOnly
+                        ? queryRepository.areAllBoundariesInDirectorAssignedRegion(userId, wkb)
+                        : queryRepository.areAllBoundariesInAgentAssignedRegion(userId, wkb))
+                .orElse(false);
+    }
+
     public boolean areAllLocationsInRegion(@NonNull Project project, @NonNull UUID regionId) {
         return buildMultiPointWkb(project)
                 .map(wkb -> queryRepository.areAllPointsInRegion(regionId, wkb))
                 .orElse(false);
+    }
+
+    public boolean areAllBoundariesInRegion(@NonNull Project project, @NonNull UUID regionId) {
+        return buildMultiPolygonWkb(project)
+                .map(wkb -> queryRepository.areAllBoundariesInRegion(regionId, wkb))
+                .orElse(false);
+    }
+
+    private boolean hasBoundaries(@NonNull Project project) {
+        return project.boundaries() != null && !project.boundaries().isEmpty();
     }
 
     private Optional<byte[]> buildMultiPointWkb(@NonNull Project project) {
@@ -203,6 +251,18 @@ public class AuthorizationService {
         return spatialMappingService.buildMultiPointWkb(
                 locations.stream()
                         .map(loc -> loc != null ? loc.geom() : null)
+                        .toList()
+        );
+    }
+
+    private Optional<byte[]> buildMultiPolygonWkb(@NonNull Project project) {
+        List<Boundary> boundaries = project.boundaries();
+        if (boundaries == null || boundaries.isEmpty()) {
+            return Optional.empty();
+        }
+        return spatialMappingService.buildMultiPolygonWkb(
+                boundaries.stream()
+                        .map(boundary -> boundary != null ? boundary.geom() : null)
                         .toList()
         );
     }
@@ -267,9 +327,11 @@ public class AuthorizationService {
     private boolean hasProjectJurisdiction(User user, UUID projectId, long locationCount) {
         if (locationCount == 0) {
             return user.role().hasPermission(Permission.REGION_MANAGE)
-                    && queryRepository.isVirtualProjectInDirectorJurisdiction(user.id(), projectId);
+                    && queryRepository.isVirtualProjectInDirectorJurisdiction(user.id(), projectId)
+                    && queryRepository.hasDirectorJurisdictionOverAllProjectBoundaries(user.id(), projectId);
         }
-        return queryRepository.hasJurisdictionOverAllProjectLocations(user.id(), projectId);
+        return queryRepository.hasJurisdictionOverAllProjectLocations(user.id(), projectId)
+                && queryRepository.hasJurisdictionOverAllProjectBoundaries(user.id(), projectId);
     }
 
     /**
@@ -277,13 +339,40 @@ public class AuthorizationService {
      * and does not clear locations unless they hold director-level virtual-project authority.
      */
     public void authorizeProjectLocationUpdate(@NonNull User actor, @NonNull Project candidate) {
+        UUID orgId = candidate.organization() != null ? candidate.organization().id() : null;
+        authorizeProjectSpatialUpdate(actor, orgId, false, candidate, true, false);
+    }
+
+    /**
+     * Checks that spatial updates (locations or boundaries) stay within the actor's assigned region.
+     * Org managers cannot use their org exemption when reassigning a project across organizations.
+     */
+    public void authorizeProjectSpatialUpdate(
+            @NonNull User actor,
+            @Nullable UUID existingOrgId,
+            boolean reassigned,
+            @NonNull Project candidate,
+            boolean locationsSubmitted,
+            boolean boundariesSubmitted
+    ) {
         if (actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
             return;
         }
-        UUID effectiveOrgId = candidate.organization() != null ? candidate.organization().id() : null;
-        if (effectiveOrgId != null && queryRepository.isOrgManager(actor.id(), effectiveOrgId)) {
+        if (!reassigned && existingOrgId != null && queryRepository.isOrgManager(actor.id(), existingOrgId)) {
             return;
         }
+        if (locationsSubmitted) {
+            authorizeLocationsSpatialUpdate(actor, candidate);
+        }
+        boolean isVirtual = candidate.locations() == null || candidate.locations().isEmpty();
+        if ((boundariesSubmitted || (locationsSubmitted && isVirtual))
+                && hasBoundaries(candidate)
+                && !areAllBoundariesInAssignedRegion(candidate, actor.id(), isVirtual)) {
+            throw new HttpStatusException(FORBIDDEN, "You do not have geographic jurisdiction over the updated project boundaries");
+        }
+    }
+
+    private void authorizeLocationsSpatialUpdate(User actor, Project candidate) {
         List<Location> updatedLocations = candidate.locations();
         if (updatedLocations == null || updatedLocations.isEmpty()) {
             if (!hasVirtualProjectJurisdiction(actor, candidate)) {
@@ -328,10 +417,42 @@ public class AuthorizationService {
         return hasProjectJurisdiction(user, project.id());
     }
 
+    public boolean canReassignProject(
+            @NonNull UUID userId,
+            @NonNull Project project,
+            @NonNull UUID targetOrganizationId
+    ) {
+        return canReassignProject(requireActor(userId), project, targetOrganizationId);
+    }
+
+    public boolean canReassignProject(
+            @NonNull User user,
+            @NonNull Project project,
+            @NonNull UUID targetOrganizationId
+    ) {
+        if (!user.role().hasPermission(Permission.PROJECT_REASSIGN)) {
+            return false;
+        }
+        if (user.role().hasPermission(Permission.SYSTEM_ADMIN)) {
+            return true;
+        }
+        if (project.id() == null) {
+            return false;
+        }
+        long locationCount = queryRepository.countProjectLocations(project.id());
+        if (!hasProjectJurisdiction(user, project.id(), locationCount)) {
+            return false;
+        }
+        return locationCount == 0
+                ? queryRepository.isEligibleReassignmentTargetForRegionDirector(user.id(), targetOrganizationId)
+                : queryRepository.isEligibleReassignmentTargetForRegionalReviewer(user.id(), targetOrganizationId);
+    }
+
     /**
-     * Enforces that a regional administrator (or global admin) has jurisdiction to approve or reject a project.
-     * For projects with locations, verifies that admin's region intersects ALL project locations.
-     * For virtual projects (zero locations), permits REGION_DIRECTOR whose region contains the org/managing region.
+     * Checks that a regional admin (or global admin) has authority over the area to approve or reject a project.
+     * For physical projects, all project locations and boundaries must sit inside the admin's assigned regions.
+     * For virtual projects (no locations), only a region director whose region covers the project's organization
+     * or managing region and all project boundaries can approve or reject.
      */
     @NonNull
     public User authorizeRegionalAdminApproval(@NonNull UUID regionalAdminId, @NonNull UUID projectId) {
@@ -348,13 +469,15 @@ public class AuthorizationService {
             if (!actor.role().hasPermission(Permission.REGION_MANAGE)) {
                 throw new HttpStatusException(FORBIDDEN, "Region Agents do not have jurisdiction to approve virtual projects.");
             }
-            if (queryRepository.isVirtualProjectInDirectorJurisdiction(regionalAdminId, projectId)) {
+            if (queryRepository.isVirtualProjectInDirectorJurisdiction(regionalAdminId, projectId)
+                    && queryRepository.hasDirectorJurisdictionOverAllProjectBoundaries(regionalAdminId, projectId)) {
                 return actor;
             }
             throw new HttpStatusException(FORBIDDEN, "You do not have geographic jurisdiction to approve this virtual project.");
         }
 
-        boolean hasJurisdiction = queryRepository.hasJurisdictionOverAllProjectLocations(regionalAdminId, projectId);
+        boolean hasJurisdiction = queryRepository.hasJurisdictionOverAllProjectLocations(regionalAdminId, projectId)
+                && queryRepository.hasJurisdictionOverAllProjectBoundaries(regionalAdminId, projectId);
         if (!hasJurisdiction) {
             throw new HttpStatusException(FORBIDDEN, "You do not have geographic jurisdiction to approve this project.");
         }

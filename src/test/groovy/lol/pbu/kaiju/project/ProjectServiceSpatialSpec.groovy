@@ -258,8 +258,9 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         AdministrativeRegionRepository mockRegionRepo = Mock(AdministrativeRegionRepository)
         OrganizationRepository mockOrgRepo = Mock(OrganizationRepository)
         UserRepository mockUserRepo = Mock(UserRepository)
+        PermissionQueryRepository mockQueryRepo = Mock(PermissionQueryRepository)
         AuthorizationService unitAuth = new AuthorizationService(
-                Mock(PermissionQueryRepository),
+                mockQueryRepo,
                 mockUserRepo,
                 Mock(LocationRepository),
                 Mock(BoundaryRepository),
@@ -306,7 +307,13 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
         AdministrativeRegion region = new AdministrativeRegion(regionId, "Mock Region", null, null)
         Location existingLoc = new Location(UUID.randomUUID(), "Loc", "123 St", "Denver", "CO", "80202", "US", null, "America/Denver")
-        Boundary existingBnd = new Boundary(UUID.randomUUID(), "Bnd", null)
+        Coordinate[] mockPolyCoords = [
+                new Coordinate(-105.0, 39.65),
+                new Coordinate(-104.8, 39.65),
+                new Coordinate(-104.8, 39.75),
+                new Coordinate(-105.0, 39.65)
+        ]
+        Boundary existingBnd = new Boundary(UUID.randomUUID(), "Bnd", dataBuilder.geometryFactory.createPolygon(mockPolyCoords))
 
         Project activeNoOrg = new Project(
                 projectId,
@@ -326,6 +333,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         mockUserRepo.findById(actorId) >> Optional.of(admin)
         mockProjectRepo.findById(projectId) >> Optional.of(activeNoOrg)
         mockProjectRepo.update(_ as Project) >> { Project p -> p }
+        mockQueryRepo.areAllBoundariesInRegion(regionId, _ as byte[]) >> true
 
         [
                 unitService         : unitService,
@@ -928,5 +936,171 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         then: "PostgreSQL rejects the duplicate untitled row with SQLState 23505"
         SQLException ex = thrown()
         ex.SQLState == "23505"
+    }
+
+    def "ProjectService | updateProject preserves boundaries on null and clears them on empty list"() {
+        given: "a verified org, org manager, region, location, and ACTIVE project with one in-region boundary"
+        def ctx = createEdgeProjectContext()
+        def verifiedOrg = dataBuilder.organization().withName("Direct Boundary Org").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(verifiedOrg, ctx.region)
+        def manager = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgManager(manager, verifiedOrg).persist()
+        Coordinate[] insideCoords = [
+                new Coordinate(-105.0, 39.65),
+                new Coordinate(-104.8, 39.65),
+                new Coordinate(-104.8, 39.75),
+                new Coordinate(-105.0, 39.65)
+        ]
+        Boundary bnd = Boundary.forCreation("Direct Bnd", dataBuilder.geometryFactory.createPolygon(insideCoords))
+        Project created = track(projectService.createProject(
+                Project.forCreation(
+                        verifiedOrg,
+                        null,
+                        "Direct Boundary Project ${UUID.randomUUID().toString().take(6)}",
+                        "Description with at least twenty characters here.",
+                        ProjectType.STANDARD,
+                        ProjectStatus.ACTIVE,
+                        [ctx.loc],
+                        [bnd]
+                ),
+                manager.id()
+        ))
+        UUID initialBoundaryId = created.boundaries()[0].id()
+
+        when: "updating with boundaries = null"
+        Project preserved = projectService.updateProject(
+                created.id(),
+                Project.forUpdate(created.id(), verifiedOrg, null, "Preserved Bnd Title", "Description with at least twenty characters here.", ProjectType.STANDARD, [ctx.loc], null),
+                ctx.admin.id()
+        )
+
+        then: "existing boundary is preserved and status stays ACTIVE"
+        verifyAll(preserved) {
+            status() == ProjectStatus.ACTIVE
+            boundaries().size() == 1
+            boundaries()[0].id() == initialBoundaryId
+        }
+
+        when: "updating with boundaries = []"
+        Project cleared = projectService.updateProject(
+                created.id(),
+                Project.forUpdate(created.id(), verifiedOrg, null, "Cleared Bnd Title", "Description with at least twenty characters here.", ProjectType.STANDARD, [ctx.loc], []),
+                ctx.admin.id()
+        )
+
+        then: "boundaries are cleared and status stays ACTIVE because locations are in region"
+        verifyAll(cleared) {
+            status() == ProjectStatus.ACTIVE
+            boundaries().isEmpty()
+        }
+    }
+
+    @Unroll
+    def "ProjectService | updateProject rejects null target org ID with #expectedStatus for #actorLabel"() {
+        given: "an active physical project in Denver with regional and org actors"
+        def ctx = createEdgeProjectContext()
+        def actor = switch (actorLabel) {
+            case "GLOBAL_ADMIN" -> ctx.admin
+            case "REGION_DIRECTOR" -> {
+                def d = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+                dataBuilder.regionUser().asRegionDirector(d, ctx.region).persist()
+                yield d
+            }
+            case "REGION_AGENT" -> {
+                def a = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+                dataBuilder.regionUser().asRegionAgent(a, ctx.region).persist()
+                yield a
+            }
+            default -> {
+                def m = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgManager(m, ctx.org).persist()
+                yield m
+            }
+        }
+        Project saved = track(projectService.createProject(
+                Project.forCreation(ctx.org, null, "Null Org ID Target ${UUID.randomUUID().toString().take(6)}", "Description with at least twenty characters here.", ProjectType.STANDARD, ProjectStatus.DRAFT, [ctx.loc], []),
+                ctx.admin.id()
+        ))
+
+        when: "updating with a new Organization whose ID is null"
+        Organization nullIdOrg = new Organization(null, "Missing Id", null, null, null, true, VerificationStatus.VERIFIED, null, [])
+        projectService.updateProject(
+                saved.id(),
+                Project.forUpdate(saved.id(), nullIdOrg, null, "Updated", "Description with at least twenty characters here.", ProjectType.STANDARD, [ctx.loc], []),
+                actor.id()
+        )
+
+        then: "expected HTTP status is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == expectedStatus
+
+        where:
+        actorLabel        || expectedStatus
+        "GLOBAL_ADMIN"    || HttpStatus.NOT_FOUND
+        "REGION_DIRECTOR" || HttpStatus.FORBIDDEN
+        "REGION_AGENT"    || HttpStatus.FORBIDDEN
+        "ORG_MANAGER"     || HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "ProjectService | DRAFT to #requestedStatus via updateProject enforces boundary jurisdiction (#boundaryScope)"() {
+        given: "a region, verified org in region, org manager, regional agent, and saved DRAFT project"
+        def ctx = createEdgeProjectContext()
+        def verifiedOrg = dataBuilder.organization().withName("DraftTrans Org ${UUID.randomUUID().toString().take(5)}").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(verifiedOrg, ctx.region)
+        User actor = actorRole == "ORG_MANAGER"
+                ? dataBuilder.user().asStandardUser().persist()
+                : dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        if (actorRole == "ORG_MANAGER") {
+            dataBuilder.organizationUser().asOrgManager(actor, verifiedOrg).persist()
+        } else {
+            dataBuilder.regionUser().asRegionAgent(actor, ctx.region).persist()
+        }
+        Project draft = track(projectService.createProject(
+                Project.forCreation(verifiedOrg, null, "Draft Transition", "Description with at least twenty characters here.", ProjectType.STANDARD, ProjectStatus.DRAFT, [ctx.loc], []),
+                ctx.admin.id()
+        ))
+
+        Coordinate[] bndCoords = boundaryScope == "IN_REGION"
+                ? [new Coordinate(-105.0, 39.65), new Coordinate(-104.8, 39.65), new Coordinate(-104.8, 39.75), new Coordinate(-105.0, 39.65)]
+                : [new Coordinate(-105.2, 39.65), new Coordinate(-104.8, 39.65), new Coordinate(-104.8, 39.75), new Coordinate(-105.2, 39.65)]
+        Boundary bnd = Boundary.forCreation("Transition Bnd", dataBuilder.geometryFactory.createPolygon(bndCoords))
+
+        when: "transitioning the DRAFT project to #requestedStatus"
+        Project updated = null
+        HttpStatus thrownStatus = null
+        try {
+            updated = projectService.updateProject(
+                    draft.id(),
+                    Project.forCreation(verifiedOrg, null, "Draft Transition", "Description with at least twenty characters here.", ProjectType.STANDARD, requestedStatus, [ctx.loc], [bnd]),
+                    actor.id()
+            )
+        } catch (HttpStatusException ex) {
+            thrownStatus = ex.status
+        }
+
+        then: "status or rejection matches expectations"
+        if (expectedStatus == null) {
+            verifyAll {
+                thrownStatus == HttpStatus.FORBIDDEN
+                updated == null
+            }
+        } else {
+            verifyAll {
+                thrownStatus == null
+                updated.status() == expectedStatus
+            }
+        }
+
+        where:
+        [actorRole, requestedStatus, boundaryScope] << [
+                ["ORG_MANAGER", "REGION_AGENT"],
+                [ProjectStatus.PENDING, ProjectStatus.ACTIVE],
+                ["IN_REGION", "OVERHANG"]
+        ].combinations()
+
+        expectedStatus = boundaryScope == "IN_REGION"
+                ? ProjectStatus.ACTIVE
+                : (actorRole == "ORG_MANAGER" ? ProjectStatus.PENDING : null)
     }
 }

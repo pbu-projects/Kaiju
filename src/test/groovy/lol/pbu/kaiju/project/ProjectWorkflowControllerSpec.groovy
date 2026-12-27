@@ -13,13 +13,20 @@ import lol.pbu.kaiju.audit.ProjectAuditLogRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.moderation.ModerationService
+import lol.pbu.kaiju.moderation.ModerationTier
 import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.organization.VerificationStatus
 import lol.pbu.kaiju.shared.Coordinates
+import lol.pbu.kaiju.user.User
+import lol.pbu.kaiju.user.UserRepository
+import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 import org.locationtech.jts.geom.Coordinate
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
@@ -43,6 +50,9 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
     ModerationService moderationService
 
     @Inject
+    UserRepository userRepository
+
+    @Inject
     ProjectAuditLogRepository projectAuditLogRepository
 
     @Shared
@@ -64,6 +74,27 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
                                 new Coordinates(-104.0, 39.0),
                                 new Coordinates(-104.0, 40.0),
                                 new Coordinates(-105.0, 39.0)
+                        ]
+                )
+        ]
+    }
+
+    private List<ProjectBoundaryRequest> boxBoundaries(
+            double minLon,
+            double minLat,
+            double maxLon,
+            double maxLat,
+            String name = "Region Boundary"
+    ) {
+        [
+                new ProjectBoundaryRequest(
+                        name,
+                        [
+                                new Coordinates(minLon, minLat),
+                                new Coordinates(maxLon, minLat),
+                                new Coordinates(maxLon, maxLat),
+                                new Coordinates(minLon, maxLat),
+                                new Coordinates(minLon, minLat)
                         ]
                 )
         ]
@@ -653,7 +684,16 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
                 .persist()
         def regId = region.id()
         def org = getRandomOrganization()
-        def request = createProjectRequest(org.id(), "Virtual Region Proj", "Description with at least twenty characters here.", STANDARD, DRAFT, regId)
+        def request = createProjectRequest(
+                org.id(),
+                "Virtual Region Proj",
+                "Description with at least twenty characters here.",
+                STANDARD,
+                DRAFT,
+                regId,
+                [],
+                boxBoundaries(-105.05, 39.72, -104.95, 39.78)
+        )
 
         when: "submitting virtual project with global admin via HTTP POST"
         def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", request)), Project)
@@ -685,12 +725,13 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
         def org = getRandomOrganization()
 
         def inLoc = new ProjectLocationRequest("In Loc", "123 St", "Denver", null, null, "US", -104.9, 39.7)
-        def createRequest = createProjectRequest(org.id(), "Initial Project", "Description with at least twenty characters here.", STANDARD, DRAFT, regId, [inLoc])
+        def inBounds = boxBoundaries(-105.05, 39.65, -104.75, 39.75)
+        def createRequest = createProjectRequest(org.id(), "Initial Project", "Description with at least twenty characters here.", STANDARD, DRAFT, regId, [inLoc], inBounds)
         Project saved = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", createRequest)), Project).body())
 
         when: "updating the project with locations outside the managing region without modifying managingRegion"
         def outLoc = new ProjectLocationRequest("Out Loc", "123 St", "Boulder", null, null, "US", -106.0, 41.0)
-        def updateRequest = updateProjectRequest(org.id(), "Initial Project", "Description with at least twenty characters here.", STANDARD, regId, [outLoc])
+        def updateRequest = updateProjectRequest(org.id(), "Initial Project", "Description with at least twenty characters here.", STANDARD, regId, [outLoc], inBounds)
         client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${saved.id()}", updateRequest)), Project)
 
         then: "a 400 Bad Request is thrown"
@@ -748,7 +789,7 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
         def orgId = org.id()
         dataBuilder.organizationUser().asOrgManager(TestPersonas.LAURA_LOCAL_MANAGER, org).persist()
 
-        def createRequest = createProjectRequest(orgId, "Project with Region B", "Description with at least twenty characters here.", STANDARD, DRAFT, regBId)
+        def createRequest = createProjectRequest(orgId, "Project with Region B", "Description with at least twenty characters here.", STANDARD, DRAFT, regBId, [], boxBoundaries(-104.75, 39.72, -104.65, 39.78))
         Project saved = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", createRequest)), Project).body())
 
         when: "the Org Manager attempts to unassign the managingRegion via HTTP PUT"
@@ -780,7 +821,7 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
         dataBuilder.linkOrganizationToRegion(org, region)
         dataBuilder.organizationUser().asOrgManager(TestPersonas.LAURA_LOCAL_MANAGER, org).persist()
 
-        def createRequest = createProjectRequest(orgId, "Project with Region", "Description with at least twenty characters here.", STANDARD, DRAFT, regId)
+        def createRequest = createProjectRequest(orgId, "Project with Region", "Description with at least twenty characters here.", STANDARD, DRAFT, regId, [], boxBoundaries(-105.05, 39.72, -104.95, 39.78))
         Project saved = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", createRequest)), Project).body())
 
         when: "the Org Manager updates the project setting managingRegion to null via HTTP PUT"
@@ -878,12 +919,13 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
 
         and: "an ACTIVE project in Org Alpha"
         def denverLoc = new ProjectLocationRequest("Denver Shared Loc", "16th St", "Denver", "CO", "80202", "US", -104.9, 39.7)
-        def createRequest = createProjectRequest(org1Id, "Active Alpha Shared Proj", "Description with at least twenty characters here.", STANDARD, ACTIVE, null, [denverLoc])
+        def denverBounds = boxBoundaries(-105.0, 39.65, -104.8, 39.75)
+        def createRequest = createProjectRequest(org1Id, "Active Alpha Shared Proj", "Description with at least twenty characters here.", STANDARD, ACTIVE, null, [denverLoc], denverBounds)
         Project saved = track(client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", createRequest)), Project).body())
         dataBuilder.updateProjectStatus(saved.id(), ACTIVE)
 
         when: "reassigning to Org Beta which also encloses the location via HTTP PUT"
-        def updateRequest = updateProjectRequest(org2Id, "Active Alpha Shared Proj", "Description with at least twenty characters here.", STANDARD, null, [denverLoc])
+        def updateRequest = updateProjectRequest(org2Id, "Active Alpha Shared Proj", "Description with at least twenty characters here.", STANDARD, null, [denverLoc], denverBounds)
         def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${saved.id()}", updateRequest)), Project)
         Project updated = response.body()
 
@@ -990,5 +1032,488 @@ class ProjectWorkflowControllerSpec extends BaseControllerSpec {
         "unaffiliated user" | "DELETE" | "soft-deleted" | HttpStatus.FORBIDDEN
         "owning manager"    | "PUT"    | "soft-deleted" | HttpStatus.NOT_FOUND
         "owning manager"    | "DELETE" | "soft-deleted" | HttpStatus.NOT_FOUND
+    }
+
+    private def persistReassignBoxRegion(String name, double minLon, double minLat, double maxLon, double maxLat) {
+        Coordinate[] coords = [
+                new Coordinate(minLon, minLat),
+                new Coordinate(maxLon, minLat),
+                new Coordinate(maxLon, maxLat),
+                new Coordinate(minLon, maxLat),
+                new Coordinate(minLon, minLat)
+        ]
+        return dataBuilder.region()
+                .withName(name)
+                .withGeometry(dataBuilder.geometryFactory.createPolygon(coords))
+                .persist()
+    }
+
+    private Organization persistTargetOrg(String caseName, def inRegion, def outRegion) {
+        String suffix = UUID.randomUUID().toString().take(5)
+        def builder = dataBuilder.organization().withName("Target ${caseName} ${suffix}")
+        switch (caseName) {
+            case "VERIFIED_PUBLIC_IN_REGION" -> builder.asPublic().verified()
+            case "VERIFIED_PRIVATE_IN_REGION" -> builder.asPrivate().verified()
+            case "VERIFIED_OUT_OF_REGION" -> builder.asPublic().verified()
+            case "UNVERIFIED_IN_REGION" -> builder.asPublic().unverified()
+            case "PENDING_REVIEW_IN_REGION" -> builder.asPublic().withVerificationStatus(VerificationStatus.PENDING_REVIEW)
+            case "EXPIRED_IN_REGION" -> builder.asPublic().verified().withVerificationExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).minusHours(1))
+            case "SUSPENDED_IN_REGION" -> builder.asPublic().withVerificationStatus(VerificationStatus.SUSPENDED)
+            case "REVOKED_IN_REGION" -> builder.asPublic().withVerificationStatus(VerificationStatus.REVOKED)
+            case "PERSONAL_WORKSPACE_IN_REGION" -> builder.asPersonalWorkspace().verified()
+        }
+        Organization org = builder.persist()
+        if (caseName == "VERIFIED_OUT_OF_REGION") {
+            dataBuilder.linkOrganizationToRegion(org, outRegion)
+        } else {
+            dataBuilder.linkOrganizationToRegion(org, inRegion)
+        }
+        return org
+    }
+
+    @Unroll
+    def "REASSIGN MATRIX | #actorRole reassigning #projectKind to #targetOrgCase returns #expectedHttp"() {
+        given: "two regions (in-region and out-of-region), source org, target org, actors, and project"
+        def inRegion = persistReassignBoxRegion("Reassign In ${UUID.randomUUID().toString().take(5)}", -105.1, 39.6, -104.7, 39.8)
+        def outRegion = persistReassignBoxRegion("Reassign Out ${UUID.randomUUID().toString().take(5)}", -105.5, 40.0, -105.15, 40.2)
+
+        def sourceOrg = dataBuilder.organization()
+                .withName("Reassign Source ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .persist()
+        dataBuilder.linkOrganizationToRegion(sourceOrg, projectKind == "PHYSICAL_OUT_OF_REGION" ? outRegion : inRegion)
+
+        User actor = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> dataBuilder.user().asAdmin().persist()
+            case "REGION_DIRECTOR" -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+                dataBuilder.regionUser().asRegionDirector(u, inRegion).persist()
+                yield u
+            }
+            case "REGION_AGENT" -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+                dataBuilder.regionUser().asRegionAgent(u, inRegion).persist()
+                yield u
+            }
+            case "ORG_MANAGER" -> {
+                def u = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgManager(u, sourceOrg).persist()
+                yield u
+            }
+            default -> dataBuilder.user().asStandardUser().persist()
+        }
+
+        UUID targetOrgId = targetOrgCase == "NON_EXISTENT"
+                ? UUID.randomUUID()
+                : persistTargetOrg(targetOrgCase, inRegion, outRegion).id()
+
+        def loc = projectKind == "PHYSICAL_OUT_OF_REGION"
+                ? dataBuilder.location().withName("Out Loc").withAddress("1 Main", "Boulder", "CO", "80302", "US").atPoint(-105.27d, 40.05d).persist()
+                : dataBuilder.location().withName("In Loc").withAddress("1 Main", "Denver", "CO", "80202", "US").atPoint(-104.9d, 39.7d).persist()
+        def bndCoords = projectKind == "PHYSICAL_OUT_OF_REGION"
+                ? [new Coordinate(-105.4, 40.02), new Coordinate(-105.2, 40.02), new Coordinate(-105.2, 40.15), new Coordinate(-105.4, 40.02)]
+                : [new Coordinate(-105.0, 39.65), new Coordinate(-104.8, 39.65), new Coordinate(-104.8, 39.75), new Coordinate(-105.0, 39.65)]
+        def bnd = dataBuilder.boundary()
+                .withName("Reassign Bnd")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon(bndCoords as Coordinate[]))
+                .persist()
+
+        def projBuilder = dataBuilder.project()
+                .forOrg(sourceOrg)
+                .withTitle("Reassign Matrix Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .withBoundary(bnd)
+        if (projectKind != "VIRTUAL_IN_REGION") {
+            projBuilder.atLocation(loc)
+        }
+        Project saved = projBuilder.persist()
+
+        List<ProjectLocationRequest> reqLocs = projectKind == "VIRTUAL_IN_REGION"
+                ? []
+                : [new ProjectLocationRequest(loc.name(), loc.addressLine(), loc.city(), loc.stateProvince(), loc.postalCode(), loc.countryCode(), loc.geom().x, loc.geom().y)]
+        List<ProjectBoundaryRequest> reqBnds = projectKind == "PHYSICAL_OUT_OF_REGION"
+                ? boxBoundaries(-105.4, 40.02, -105.2, 40.15)
+                : boxBoundaries(-105.0, 39.65, -104.8, 39.75)
+
+        def rawReq = HttpRequest.PUT(
+                "/projects/${saved.id()}",
+                updateProjectRequest(targetOrgId, "Reassigned Title", "Description with at least twenty characters here.", STANDARD, null, reqLocs, reqBnds)
+        )
+        def signedReq = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> asGlobalAdmin(rawReq, actor.id().toString())
+            case "REGION_DIRECTOR" -> asRegionDirector(rawReq, actor.id().toString())
+            case "REGION_AGENT" -> asRegionAgent(rawReq, actor.id().toString())
+            default -> asStandardUser(rawReq, actor.id().toString())
+        }
+
+        when: "reassignment is attempted via HTTP PUT"
+        HttpStatus actualStatus = HttpStatus.OK
+        Project updated = null
+        try {
+            def resp = client.exchange(signedReq, Project)
+            actualStatus = resp.status
+            updated = resp.body()
+            updated.locations()?.each { trackLocation(it.id()) }
+            updated.boundaries()?.each { trackBoundary(it.id()) }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "HTTP status and persisted organization/status match expectations"
+        Project dbProject = projectRepository.findById(saved.id()).orElseThrow()
+        if (expectedHttp == HttpStatus.OK) {
+            verifyAll {
+                actualStatus == HttpStatus.OK
+                updated.organization().id() == targetOrgId
+                dbProject.organization().id() == targetOrgId
+                updated.status() == expectedProjectStatus
+                dbProject.status() == expectedProjectStatus
+            }
+        } else {
+            verifyAll {
+                actualStatus == expectedHttp
+                dbProject.organization().id() == sourceOrg.id()
+                dbProject.status() == ACTIVE
+            }
+        }
+
+        where:
+        [actorRole, projectKind, targetOrgCase] << [
+                ["GLOBAL_ADMIN", "REGION_DIRECTOR", "REGION_AGENT", "ORG_MANAGER", "STANDARD_USER"],
+                ["PHYSICAL_IN_REGION", "VIRTUAL_IN_REGION", "PHYSICAL_OUT_OF_REGION"],
+                [
+                        "VERIFIED_PUBLIC_IN_REGION",
+                        "VERIFIED_PRIVATE_IN_REGION",
+                        "VERIFIED_OUT_OF_REGION",
+                        "UNVERIFIED_IN_REGION",
+                        "PENDING_REVIEW_IN_REGION",
+                        "EXPIRED_IN_REGION",
+                        "SUSPENDED_IN_REGION",
+                        "REVOKED_IN_REGION",
+                        "PERSONAL_WORKSPACE_IN_REGION",
+                        "NON_EXISTENT"
+                ]
+        ].combinations()
+
+        expectedHttp = computeExpectedReassignHttp(actorRole, projectKind, targetOrgCase)
+        expectedProjectStatus = computeExpectedReassignProjectStatus(projectKind, targetOrgCase)
+    }
+
+    private static HttpStatus computeExpectedReassignHttp(String actorRole, String projectKind, String targetOrgCase) {
+        if (actorRole == "GLOBAL_ADMIN") {
+            if (targetOrgCase == "NON_EXISTENT") {
+                return HttpStatus.NOT_FOUND
+            }
+            if (targetOrgCase in ["SUSPENDED_IN_REGION", "REVOKED_IN_REGION", "PERSONAL_WORKSPACE_IN_REGION"]) {
+                return HttpStatus.BAD_REQUEST
+            }
+            return HttpStatus.OK
+        }
+        if (actorRole in ["ORG_MANAGER", "STANDARD_USER"] || projectKind == "PHYSICAL_OUT_OF_REGION") {
+            return HttpStatus.FORBIDDEN
+        }
+        if (actorRole == "REGION_AGENT" && projectKind == "VIRTUAL_IN_REGION") {
+            return HttpStatus.FORBIDDEN
+        }
+        if (targetOrgCase in ["VERIFIED_PUBLIC_IN_REGION", "VERIFIED_PRIVATE_IN_REGION"]) {
+            return HttpStatus.OK
+        }
+        return HttpStatus.FORBIDDEN
+    }
+
+    private static ProjectStatus computeExpectedReassignProjectStatus(String projectKind, String targetOrgCase) {
+        if (projectKind == "VIRTUAL_IN_REGION") {
+            return PENDING
+        }
+        if (projectKind == "PHYSICAL_IN_REGION" && targetOrgCase in ["VERIFIED_PUBLIC_IN_REGION", "VERIFIED_PRIVATE_IN_REGION"]) {
+            return ACTIVE
+        }
+        if (projectKind == "PHYSICAL_OUT_OF_REGION" && targetOrgCase == "VERIFIED_OUT_OF_REGION") {
+            return ACTIVE
+        }
+        return PENDING
+    }
+
+    def "REASSIGN SECURITY | blocks combined reassign-and-move attack, stale downgraded user, and virtual org-location mismatch"() {
+        given: "Denver and Tokyo regions, orgA in Denver, orgB in Denver+Tokyo, and orgLocOnly linked only via organization_locations"
+        def denverReg = persistReassignBoxRegion("Combo Denver ${UUID.randomUUID().toString().take(5)}", -105.1, 39.6, -104.7, 39.8)
+        def tokyoReg = persistReassignBoxRegion("Combo Tokyo ${UUID.randomUUID().toString().take(5)}", 139.6, 35.6, 139.9, 35.8)
+
+        def orgA = dataBuilder.organization().withName("Combo Org A ${UUID.randomUUID().toString().take(5)}").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(orgA, denverReg)
+
+        def orgB = dataBuilder.organization().withName("Combo Org B ${UUID.randomUUID().toString().take(5)}").asPublic().verified().persist()
+        dataBuilder.linkOrganizationToRegion(orgB, denverReg)
+        dataBuilder.linkOrganizationToRegion(orgB, tokyoReg)
+
+        def orgLocOnly = dataBuilder.organization().withName("Virt LocOnly Org ${UUID.randomUUID().toString().take(5)}").asPublic().verified().persist()
+        def locInDenver = dataBuilder.location().withName("Org Loc Denver").withAddress("1 Main", "Denver", "CO", "80202", "US").atPoint(-104.9d, 39.7d).persist()
+        dataBuilder.linkOrganizationToLocation(orgLocOnly, locInDenver)
+
+        User comboAgent = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+        dataBuilder.regionUser().asRegionAgent(comboAgent, denverReg).persist()
+        dataBuilder.organizationUser().asOrgManager(comboAgent, orgB).persist()
+
+        User downgradedDirector = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        dataBuilder.regionUser().asRegionDirector(downgradedDirector, denverReg).persist()
+        userRepository.update(downgradedDirector.withRole(UserRole.REGION_AGENT))
+
+        User activeDirector = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+        dataBuilder.regionUser().asRegionDirector(activeDirector, denverReg).persist()
+
+        def physDenver = dataBuilder.project()
+                .forOrg(orgA)
+                .atLocation(locInDenver)
+                .withTitle("Denver Physical To Hijack")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(ACTIVE)
+                .persist()
+        def virtDenver = dataBuilder.project()
+                .forOrg(orgA)
+                .withTitle("Denver Virtual Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(PENDING)
+                .persist()
+
+        when: "Denver agent who also manages orgB tries to reassign orgA project to orgB and move it to Tokyo"
+        def tokyoLoc = [new ProjectLocationRequest("Tokyo Site", "1 Shibuya", "Tokyo", null, null, "JP", 139.7d, 35.7d)]
+        def tokyoBnd = boxBoundaries(139.65, 35.65, 139.85, 35.75)
+        client.exchange(
+                asRegionAgent(HttpRequest.PUT(
+                        "/projects/${physDenver.id()}",
+                        updateProjectRequest(orgB.id(), "Hijacked To Tokyo", "Description with at least twenty characters here.", STANDARD, null, tokyoLoc, tokyoBnd)
+                ), comboAgent.id().toString()),
+                Project
+        )
+
+        then: "403 Forbidden is thrown and project remains unchanged in orgA"
+        def comboEx = thrown(HttpClientResponseException)
+        verifyAll {
+            comboEx.status == HttpStatus.FORBIDDEN
+            projectRepository.findById(physDenver.id()).orElseThrow().organization().id() == orgA.id()
+        }
+
+        when: "downgraded director with stale REGION_DIRECTOR row in region_users tries to reassign virtual project"
+        client.exchange(
+                asRegionDirector(HttpRequest.PUT(
+                        "/projects/${virtDenver.id()}",
+                        updateProjectRequest(orgB.id(), "Stale Director Reassign", "Description with at least twenty characters here.", STANDARD, null, [], boxBoundaries(-105.0, 39.65, -104.8, 39.75))
+                ), downgradedDirector.id().toString()),
+                Project
+        )
+
+        then: "403 Forbidden is thrown and virtual project remains in orgA"
+        def staleEx = thrown(HttpClientResponseException)
+        verifyAll {
+            staleEx.status == HttpStatus.FORBIDDEN
+            projectRepository.findById(virtDenver.id()).orElseThrow().organization().id() == orgA.id()
+        }
+
+        when: "active director tries to reassign virtual project to org with only organization_locations in Denver"
+        client.exchange(
+                asRegionDirector(HttpRequest.PUT(
+                        "/projects/${virtDenver.id()}",
+                        updateProjectRequest(orgLocOnly.id(), "LocOnly Virtual Reassign", "Description with at least twenty characters here.", STANDARD, null, [], boxBoundaries(-105.0, 39.65, -104.8, 39.75))
+                ), activeDirector.id().toString()),
+                Project
+        )
+
+        then: "403 Forbidden is thrown and virtual project remains in orgA"
+        def virtEx = thrown(HttpClientResponseException)
+        verifyAll {
+            virtEx.status == HttpStatus.FORBIDDEN
+            projectRepository.findById(virtDenver.id()).orElseThrow().organization().id() == orgA.id()
+        }
+
+        when: "active director reassigns PENDING virtual project to verified orgB linked via organization_regions"
+        def okResp = client.exchange(
+                asRegionDirector(HttpRequest.PUT(
+                        "/projects/${virtDenver.id()}",
+                        updateProjectRequest(orgB.id(), "Valid Virtual Reassign", "Description with at least twenty characters here.", STANDARD, null, [], boxBoundaries(-105.0, 39.65, -104.8, 39.75))
+                ), activeDirector.id().toString()),
+                Project
+        )
+        okResp.body().boundaries()?.each { trackBoundary(it.id()) }
+
+        then: "reassignment succeeds, preserves PENDING status, and routes to active director in Denver"
+        verifyAll(okResp.body()) {
+            organization().id() == orgB.id()
+            status() == PENDING
+            managingRegion()?.id() == denverReg.id()
+            moderationTier() == ModerationTier.TIER_1
+        }
+    }
+
+    @Unroll
+    def "BOUNDARY JURISDICTION | #actorRole + #boundaryScope + #actionKind -> #expectedHttp"() {
+        given: "Denver region, verified org, location in Denver, and project with #boundaryScope boundary"
+        def denverReg = persistReassignBoxRegion("BndJuris Denver ${UUID.randomUUID().toString().take(5)}", -105.1, 39.6, -104.7, 39.8)
+        def org = dataBuilder.organization()
+                .withName("BndJuris Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .persist()
+        dataBuilder.linkOrganizationToRegion(org, denverReg)
+        def loc = dataBuilder.location()
+                .withName("Denver Site")
+                .withAddress("1 Main", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9d, 39.7d)
+                .persist()
+
+        Coordinate[] bndCoords = switch (boundaryScope) {
+            case "IN_REGION" -> [new Coordinate(-105.0, 39.65), new Coordinate(-104.8, 39.65), new Coordinate(-104.8, 39.75), new Coordinate(-105.0, 39.65)]
+            case "PARTIAL_OVERHANG" -> [new Coordinate(-105.2, 39.65), new Coordinate(-104.8, 39.65), new Coordinate(-104.8, 39.75), new Coordinate(-105.2, 39.65)]
+            default -> [new Coordinate(-105.5, 40.0), new Coordinate(-105.2, 40.0), new Coordinate(-105.2, 40.1), new Coordinate(-105.5, 40.0)]
+        }
+        def bnd = dataBuilder.boundary()
+                .withName("Juris Boundary")
+                .withGeometry(dataBuilder.geometryFactory.createPolygon(bndCoords))
+                .persist()
+        def saved = dataBuilder.project()
+                .forOrg(org)
+                .atLocation(loc)
+                .withBoundary(bnd)
+                .withTitle("Juris Boundary Project")
+                .withDescription("Description with at least twenty characters here.")
+                .withType(STANDARD)
+                .withStatus(PENDING)
+                .persist()
+
+        User actor = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> dataBuilder.user().asAdmin().persist()
+            case "REGION_DIRECTOR" -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).persist()
+                dataBuilder.regionUser().asRegionDirector(u, denverReg).persist()
+                yield u
+            }
+            default -> {
+                def u = dataBuilder.user().withRole(UserRole.REGION_AGENT).persist()
+                dataBuilder.regionUser().asRegionAgent(u, denverReg).persist()
+                yield u
+            }
+        }
+
+        def locReq = [new ProjectLocationRequest("Denver Site", "1 Main", "Denver", "CO", "80202", "US", -104.9d, 39.7d)]
+        def bndReq = switch (boundaryScope) {
+            case "IN_REGION" -> boxBoundaries(-105.0, 39.65, -104.8, 39.75)
+            case "PARTIAL_OVERHANG" -> boxBoundaries(-105.2, 39.65, -104.8, 39.75)
+            default -> boxBoundaries(-105.5, 40.0, -105.2, 40.1)
+        }
+
+        def rawReq = switch (actionKind) {
+            case "UPDATE" -> HttpRequest.PUT(
+                    "/projects/${saved.id()}",
+                    updateProjectRequest(org.id(), "Edited Juris Title", "Description with at least twenty characters here.", STANDARD, null, locReq, bndReq)
+            )
+            case "APPROVE" -> HttpRequest.PUT("/projects/${saved.id()}/status", "")
+            case "REJECT" -> HttpRequest.POST("/projects/${saved.id()}/reject", new RejectProjectRequest("Boundary outside jurisdiction"))
+            default -> HttpRequest.DELETE("/projects/${saved.id()}")
+        }
+        def signedReq = switch (actorRole) {
+            case "GLOBAL_ADMIN" -> asGlobalAdmin(rawReq, actor.id().toString())
+            case "REGION_DIRECTOR" -> asRegionDirector(rawReq, actor.id().toString())
+            default -> asRegionAgent(rawReq, actor.id().toString())
+        }
+
+        when: "executing #actionKind as #actorRole"
+        HttpStatus actualStatus = HttpStatus.OK
+        try {
+            if (actionKind == "DELETE") {
+                actualStatus = client.exchange(signedReq).status
+            } else {
+                def resp = client.exchange(signedReq, Project)
+                actualStatus = resp.status
+                resp.body()?.boundaries()?.each { trackBoundary(it.id()) }
+            }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "HTTP status and persisted project state match expectations"
+        Project reloaded = projectRepository.findById(saved.id()).orElseThrow()
+        if (expectedHttp == HttpStatus.FORBIDDEN) {
+            verifyAll {
+                actualStatus == HttpStatus.FORBIDDEN
+                reloaded.deletedAt() == null
+                reloaded.status() == PENDING
+                reloaded.title() == "Juris Boundary Project"
+            }
+        } else {
+            ProjectStatus expectedStatus = switch (actionKind) {
+                case "APPROVE" -> ACTIVE
+                case "REJECT" -> ProjectStatus.REJECTED
+                default -> PENDING
+            }
+            String expectedTitle = actionKind == "UPDATE" ? "Edited Juris Title" : "Juris Boundary Project"
+            boolean expectDeleted = actionKind == "DELETE"
+            verifyAll {
+                actualStatus == HttpStatus.OK
+                (reloaded.deletedAt() != null) == expectDeleted
+                reloaded.status() == expectedStatus
+                reloaded.title() == expectedTitle
+            }
+        }
+
+        where:
+        [actorRole, boundaryScope, actionKind] << [
+                ["REGION_AGENT", "REGION_DIRECTOR", "GLOBAL_ADMIN"],
+                ["IN_REGION", "PARTIAL_OVERHANG", "OUT_OF_REGION"],
+                ["UPDATE", "APPROVE", "REJECT", "DELETE"]
+        ].combinations()
+
+        expectedHttp = (actorRole == "GLOBAL_ADMIN" || boundaryScope == "IN_REGION")
+                ? HttpStatus.OK
+                : HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "MANAGING REGION | #method rejects #boundaryCase boundary outside explicit managingRegion with 400 Bad Request"() {
+        given: "a Denver region, verified org, and existing project for PUT"
+        def denverReg = persistReassignBoxRegion("Explicit Bnd Denver ${UUID.randomUUID().toString().take(5)}", -105.1, 39.6, -104.7, 39.8)
+        def org = dataBuilder.organization()
+                .withName("Explicit Bnd Org ${UUID.randomUUID().toString().take(5)}")
+                .asPublic()
+                .verified()
+                .persist()
+        dataBuilder.linkOrganizationToRegion(org, denverReg)
+        def inBnd = boxBoundaries(-105.0, 39.65, -104.8, 39.75)
+        Project existing = method == "PUT"
+                ? track(client.exchange(
+                        asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(org.id(), "Valid Base", "Description with at least twenty characters here.", STANDARD, DRAFT, denverReg.id(), [], inBnd))),
+                        Project
+                ).body())
+                : null
+
+        def badBnd = boundaryCase == "partial overhang"
+                ? boxBoundaries(-105.2, 39.65, -104.8, 39.75)
+                : boxBoundaries(-105.5, 40.0, -105.2, 40.1)
+
+        when: "submitting #method with #boundaryCase boundary and explicit managingRegionId"
+        if (method == "POST") {
+            client.exchange(
+                    asGlobalAdmin(HttpRequest.POST("/projects", createProjectRequest(org.id(), "Bad Managing Region Bnd", "Description with at least twenty characters here.", STANDARD, DRAFT, denverReg.id(), [], badBnd))),
+                    Project
+            )
+        } else {
+            client.exchange(
+                    asGlobalAdmin(HttpRequest.PUT("/projects/${existing.id()}", updateProjectRequest(org.id(), "Bad Managing Region Bnd", "Description with at least twenty characters here.", STANDARD, denverReg.id(), [], badBnd))),
+                    Project
+            )
+        }
+
+        then: "400 Bad Request is thrown"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.BAD_REQUEST
+
+        where:
+        [method, boundaryCase] << [
+                ["POST", "PUT"],
+                ["partial overhang", "completely outside"]
+        ].combinations()
     }
 }
