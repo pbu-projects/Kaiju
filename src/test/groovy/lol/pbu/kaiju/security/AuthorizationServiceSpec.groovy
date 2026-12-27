@@ -5,7 +5,6 @@ import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
-import lol.pbu.kaiju.boundary.Boundary
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas

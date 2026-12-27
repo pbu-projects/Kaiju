@@ -1091,23 +1091,39 @@ class ModerationServiceSpec extends BaseControllerSpec {
     private List<String> explainQuery(String sql, byte[]... params) {
         try (Connection conn = rawDataSource.connection) {
             conn.autoCommit = false
-            try (PreparedStatement disableSeq = conn.prepareStatement("SET LOCAL enable_seqscan = off")) {
-                disableSeq.execute()
+            try {
+                disableSeqScan(conn)
+                return executeExplain(conn, sql, params)
+            } finally {
+                conn.rollback()
+                conn.autoCommit = true
             }
-            List<String> planLines = []
-            try (PreparedStatement explain = conn.prepareStatement("EXPLAIN\n" + sql)) {
-                params.eachWithIndex { byte[] param, int idx ->
-                    explain.setBytes(idx + 1, param)
-                }
-                try (ResultSet rs = explain.executeQuery()) {
-                    while (rs.next()) {
-                        planLines.add(rs.getString(1))
-                    }
-                }
-            }
-            conn.rollback()
-            return planLines
         }
+    }
+
+    private static void disableSeqScan(Connection conn) {
+        try (PreparedStatement disableSeq = conn.prepareStatement("SET LOCAL enable_seqscan = off")) {
+            disableSeq.execute()
+        }
+    }
+
+    private static List<String> executeExplain(Connection conn, String sql, byte[][] params) {
+        try (PreparedStatement explain = conn.prepareStatement("EXPLAIN\n" + sql)) {
+            params.eachWithIndex { byte[] param, int idx ->
+                explain.setBytes(idx + 1, param)
+            }
+            return collectResultRows(explain)
+        }
+    }
+
+    private static List<String> collectResultRows(PreparedStatement explain) {
+        List<String> planLines = []
+        try (ResultSet rs = explain.executeQuery()) {
+            while (rs.next()) {
+                planLines.add(rs.getString(1))
+            }
+        }
+        return planLines
     }
 
     @Unroll
