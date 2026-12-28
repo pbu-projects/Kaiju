@@ -3,9 +3,12 @@ package lol.pbu.kaiju.shared
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.MultiPolygon
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.geom.PrecisionModel
+import org.locationtech.jts.io.WKBReader
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -245,5 +248,81 @@ class SpatialMappingServiceSpec extends Specification {
         ""                                                                                               | false
         "   "                                                                                            | false
         "Unexpected internal failure"                                                                    | false
+    }
+
+    @Unroll
+    def "buildMultiPolygonWkb returns empty for #caseLabel"(String caseLabel) {
+        given: "invalid or empty geometry list matching #caseLabel"
+        List<Geometry> geometries = switch (caseLabel) {
+            case "null list" -> null
+            case "empty list" -> []
+            case "list containing null element" -> [null]
+            case "empty polygon" -> [geometryFactory.createPolygon()]
+            case "non-polygon point geometry" -> [geometryFactory.createPoint(new Coordinate(-104.9, 39.7))]
+            case "non-polygon line geometry" -> [geometryFactory.createLineString([new Coordinate(0.0, 0.0), new Coordinate(1.0, 1.0)] as Coordinate[])]
+            case "invalid bowtie polygon" -> [service.toPolygon([new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 1.0)])]
+            case "out-of-bounds longitude > 180" -> [geometryFactory.createPolygon([new Coordinate(181.0, 0.0), new Coordinate(182.0, 0.0), new Coordinate(182.0, 1.0), new Coordinate(181.0, 0.0)] as Coordinate[])]
+            case "out-of-bounds latitude < -90" -> [geometryFactory.createPolygon([new Coordinate(0.0, -91.0), new Coordinate(1.0, -91.0), new Coordinate(1.0, -90.0), new Coordinate(0.0, -91.0)] as Coordinate[])]
+            case "non-finite NaN coordinate" -> [geometryFactory.createPolygon([new Coordinate(0.0, 0.0), new Coordinate(Double.NaN, 0.0), new Coordinate(1.0, 1.0), new Coordinate(0.0, 0.0)] as Coordinate[])]
+            case "empty MultiPolygon" -> [geometryFactory.createMultiPolygon()]
+            default -> [
+                    service.toPolygon([new Coordinates(0.0, 0.0), new Coordinates(1.0, 0.0), new Coordinates(0.5, 1.0)]),
+                    service.toPolygon([new Coordinates(0.0, 0.0), new Coordinates(1.0, 1.0), new Coordinates(1.0, 0.0), new Coordinates(0.0, 1.0)])
+            ]
+        }
+
+        expect:
+        service.buildMultiPolygonWkb(geometries).isEmpty()
+
+        where:
+        caseLabel << [
+                "null list",
+                "empty list",
+                "list containing null element",
+                "empty polygon",
+                "non-polygon point geometry",
+                "non-polygon line geometry",
+                "invalid bowtie polygon",
+                "out-of-bounds longitude > 180",
+                "out-of-bounds latitude < -90",
+                "non-finite NaN coordinate",
+                "empty MultiPolygon",
+                "valid plus invalid polygon"
+        ]
+    }
+
+    def "buildMultiPolygonWkb flattens polygons, MultiPolygons, and overlapping valid polygons with SRID 4326"() {
+        given: "two overlapping valid polygons and a valid MultiPolygon"
+        Polygon zoneA = service.toPolygon([
+                new Coordinates(-105.0, 39.7),
+                new Coordinates(-104.9, 39.7),
+                new Coordinates(-104.9, 39.8),
+                new Coordinates(-105.0, 39.8)
+        ])
+        Polygon zoneB = service.toPolygon([
+                new Coordinates(-104.95, 39.72),
+                new Coordinates(-104.85, 39.72),
+                new Coordinates(-104.85, 39.82),
+                new Coordinates(-104.95, 39.82)
+        ])
+        Polygon partC = service.toPolygon([
+                new Coordinates(-104.8, 39.7),
+                new Coordinates(-104.7, 39.7),
+                new Coordinates(-104.7, 39.8),
+                new Coordinates(-104.8, 39.8)
+        ])
+        MultiPolygon multi = geometryFactory.createMultiPolygon([partC] as Polygon[])
+
+        when: "encoding to MultiPolygon WKB"
+        Optional<byte[]> wkbOpt = service.buildMultiPolygonWkb([zoneA, zoneB, multi])
+
+        then: "WKB is present with SRID 4326 and 3 component polygons"
+        assert wkbOpt.isPresent()
+        Geometry parsed = new WKBReader(geometryFactory).read(wkbOpt.get())
+        verifyAll {
+            parsed instanceof MultiPolygon
+            parsed.SRID == 4326
+            parsed.numGeometries == 3
+        }
     }
 }

@@ -10,14 +10,18 @@ import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LinearRing;
 import org.locationtech.jts.geom.MultiPoint;
+import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.io.WKBWriter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 @Singleton
 public class SpatialMappingService {
@@ -56,9 +60,52 @@ public class SpatialMappingService {
             return Optional.empty();
         }
         MultiPoint multiPoint = geometryFactory.createMultiPoint(points.toArray(Point[]::new));
-        multiPoint.setSRID(4326);
+        return Optional.of(toSrid4326Wkb(multiPoint));
+    }
+
+    public Optional<byte[]> buildMultiPolygonWkb(@Nullable List<Geometry> geometries) {
+        if (geometries == null || geometries.isEmpty() || !geometries.stream().allMatch(this::isValidPolygonInput)) {
+            return Optional.empty();
+        }
+        Polygon[] polygons = geometries.stream()
+                .flatMap(SpatialMappingService::extractPolygons)
+                .toArray(Polygon[]::new);
+        if (polygons.length == 0) {
+            return Optional.empty();
+        }
+        // Do not call isValid() on the combined MultiPolygon: separate project boundaries can overlap.
+        MultiPolygon multiPolygon = geometryFactory.createMultiPolygon(polygons);
+        return Optional.of(toSrid4326Wkb(multiPolygon));
+    }
+
+    private byte[] toSrid4326Wkb(Geometry geometry) {
+        geometry.setSRID(4326);
         WKBWriter writer = new WKBWriter(2, true);
-        return Optional.of(writer.write(multiPoint));
+        return writer.write(geometry);
+    }
+
+    private boolean isValidPolygonInput(@Nullable Geometry geom) {
+        if (geom == null || geom.isEmpty() || (!(geom instanceof Polygon) && !(geom instanceof MultiPolygon))) {
+            return false;
+        }
+        boolean allCoordsValid = Arrays.stream(geom.getCoordinates()).allMatch(this::isValidWgs84Coordinate);
+        return allCoordsValid && geom.isValid();
+    }
+
+    private static Stream<Polygon> extractPolygons(Geometry geom) {
+        if (geom instanceof Polygon polygon) {
+            return Stream.of(polygon);
+        }
+        MultiPolygon multiPolygon = (MultiPolygon) geom;
+        return IntStream.range(0, multiPolygon.getNumGeometries())
+                .mapToObj(i -> (Polygon) multiPolygon.getGeometryN(i));
+    }
+
+    private boolean isValidWgs84Coordinate(@Nullable Coordinate coord) {
+        return coord != null
+                && Double.isFinite(coord.x)
+                && Double.isFinite(coord.y)
+                && isWithinWgs84Bounds(coord.x, coord.y);
     }
 
     public Polygon toPolygon(List<Coordinates> coordinates) {
@@ -128,10 +175,14 @@ public class SpatialMappingService {
         if (!Double.isFinite(longitude) || !Double.isFinite(latitude)) {
             throw new IllegalArgumentException(NON_FINITE_COORDINATE_MESSAGE);
         }
-        if (longitude < -180.0 || longitude > 180.0 || latitude < -90.0 || latitude > 90.0) {
+        if (!isWithinWgs84Bounds(longitude, latitude)) {
             throw new IllegalArgumentException(
                     OUT_OF_BOUNDS_PREFIX + " longitude must be in [-180, 180] and latitude in [-90, 90]."
             );
         }
+    }
+
+    private static boolean isWithinWgs84Bounds(double longitude, double latitude) {
+        return longitude >= -180.0 && longitude <= 180.0 && latitude >= -90.0 && latitude <= 90.0;
     }
 }
