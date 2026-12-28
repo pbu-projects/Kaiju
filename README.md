@@ -108,6 +108,7 @@ services:
       OAUTH_CLIENT_SECRET: kaiju-secret
       OAUTH_API_AUDIENCE: kaiju-client
       KAIJU_ALLOW_IDP_ELEVATED_ROLES: "false"
+      KAIJU_SECURITY_COOKIE_SECURE: "false"
     ports:
       - "8080:8080"
     depends_on:
@@ -121,7 +122,7 @@ services:
 
 ### Connecting a Frontend
 
-1. **API Base URL**: Point your frontend at `http://localhost:8080` (use a dev proxy or enable [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) with `MICRONAUT_SERVER_CORS_ENABLED=true` if calling directly from a browser on another port). Kaiju runs Flyway migrations automatically on startup.
+1. **API Base URL & Cookies**: Point your frontend at `http://localhost:8080`. Kaiju runs Flyway migrations automatically on startup. Session cookies default to `KAIJU_SECURITY_COOKIE_SECURE=true` (HTTPS only, so set `"false"` for local plain-HTTP Docker Compose) and `KAIJU_SECURITY_COOKIE_SAME_SITE=Lax` (`Lax` or `Strict`; use exact title-case `Lax` or `Strict`, and invalid values silently drop the `SameSite` attribute from cookies). If a browser frontend on another port (such as `http://localhost:3000`) sends cookies directly to Kaiju, turn on all of: `MICRONAUT_SERVER_CORS_ENABLED=true`, matching [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) `allowed-origins`, `allow-credentials: true`, `credentials: "include"` on browser requests, and `KAIJU_SECURITY_CSRF_TRUSTED_ORIGINS=http://localhost:3000`.
 2. **Sign-In ([OpenID Connect (OIDC)](https://openid.net/developers/how-connect-works/))**: Point your server-side OIDC client (such as Next.js) at `http://localhost:9000/application/o/kaiju/` with client ID `kaiju-client` and client secret `kaiju-secret` (loaded from [`database/authentik-blueprints.yaml`](database/authentik-blueprints.yaml)). Set `OAUTH_API_AUDIENCE` when API Bearer tokens use a separate audience from `OAUTH_CLIENT_ID`, and keep `KAIJU_ALLOW_IDP_ELEVATED_ROLES` set to `false` in production so new accounts start as `STANDARD_USER`.
 3. **Callback URLs & Admin**: The blueprint allows `http://localhost:<port>/oauth/callback/authentik`. To add callback URLs or manage users, sign in to Authentik at `http://localhost:9000/if/admin/` with `sarah.admin1@kaiju.local` / `KaijuCommunity2026!`.
 4. **Server-to-Server Guest Management & Rate Limits**: Send guest signup management tokens in the `X-Signup-Management-Token` header or `POST /signups/manage` JSON body instead of `?token=` query strings. When proxying traffic from a frontend server like Next.js, enable `KAIJU_SIGNUP_RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` and set `KAIJU_SIGNUP_RATE_LIMIT_TRUSTED_PROXY_COUNT`. See the [proxy rate limiting and guest token guide](src/docs/asciidoc/architecture/security-oauth.adoc) for details.

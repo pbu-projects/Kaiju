@@ -201,6 +201,14 @@ class AuthentikOidcIntegrationSpec extends Specification {
     private static final String SYNTHETIC_ADMIN_EMAIL = "synthetic.hmac.admin@kaiju.local"
     private static final String SYNTHETIC_ADMIN_SUBJECT = "synthetic-hmac-admin-sub"
 
+    private static boolean hasCookieAttributes(String setCookieHeader, List<String> requiredAttributes) {
+        Set<String> attributes = setCookieHeader.split(";")
+                .drop(1)
+                .collect { it.trim().toLowerCase(Locale.ROOT) }
+                .toSet()
+        return requiredAttributes.every { attributes.contains(it.toLowerCase(Locale.ROOT)) }
+    }
+
     private String signHmacJwt(
             Date issueTime,
             Date expirationTime,
@@ -437,6 +445,10 @@ class AuthentikOidcIntegrationSpec extends Specification {
             loginStatus == 302
             authorizeUrl.contains(authentikDriver.baseUrl)
             hasSecurityCookies()
+            ["OAUTH2_STATE", "OAUTH2_PKCE", "OPENID_NONCE"].every { cookieName ->
+                def header = findLoginSetCookie(cookieName)
+                header != null && hasCookieAttributes(header, ["httponly", "secure"])
+            }
         }
 
         and: "Authentik approves and redirects back to Kaiju callback with authorization code"
@@ -448,9 +460,11 @@ class AuthentikOidcIntegrationSpec extends Specification {
         }
 
         and: "callback completes with redirect and sets JWT session cookie"
+        String jwtSetCookie = loginResult.findCallbackSetCookie("JWT")
         verifyAll(loginResult) {
             isRedirected()
             hasJwtCookie()
+            jwtSetCookie != null && hasCookieAttributes(jwtSetCookie, ["httponly", "secure", "samesite=lax"])
         }
 
         and: "the temporary user now physically exists in PostgreSQL as a STANDARD_USER"

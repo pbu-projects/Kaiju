@@ -16,6 +16,8 @@ import java.time.Duration
 
 class AuthentikTestDriver {
 
+    private static final String HEADER_SET_COOKIE = "Set-Cookie"
+
     private final String baseUrl
     private final String issuer
     private final String jwksUrl
@@ -77,7 +79,7 @@ class AuthentikTestDriver {
 
             @Override
             void put(URI uri, Map<String, List<String>> responseHeaders) {
-                List<String> setCookieHeaders = responseHeaders.find { k, v -> "Set-Cookie".equalsIgnoreCase(k) }?.value
+                List<String> setCookieHeaders = responseHeaders.find { k, v -> HEADER_SET_COOKIE.equalsIgnoreCase(k) }?.value
                 if (setCookieHeaders == null) {
                     return
                 }
@@ -258,15 +260,20 @@ class AuthentikTestDriver {
                 .build()
         JavaHttpResponse<String> callbackResp = browser.send(callbackReq, JavaHttpResponse.BodyHandlers.ofString())
 
+        List<String> loginSetCookieHeaders = loginResp.headers().allValues(HEADER_SET_COOKIE)
+        List<String> callbackSetCookieHeaders = callbackResp.headers().allValues(HEADER_SET_COOKIE)
+
         return new OAuthLoginResult(
                 loginResp.statusCode(),
                 authorizeUrl,
                 loginCookies,
+                loginSetCookieHeaders,
                 authResp.statusCode(),
                 callbackUrl,
                 callbackResp.statusCode(),
                 callbackResp.headers().firstValue("Location").orElse(null),
                 cookies,
+                callbackSetCookieHeaders,
                 browser
         )
     }
@@ -359,33 +366,47 @@ class AuthentikTestDriver {
         final int loginStatus
         final String authorizeUrl
         final Map<String, String> loginCookies
+        final List<String> loginSetCookieHeaders
         final int authStatus
         final String callbackUrl
         final int callbackStatus
         final String location
         final Map<String, String> cookies
+        final List<String> callbackSetCookieHeaders
         final JavaHttpClient browser
 
         OAuthLoginResult(
                 int loginStatus,
                 String authorizeUrl,
                 Map<String, String> loginCookies,
+                List<String> loginSetCookieHeaders,
                 int authStatus,
                 String callbackUrl,
                 int callbackStatus,
                 String location,
                 Map<String, String> cookies,
+                List<String> callbackSetCookieHeaders,
                 JavaHttpClient browser
         ) {
             this.loginStatus = loginStatus
             this.authorizeUrl = authorizeUrl
             this.loginCookies = loginCookies
+            this.loginSetCookieHeaders = List.copyOf(loginSetCookieHeaders)
             this.authStatus = authStatus
             this.callbackUrl = callbackUrl
             this.callbackStatus = callbackStatus
             this.location = location
             this.cookies = cookies
+            this.callbackSetCookieHeaders = List.copyOf(callbackSetCookieHeaders)
             this.browser = browser
+        }
+
+        String findLoginSetCookie(String cookieName) {
+            return loginSetCookieHeaders.find { it.startsWith("${cookieName}=") }
+        }
+
+        String findCallbackSetCookie(String cookieName) {
+            return callbackSetCookieHeaders.find { it.startsWith("${cookieName}=") }
         }
 
         boolean hasSecurityCookies() {
