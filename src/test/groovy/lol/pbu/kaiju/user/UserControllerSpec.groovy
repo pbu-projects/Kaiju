@@ -10,6 +10,7 @@ import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.project.ProjectStatus
 import lol.pbu.kaiju.project.ProjectType
 import net.datafaker.Faker
@@ -146,33 +147,63 @@ class UserControllerSpec extends BaseControllerSpec {
 
     /********** AUTHORIZATION / ROLE ESCALATION Tests **********/
 
-    def "AUTHORIZATION | should throw 403 when non-admin attempts to create a user with elevated role"() {
-        given: "a standard user caller"
-        def caller = createDbUser("std-caller-${faker.number().digits(5)}@example.com", UserRole.STANDARD_USER)
-        def request = new CreateUserRequest("rogue-admin-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
+    @Unroll
+    def "CREATE | global admin can create user with requested role #requestedRole"() {
+        given: "a create user request for #requestedRole"
+        String roleTag = (requestedRole?.name() ?: "default").toLowerCase(Locale.ROOT)
+        String email = "j1-admin-${roleTag}-${faker.number().digits(6)}@example.com"
+        def request = new CreateUserRequest(email, requestedRole)
+        UserRole expectedRole = requestedRole ?: UserRole.STANDARD_USER
 
-        when: "the standard user attempts to create a global admin"
-        client.exchange(authenticated(HttpRequest.POST("/users", request), caller.id().toString(), ["STANDARD_USER"]), User)
-
-        then: "a 403 Forbidden is returned"
-        def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
-    }
-
-    def "AUTHORIZATION | should allow admin to create a user with elevated role"() {
-        given: "an admin caller"
-        def adminCaller = createDbUser("admin-caller-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
-        def request = new CreateUserRequest("elevated-${faker.number().digits(5)}@example.com", UserRole.GLOBAL_ADMIN)
-
-        when: "the admin creates an elevated user"
-        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/users", request), adminCaller.id().toString()), User)
+        when: "Sarah Admin creates the user via HTTP POST"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST("/users", request), TestPersonas.SARAH_ADMIN), User)
         User saved = track(response.body())
 
-        then: "the user is saved with the elevated role"
+        then: "200 OK is returned and the persisted role matches"
+        def persisted = userRepository.findById(saved.id()).orElse(null)
         verifyAll {
             response.status == HttpStatus.OK
-            saved.role() == UserRole.GLOBAL_ADMIN
+            saved.email() == email
+            saved.role() == expectedRole
+            persisted != null
+            persisted.role() == expectedRole
         }
+
+        where:
+        requestedRole << [
+                null,
+                UserRole.STANDARD_USER,
+                UserRole.REGION_AGENT,
+                UserRole.REGION_DIRECTOR,
+                UserRole.GLOBAL_ADMIN
+        ]
+    }
+
+    @Unroll
+    def "AUTHORIZATION | #callerRole gets 403 FORBIDDEN when creating user with #targetRole"() {
+        given: "a non-admin caller and a create user request"
+        def caller = createDbUser("j1-caller-${callerRole.name().toLowerCase(Locale.ROOT)}-${faker.number().digits(6)}@example.com", callerRole)
+        String targetEmail = "j1-blocked-${faker.number().digits(6)}@example.com"
+        def request = new CreateUserRequest(targetEmail, targetRole)
+
+        when: "the non-admin caller calls POST /users"
+        client.exchange(
+                authenticated(HttpRequest.POST("/users", request), caller.id().toString(), [callerRole.name()]),
+                User
+        )
+
+        then: "403 Forbidden is returned and no user is saved"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            userRepository.findByEmail(targetEmail).isEmpty()
+        }
+
+        where:
+        [callerRole, targetRole] << [
+                [UserRole.STANDARD_USER, UserRole.REGION_AGENT, UserRole.REGION_DIRECTOR],
+                UserRole.values().toList()
+        ].combinations()
     }
 
     /********** READ Tests **********/

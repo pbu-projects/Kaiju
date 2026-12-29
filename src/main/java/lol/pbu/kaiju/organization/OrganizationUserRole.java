@@ -8,5 +8,9 @@ public enum OrganizationUserRole {
     ORG_SPONSOR,
     ORG_MANAGER,
     ORG_ADMIN,
-    LEAD_ORG_ADMIN
+    LEAD_ORG_ADMIN;
+
+    public boolean isAdmin() {
+        return this == ORG_ADMIN || this == LEAD_ORG_ADMIN;
+    }
 }

@@ -3307,8 +3307,8 @@ components:
           allOf:
           - $ref: "#/components/schemas/UserRole"
       description: Input for creating a new user account. The `role` field is optional
-        and defaults to `STANDARD_USER`. Only callers with user-management permission
-        can assign a higher role.
+        and defaults to `STANDARD_USER`. Only system administrators can assign a role
+        higher than `STANDARD_USER`.
     CursoredPage_AdministrativeRegionAuditLog_:
       required:
       - cursors

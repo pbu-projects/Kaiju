@@ -19,6 +19,29 @@ public interface RegionUserRepository extends PageableRepository<RegionUser, Reg
 
     List<RegionUser> findByIdRegionId(@NonNull UUID regionId);
 
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1
+            FROM region_users ru
+            JOIN users u ON u.id = ru.user_id
+            WHERE ru.region_id = :regionId
+              AND ru.user_id = :userId
+              AND ru.role = 'REGION_DIRECTOR'
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+        ) AND NOT EXISTS (
+            SELECT 1
+            FROM region_users ru
+            JOIN users u ON u.id = ru.user_id
+            WHERE ru.region_id = :regionId
+              AND ru.user_id <> :userId
+              AND ru.role = 'REGION_DIRECTOR'
+              AND u.deleted_at IS NULL
+              AND u.role IN ('REGION_DIRECTOR', 'GLOBAL_ADMIN')
+        )
+    """, nativeQuery = true)
+    boolean isSoleActiveDirector(@NonNull UUID regionId, @NonNull UUID userId);
+
     @Query("UPDATE region_users SET role = :role WHERE user_id = :userId AND region_id = :regionId")
     long updateRole(@NonNull UUID userId, @NonNull UUID regionId, @NonNull RegionUserRole role);
 

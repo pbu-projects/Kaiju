@@ -656,7 +656,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         mockUserRepo.findById(actorId) >> Optional.of(admin)
         mockUserRepo.findById(targetUserId) >> Optional.of(targetUser)
-        mockOrgRepo.existsById(orgId) >> true
+        mockOrgRepo.lockByIdForUpdate(orgId) >> Optional.of(orgId)
         mockOrgRepo.findById(orgId) >> Optional.of(partnerOrg)
         mockOrgRepo.findById(endorsingOrgId) >> Optional.of(endorsingOrg)
         mockOrgRepo.save(_ as Organization) >> { throw dbEx }
@@ -744,7 +744,7 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         mockUserRepo.findById(actorId) >> Optional.of(admin)
         mockUserRepo.findById(targetUserId) >> Optional.of(targetUser)
-        mockOrgRepo.existsById(orgId) >> true
+        mockOrgRepo.lockByIdForUpdate(orgId) >> Optional.of(orgId)
         mockOrgUserRepo.findById(new OrganizationUserId(targetUserId, orgId)) >> Optional.of(
                 new OrganizationUser(new OrganizationUserId(targetUserId, orgId), OrganizationUserRole.ORG_MEMBER)
         )
@@ -925,5 +925,92 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
         where:
         orgScenario << ["public", "private", "missing"]
+    }
+
+    @Unroll
+    def "J3-3 | concurrent #operation calls never remove or demote the last active ORG_ADMIN"() {
+        expect: "across 10 concurrent rounds, only one admin leaves and one remains active"
+        (1..10).each { int round ->
+            def org = dataBuilder.organization().withName("Svc Sole Admin Race ${operation} ${round}").asPublic().persist()
+            def adminA = dataBuilder.user().asStandardUser().persist()
+            def adminB = dataBuilder.user().asStandardUser().persist()
+            dataBuilder.organizationUser().asOrgAdmin(adminA, org).persist()
+            dataBuilder.organizationUser().asOrgAdmin(adminB, org).persist()
+
+            List<HttpStatus> statuses = runConcurrentStatusPair(
+                    {
+                        if (operation == "deleteOrganizationUser") {
+                            organizationService.deleteOrganizationUser(adminA.id(), org.id(), adminA.id())
+                        } else {
+                            organizationService.updateOrganizationUser(
+                                    adminA.id(),
+                                    org.id(),
+                                    new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_MEMBER),
+                                    adminA.id()
+                            )
+                        }
+                        return HttpStatus.OK
+                    },
+                    {
+                        if (operation == "deleteOrganizationUser") {
+                            organizationService.deleteOrganizationUser(adminB.id(), org.id(), adminB.id())
+                        } else {
+                            organizationService.updateOrganizationUser(
+                                    adminB.id(),
+                                    org.id(),
+                                    new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_MEMBER),
+                                    adminB.id()
+                            )
+                        }
+                        return HttpStatus.OK
+                    }
+            )
+            int remainingAdmins = organizationUserRepository.findByIdOrganizationId(org.id())
+                    .count { it.role() == OrganizationUserRole.ORG_ADMIN }
+            verifyAll {
+                statuses.count { it == HttpStatus.OK } == 1
+                statuses.count { it == HttpStatus.CONFLICT } == 1
+                remainingAdmins == 1
+            }
+        }
+
+        where:
+        operation << ["deleteOrganizationUser", "updateOrganizationUser"]
+    }
+
+    def "concurrent transferLeadOrgAdmin calls allow only one transfer and reject the second with 403"() {
+        expect: "across 10 concurrent rounds, only one transfer succeeds and the loser sees 403 FORBIDDEN"
+        (1..10).each { int round ->
+            def org = dataBuilder.organization().withName("Svc Lead Transfer Race ${round}").asPublic().persist()
+            def leadA = dataBuilder.user().asStandardUser().persist()
+            def memberB = dataBuilder.user().asStandardUser().persist()
+            def memberC = dataBuilder.user().asStandardUser().persist()
+            dataBuilder.organizationUser().asLeadOrgAdmin(leadA, org).persist()
+            dataBuilder.organizationUser().asOrgMember(memberB, org).persist()
+            dataBuilder.organizationUser().asOrgMember(memberC, org).persist()
+
+            List<HttpStatus> statuses = runConcurrentStatusPair(
+                    {
+                        organizationService.transferLeadOrgAdmin(org.id(), memberB.id(), leadA.id())
+                        return HttpStatus.OK
+                    },
+                    {
+                        organizationService.transferLeadOrgAdmin(org.id(), memberC.id(), leadA.id())
+                        return HttpStatus.OK
+                    }
+            )
+            List<OrganizationUser> members = organizationUserRepository.findByIdOrganizationId(org.id())
+            List<OrganizationUser> leads = members.findAll { it.role() == OrganizationUserRole.LEAD_ORG_ADMIN }
+            UUID winningLeadId = leads.size() == 1 ? leads.first().id().userId() : null
+            UUID losingMemberId = winningLeadId == memberB.id() ? memberC.id() : memberB.id()
+            verifyAll {
+                statuses.count { it == HttpStatus.OK } == 1
+                statuses.count { it == HttpStatus.FORBIDDEN } == 1
+                leads.size() == 1
+                winningLeadId in [memberB.id(), memberC.id()]
+                members.find { it.id().userId() == leadA.id() }?.role() == OrganizationUserRole.ORG_ADMIN
+                members.find { it.id().userId() == losingMemberId }?.role() == OrganizationUserRole.ORG_MEMBER
+            }
+        }
     }
 }

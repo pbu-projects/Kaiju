@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Input for creating a new user account.
  * The {@code role} field is optional and defaults to {@code STANDARD_USER}.
- * Only callers with user-management permission can assign a higher role.
+ * Only system administrators can assign a role higher than {@code STANDARD_USER}.
  */
 @Serdeable
 public record CreateUserRequest(

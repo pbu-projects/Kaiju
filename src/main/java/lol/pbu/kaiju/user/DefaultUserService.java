@@ -77,11 +77,12 @@ public class DefaultUserService implements UserService {
     @Transactional
     @NonNull
     public User createUser(@NonNull User user, @NonNull UUID actorUserId) {
-        authorizationService.authorizeUserManager(actorUserId);
+        UserRole targetRole = user.role() != null ? user.role() : UserRole.STANDARD_USER;
+        authorizationService.authorizeUserCreation(actorUserId, targetRole);
         String canonicalEmail = user.email() != null ? canonicalizeEmail(user.email()) : null;
         User toSave = user.withCreationDetails(
                 canonicalEmail,
-                UserRole.STANDARD_USER,
+                targetRole,
                 OffsetDateTime.now(ZoneOffset.UTC)
         );
         try {

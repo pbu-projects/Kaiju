@@ -30,7 +30,7 @@ class RegionUserControllerSpec extends BaseControllerSpec {
 
     def "CREATE | should successfully save a valid region user"() {
         given: "a new region user connection"
-        def user = dataBuilder.user().asStandardUser().withEmail("regionuser@example.com").persist()
+        def user = dataBuilder.user().asDirector().withEmail("regionuser@example.com").persist()
         def region = dataBuilder.region().withName("Test Region for User").persist()
         UUID userId = user.id()
         UUID regionId = region.id()
@@ -248,7 +248,6 @@ class RegionUserControllerSpec extends BaseControllerSpec {
         callerLabel             | caller
         "outsider standard user"| TestPersonas.VICTOR_VOLUNTEER
         "same-region agent"     | TestPersonas.CONNIE_COUNTY_AGENT
-        "cross-region director" | TestPersonas.ETHAN_SIBLING_DIRECTOR
     }
 
     def "READ | should reject demoted standard user with stale REGION_DIRECTOR row viewing another user's region membership with 403 FORBIDDEN"() {
@@ -292,7 +291,7 @@ class RegionUserControllerSpec extends BaseControllerSpec {
 
     def "UPDATE | should successfully update an existing region user role"() {
         given: "an existing region user"
-        def user = dataBuilder.user().asStandardUser().withEmail("regionuser-update@example.com").persist()
+        def user = dataBuilder.user().asDirector().withEmail("regionuser-update@example.com").persist()
         def region = dataBuilder.region().withName("Test Region for User Update").persist()
         UUID userId = user.id()
         UUID regionId = region.id()
@@ -382,7 +381,7 @@ class RegionUserControllerSpec extends BaseControllerSpec {
 
     def "UPDATE | should allow regional director with region:manage claim to update an existing region user role"() {
         given: "an existing region user association and regional director assigned to that region"
-        def targetUser = dataBuilder.user().asStandardUser().withEmail("director-update-user@example.com").persist()
+        def targetUser = dataBuilder.user().asDirector().withEmail("director-update-user@example.com").persist()
         def targetRegion = dataBuilder.region().withName("Director Test Region Update").persist()
         def director = dataBuilder.user().withRole(UserRole.REGION_DIRECTOR).withEmail("director-update-actor@example.com").persist()
         UUID targetUserId = targetUser.id()
@@ -562,5 +561,356 @@ class RegionUserControllerSpec extends BaseControllerSpec {
         then: "the collected size matches the DB count"
         def totalCount = regionUserRepository.count()
         allRegionUsers.size() == totalCount
+    }
+
+    /********** Journey 4 RBAC Hardening Tests **********/
+
+    @Unroll
+    def "J4-1 | #actorType assigning REGION_DIRECTOR via #method to #targetSystemRole returns #expectedStatus"() {
+        given: "a region, an eligible actor, and a target user with role #targetSystemRole"
+        def region = dataBuilder.region().withName("J4-1 ${actorType} ${method} ${targetSystemRole}").persist()
+        def targetUser = dataBuilder.user().withRole(targetSystemRole).persist()
+        def directorActor = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(directorActor, region).persist()
+        if (method == "PUT") {
+            dataBuilder.regionUser().asRegionAgent(targetUser, region).persist()
+        }
+
+        def rawRequest = method == "POST"
+                ? HttpRequest.POST(BASE_PATH, new CreateRegionUserRequest(targetUser.id(), region.id(), RegionUserRole.REGION_DIRECTOR))
+                : HttpRequest.PUT("${BASE_PATH}/${targetUser.id()}/${region.id()}", new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR))
+        def authRequest = actorType == "GLOBAL_ADMIN"
+                ? asGlobalAdmin(rawRequest, TestPersonas.SARAH_ADMIN)
+                : asRegionDirector(rawRequest, directorActor.id().toString())
+
+        when: "assigning REGION_DIRECTOR"
+        HttpStatus actualStatus
+        RegionUser body = null
+        try {
+            def response = client.exchange(authRequest, RegionUser)
+            actualStatus = response.status
+            body = response.body()
+            if (method == "POST") {
+                track(body)
+            }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "eligibility matches #expectedStatus and DB state is consistent"
+        def persisted = regionUserRepository.findById(new RegionUserId(targetUser.id(), region.id())).orElse(null)
+        verifyAll {
+            actualStatus == expectedStatus
+            if (expectedStatus == HttpStatus.OK) {
+                body != null
+                body.role() == RegionUserRole.REGION_DIRECTOR
+                persisted != null
+                persisted.role() == RegionUserRole.REGION_DIRECTOR
+            } else if (method == "POST") {
+                persisted == null
+            } else {
+                persisted != null
+                persisted.role() == RegionUserRole.REGION_AGENT
+            }
+        }
+
+        where:
+        [actorType, method, targetSystemRole] << [
+                ["GLOBAL_ADMIN", "REGION_DIRECTOR"],
+                ["POST", "PUT"],
+                UserRole.values().toList()
+        ].combinations()
+        expectedStatus = targetSystemRole.canBeRegionDirector() ? HttpStatus.OK : HttpStatus.BAD_REQUEST
+    }
+
+    @Unroll
+    def "J4-1 | assigning REGION_AGENT to #targetSystemRole succeeds with 200 OK"() {
+        given: "a region and a target user with role #targetSystemRole"
+        def region = dataBuilder.region().withName("J4-1 Agent ${targetSystemRole}").persist()
+        def targetUser = dataBuilder.user().withRole(targetSystemRole).persist()
+        def request = new CreateRegionUserRequest(targetUser.id(), region.id(), RegionUserRole.REGION_AGENT)
+
+        when: "Sarah Admin assigns REGION_AGENT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.POST(BASE_PATH, request), TestPersonas.SARAH_ADMIN), RegionUser)
+        RegionUser saved = track(response.body())
+
+        then: "200 OK is returned and REGION_AGENT is persisted"
+        verifyAll {
+            response.status == HttpStatus.OK
+            saved.role() == RegionUserRole.REGION_AGENT
+        }
+
+        where:
+        targetSystemRole << [UserRole.STANDARD_USER, UserRole.REGION_AGENT]
+    }
+
+    @Unroll
+    def "J4-2 | peer director Daniel gets 403 when trying to #action on peer director Diana"() {
+        given: "seeded peer directors Daniel and Diana in Denver County"
+        UUID regionId = TestPersonas.DENVER_COUNTY_REGION_ID
+        UUID dianaId = TestPersonas.DIANA_COUNTY_DIRECTOR.id
+        def request = switch (action) {
+            case "demote to REGION_AGENT" -> HttpRequest.PUT(
+                    "${BASE_PATH}/${dianaId}/${regionId}",
+                    new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)
+            )
+            case "no-op PUT REGION_DIRECTOR" -> HttpRequest.PUT(
+                    "${BASE_PATH}/${dianaId}/${regionId}",
+                    new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR)
+            )
+            default -> HttpRequest.DELETE("${BASE_PATH}/${dianaId}/${regionId}")
+        }
+
+        when: "Daniel attempts #action on Diana"
+        client.exchange(asRegionDirector(request, TestPersonas.DANIEL_COUNTY_DIRECTOR))
+
+        then: "403 FORBIDDEN is returned and Diana stays REGION_DIRECTOR"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            regionUserRepository.findById(new RegionUserId(dianaId, regionId)).orElseThrow().role() == RegionUserRole.REGION_DIRECTOR
+        }
+
+        where:
+        action << ["demote to REGION_AGENT", "no-op PUT REGION_DIRECTOR", "DELETE"]
+    }
+
+    def "J4-2 | region director Daniel can add, update, and remove an ephemeral REGION_AGENT in Denver County"() {
+        given: "an ephemeral agent user and Denver County"
+        UUID regionId = TestPersonas.DENVER_COUNTY_REGION_ID
+        def agentUser = dataBuilder.user().asAgent().persist()
+
+        when: "Daniel adds the ephemeral REGION_AGENT"
+        def addResp = client.exchange(
+                asRegionDirector(
+                        HttpRequest.POST(BASE_PATH, new CreateRegionUserRequest(agentUser.id(), regionId, RegionUserRole.REGION_AGENT)),
+                        TestPersonas.DANIEL_COUNTY_DIRECTOR
+                ),
+                RegionUser
+        )
+        trackRegionUser(agentUser.id(), regionId)
+
+        and: "updates the ephemeral REGION_AGENT"
+        def updateResp = client.exchange(
+                asRegionDirector(
+                        HttpRequest.PUT("${BASE_PATH}/${agentUser.id()}/${regionId}", new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)),
+                        TestPersonas.DANIEL_COUNTY_DIRECTOR
+                ),
+                RegionUser
+        )
+
+        and: "removes the ephemeral REGION_AGENT"
+        def deleteResp = client.exchange(
+                asRegionDirector(HttpRequest.DELETE("${BASE_PATH}/${agentUser.id()}/${regionId}"), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+        )
+
+        then: "all three actions return 200 OK and the ephemeral assignment is removed"
+        verifyAll {
+            addResp.status == HttpStatus.OK
+            addResp.body().role() == RegionUserRole.REGION_AGENT
+            updateResp.status == HttpStatus.OK
+            updateResp.body().role() == RegionUserRole.REGION_AGENT
+            deleteResp.status == HttpStatus.OK
+            !regionUserRepository.existsById(new RegionUserId(agentUser.id(), regionId))
+        }
+    }
+
+    @Unroll
+    def "J4-3 | #actorType gets 409 CONFLICT when trying to #action on sole active REGION_DIRECTOR"() {
+        given: "an ephemeral region with one active REGION_DIRECTOR"
+        def region = dataBuilder.region().withName("Sole Director ${actorType} ${action}").persist()
+        def director = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(director, region).persist()
+
+        def rawRequest = action == "DELETE"
+                ? HttpRequest.DELETE("${BASE_PATH}/${director.id()}/${region.id()}")
+                : HttpRequest.PUT("${BASE_PATH}/${director.id()}/${region.id()}", new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT))
+        def authRequest = actorType == "self"
+                ? asRegionDirector(rawRequest, director.id().toString())
+                : asGlobalAdmin(rawRequest, TestPersonas.SARAH_ADMIN)
+
+        when: "attempting to demote or delete the sole director"
+        client.exchange(authRequest)
+
+        then: "409 CONFLICT is returned and the director assignment remains"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            regionUserRepository.findById(new RegionUserId(director.id(), region.id())).orElseThrow().role() == RegionUserRole.REGION_DIRECTOR
+        }
+
+        where:
+        [actorType, action] << [
+                ["self", "GLOBAL_ADMIN"],
+                ["PUT demote to REGION_AGENT", "DELETE"]
+        ].combinations()
+    }
+
+    def "J4-3 | stale STANDARD_USER director row does not unlock sole active director, and global admin can clean it up"() {
+        given: "a region with 1 active REGION_DIRECTOR and 1 stale STANDARD_USER with a legacy REGION_DIRECTOR row"
+        def region = dataBuilder.region().withName("Stale Director Guard Region").persist()
+        def activeDirector = dataBuilder.user().asDirector().persist()
+        def staleUser = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.regionUser().asRegionDirector(activeDirector, region).persist()
+        dataBuilder.regionUser().asRegionDirector(staleUser, region).persist()
+
+        when: "attempting to demote or delete the active director"
+        client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.PUT(
+                                "${BASE_PATH}/${activeDirector.id()}/${region.id()}",
+                                new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)
+                        ),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                RegionUser
+        )
+
+        then: "demote returns 409 CONFLICT"
+        def demoteEx = thrown(HttpClientResponseException)
+        demoteEx.status == HttpStatus.CONFLICT
+
+        when: "attempting to delete the active director"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.DELETE("${BASE_PATH}/${activeDirector.id()}/${region.id()}"), TestPersonas.SARAH_ADMIN)
+        )
+
+        then: "delete returns 409 CONFLICT"
+        def deleteEx = thrown(HttpClientResponseException)
+        deleteEx.status == HttpStatus.CONFLICT
+
+        when: "global admin sends PUT REGION_DIRECTOR on the stale STANDARD_USER row"
+        client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.PUT(
+                                "${BASE_PATH}/${staleUser.id()}/${region.id()}",
+                                new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR)
+                        ),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                RegionUser
+        )
+
+        then: "400 BAD_REQUEST is returned"
+        def badEx = thrown(HttpClientResponseException)
+        badEx.status == HttpStatus.BAD_REQUEST
+
+        when: "global admin demotes the stale row to REGION_AGENT and then deletes it"
+        def staleDemoteResp = client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.PUT(
+                                "${BASE_PATH}/${staleUser.id()}/${region.id()}",
+                                new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)
+                        ),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                RegionUser
+        )
+        def staleDeleteResp = client.exchange(
+                asGlobalAdmin(HttpRequest.DELETE("${BASE_PATH}/${staleUser.id()}/${region.id()}"), TestPersonas.SARAH_ADMIN)
+        )
+
+        then: "both cleanup actions succeed and active director stays intact"
+        verifyAll {
+            staleDemoteResp.status == HttpStatus.OK
+            staleDemoteResp.body().role() == RegionUserRole.REGION_AGENT
+            staleDeleteResp.status == HttpStatus.OK
+            !regionUserRepository.existsById(new RegionUserId(staleUser.id(), region.id()))
+            regionUserRepository.findById(new RegionUserId(activeDirector.id(), region.id())).orElseThrow().role() == RegionUserRole.REGION_DIRECTOR
+        }
+    }
+
+    @Unroll
+    def "J4-4 | after appointing second director, #departureCase succeeds with 200 OK"() {
+        given: "an ephemeral single-director region and an eligible second director"
+        def region = dataBuilder.region().withName("Director Handoff ${departureCase}").persist()
+        def outgoingDirector = dataBuilder.user().asDirector().persist()
+        def incomingDirector = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(outgoingDirector, region).persist()
+
+        when: "Sarah Admin appoints the second eligible REGION_DIRECTOR"
+        def appointResp = client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.POST(BASE_PATH, new CreateRegionUserRequest(incomingDirector.id(), region.id(), RegionUserRole.REGION_DIRECTOR)),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                RegionUser
+        )
+        track(appointResp.body())
+
+        and: "executing #departureCase"
+        def departResp = switch (departureCase) {
+            case "global admin demotes outgoing" -> client.exchange(
+                    asGlobalAdmin(
+                            HttpRequest.PUT("${BASE_PATH}/${outgoingDirector.id()}/${region.id()}", new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)),
+                            TestPersonas.SARAH_ADMIN
+                    ),
+                    RegionUser
+            )
+            case "global admin deletes outgoing" -> client.exchange(
+                    asGlobalAdmin(HttpRequest.DELETE("${BASE_PATH}/${outgoingDirector.id()}/${region.id()}"), TestPersonas.SARAH_ADMIN)
+            )
+            case "outgoing self-demotes" -> client.exchange(
+                    asRegionDirector(
+                            HttpRequest.PUT("${BASE_PATH}/${outgoingDirector.id()}/${region.id()}", new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT)),
+                            outgoingDirector.id().toString()
+                    ),
+                    RegionUser
+            )
+            default -> client.exchange(
+                    asRegionDirector(
+                            HttpRequest.DELETE("${BASE_PATH}/${outgoingDirector.id()}/${region.id()}"),
+                            outgoingDirector.id().toString()
+                    )
+            )
+        }
+
+        then: "200 OK is returned and incoming director remains active"
+        verifyAll {
+            appointResp.status == HttpStatus.OK
+            departResp.status == HttpStatus.OK
+            regionUserRepository.findById(new RegionUserId(incomingDirector.id(), region.id())).orElseThrow().role() == RegionUserRole.REGION_DIRECTOR
+            if (departureCase.contains("demotes")) {
+                regionUserRepository.findById(new RegionUserId(outgoingDirector.id(), region.id())).orElseThrow().role() == RegionUserRole.REGION_AGENT
+            } else {
+                !regionUserRepository.existsById(new RegionUserId(outgoingDirector.id(), region.id()))
+            }
+        }
+
+        where:
+        departureCase << [
+                "global admin demotes outgoing",
+                "global admin deletes outgoing",
+                "outgoing self-demotes",
+                "outgoing deletes self"
+        ]
+    }
+
+    @Unroll
+    def "J4-4 | cross-region director Ethan gets 403 FORBIDDEN on #operation in Denver County"() {
+        given: "an ephemeral member in Denver County"
+        UUID regionId = TestPersonas.DENVER_COUNTY_REGION_ID
+        def targetUser = dataBuilder.user().asAgent().persist()
+        if (operation != "POST add") {
+            dataBuilder.regionUser().asRegionAgent(targetUser, regionId).persist()
+        }
+
+        def request = switch (operation) {
+            case "GET members" -> HttpRequest.GET("/administrative-regions/${regionId}/members")
+            case "GET another member" -> HttpRequest.GET("${BASE_PATH}/${targetUser.id()}/${regionId}")
+            case "POST add" -> HttpRequest.POST(BASE_PATH, new CreateRegionUserRequest(targetUser.id(), regionId, RegionUserRole.REGION_AGENT))
+            case "PUT update" -> HttpRequest.PUT("${BASE_PATH}/${targetUser.id()}/${regionId}", new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT))
+            default -> HttpRequest.DELETE("${BASE_PATH}/${targetUser.id()}/${regionId}")
+        }
+
+        when: "Ethan Sibling Director calls #operation in Denver County"
+        client.exchange(asRegionDirector(request, TestPersonas.ETHAN_SIBLING_DIRECTOR))
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+
+        where:
+        operation << ["GET members", "GET another member", "POST add", "PUT update", "DELETE remove"]
     }
 }

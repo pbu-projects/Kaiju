@@ -71,7 +71,7 @@ public class UserController {
     }
 
     @Get
-    @Secured(SYSTEM_USER_MANAGE_CLAIM)
+    @Secured({SYSTEM_USER_MANAGE_CLAIM, SYSTEM_ADMIN_CLAIM})
     public CursoredPage<User> getUsers(@Nullable @Valid CursoredPageable pageable) {
         return userService.getUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
     }
@@ -82,7 +82,7 @@ public class UserController {
         return userService.getUserById(id, actorUserId);
     }
 
-    @Secured(SYSTEM_USER_MANAGE_CLAIM)
+    @Secured({SYSTEM_USER_MANAGE_CLAIM, SYSTEM_ADMIN_CLAIM})
     @Post
     public User addUser(@Valid @Body CreateUserRequest request, Principal principal) {
         UUID actorUserId = UUID.fromString(principal.getName());

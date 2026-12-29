@@ -17,6 +17,7 @@ import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.user.User;
 import lol.pbu.kaiju.user.UserRepository;
+import lol.pbu.kaiju.user.UserRole;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import static io.micronaut.http.HttpStatus.BAD_REQUEST;
 import static io.micronaut.http.HttpStatus.FORBIDDEN;
@@ -647,25 +649,16 @@ public class AuthorizationService {
     }
 
     public void authorizeOrganizationAdmin(@NonNull UUID userId, @NonNull UUID organizationId) {
-        authorizeOrganizationAdmin(userId, organizationId, false);
+        User actor = requireActor(userId);
+        authorizeOrganizationAdmin(actor.id(), actor.role()::hasPermission, organizationId);
     }
 
-    public void authorizeOrganizationAdmin(
-            @NonNull UUID userId,
-            @NonNull UUID organizationId,
-            boolean allowOrgManageUsers
+    void authorizeOrganizationAdmin(
+            @NonNull UUID actorId,
+            @NonNull Predicate<Permission> hasPermission,
+            @NonNull UUID organizationId
     ) {
-        authorizeOrganizationAdmin(requireActor(userId), organizationId, allowOrgManageUsers);
-    }
-
-    private void authorizeOrganizationAdmin(User actor, UUID organizationId, boolean allowOrgManageUsers) {
-        if (actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
-            return;
-        }
-        if (allowOrgManageUsers && actor.role().hasPermission(Permission.ORG_MANAGE_USERS)) {
-            return;
-        }
-        if (queryRepository.isOrgAdmin(actor.id(), organizationId)) {
+        if (hasPermission.test(Permission.SYSTEM_ADMIN) || queryRepository.isOrgAdmin(actorId, organizationId)) {
             return;
         }
         throw new HttpStatusException(
@@ -683,7 +676,7 @@ public class AuthorizationService {
         if (actorUserId.equals(targetUserId)) {
             return;
         }
-        authorizeOrganizationAdmin(actor, organizationId, true);
+        authorizeOrganizationAdmin(actor.id(), actor.role()::hasPermission, organizationId);
     }
 
     public boolean isLeadOrgAdmin(@NonNull UUID userId, @NonNull UUID organizationId) {
@@ -840,9 +833,35 @@ public class AuthorizationService {
         throw new HttpStatusException(FORBIDDEN, "Forbidden: You cannot modify or delete another user's account");
     }
 
+    public void authorizeUserCreation(@NonNull UUID actorUserId, @NonNull UserRole targetRole) {
+        User actor = requireActor(actorUserId);
+        authorizeUserCreation(actor.role()::hasPermission, targetRole);
+    }
+
+    void authorizeUserCreation(@NonNull Predicate<Permission> hasPermission, @NonNull UserRole targetRole) {
+        if (targetRole != UserRole.STANDARD_USER) {
+            if (!hasPermission.test(Permission.SYSTEM_ADMIN)) {
+                throw new HttpStatusException(
+                        FORBIDDEN,
+                        "Forbidden: Only system administrators can assign elevated user roles"
+                );
+            }
+            return;
+        }
+        if (!hasPermission.test(Permission.SYSTEM_USER_MANAGE) && !hasPermission.test(Permission.SYSTEM_ADMIN)) {
+            throw new HttpStatusException(
+                    FORBIDDEN,
+                    "Forbidden: Only user managers or system administrators can create users"
+            );
+        }
+    }
+
     public void authorizeUserManager(@NonNull UUID actorUserId) {
         if (!hasAnyPermission(actorUserId, Permission.SYSTEM_USER_MANAGE, Permission.SYSTEM_ADMIN)) {
-            throw new HttpStatusException(FORBIDDEN, "Forbidden: Only administrators can assign elevated user roles");
+            throw new HttpStatusException(
+                    FORBIDDEN,
+                    "Forbidden: Only user managers or system administrators can manage users"
+            );
         }
     }
 
@@ -853,8 +872,9 @@ public class AuthorizationService {
                 .orElseThrow(() -> new HttpStatusException(UNAUTHORIZED, ACTOR_NOT_FOUND));
     }
 
-    public void requireActiveUser(@NonNull UUID userId) {
-        userRepository.findById(userId)
+    @NonNull
+    public User requireActiveUser(@NonNull UUID userId) {
+        return userRepository.findById(userId)
                 .filter(user -> !user.isDeleted())
                 .orElseThrow(() -> new HttpStatusException(NOT_FOUND, "User not found"));
     }
