@@ -19,7 +19,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -35,7 +34,6 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class LocationController {
 
     public static final String DEFAULT_SORT_FIELD = LocationService.DEFAULT_SORT_FIELD;
-    public static final Set<String> ALLOWED_SORT_FIELDS = LocationService.ALLOWED_SORT_FIELDS;
 
     private final LocationService locationService;
 
