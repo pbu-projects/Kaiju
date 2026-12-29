@@ -201,6 +201,14 @@ class AuthentikOidcIntegrationSpec extends Specification {
     private static final String SYNTHETIC_ADMIN_EMAIL = "synthetic.hmac.admin@kaiju.local"
     private static final String SYNTHETIC_ADMIN_SUBJECT = "synthetic-hmac-admin-sub"
 
+    private static boolean hasCookieAttributes(String setCookieHeader, List<String> requiredAttributes) {
+        Set<String> attributes = setCookieHeader.split(";")
+                .drop(1)
+                .collect { it.trim().toLowerCase(Locale.ROOT) }
+                .toSet()
+        return requiredAttributes.every { attributes.contains(it.toLowerCase(Locale.ROOT)) }
+    }
+
     private String signHmacJwt(
             Date issueTime,
             Date expirationTime,
@@ -477,6 +485,30 @@ class AuthentikOidcIntegrationSpec extends Specification {
         loginResult?.authenticatedClient()?.close()
         userRepository.findByEmail(tempUserEmail).ifPresent { userRepository.delete(it) }
         authentikDriver.deleteTempUser(tempAuthUserId)
+    }
+
+    def "[C1] browser sign-in sends safe cookie flags"() {
+        given: "a volunteer account in Authentik"
+        AuthentikTestDriver.OAuthLoginResult loginResult = null
+
+        when: "the volunteer signs in through the browser"
+        loginResult = authentikDriver.executeBrowserOAuthLogin(embeddedServer.port, TestPersonas.VICTOR_VOLUNTEER.email)
+
+        then: "the sign-in and session cookies include safe browser flags"
+        List<String> handshakeAttrs = ["httponly", "secure"]
+        String stateCookie = loginResult.findLoginSetCookie("OAUTH2_STATE")
+        String pkceCookie = loginResult.findLoginSetCookie("OAUTH2_PKCE")
+        String nonceCookie = loginResult.findLoginSetCookie("OPENID_NONCE")
+        String jwtSetCookie = loginResult.findCallbackSetCookie("JWT")
+        verifyAll {
+            stateCookie != null && hasCookieAttributes(stateCookie, handshakeAttrs)
+            pkceCookie != null && hasCookieAttributes(pkceCookie, handshakeAttrs)
+            nonceCookie != null && hasCookieAttributes(nonceCookie, handshakeAttrs)
+            jwtSetCookie != null && hasCookieAttributes(jwtSetCookie, [*handshakeAttrs, "samesite=lax"])
+        }
+
+        cleanup:
+        loginResult?.authenticatedClient()?.close()
     }
 
     def "live Authentik token for Alice Smith grants access to protected /projects endpoint with 200 OK"() {
