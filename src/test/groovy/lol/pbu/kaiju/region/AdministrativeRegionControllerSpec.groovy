@@ -22,12 +22,7 @@ import org.locationtech.jts.geom.PrecisionModel
 import spock.lang.Shared
 import spock.lang.Unroll
 
-import java.sql.Connection
-import java.sql.PreparedStatement
-import java.sql.ResultSet
 import java.util.UUID
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class AdministrativeRegionControllerSpec extends BaseControllerSpec {
@@ -884,7 +879,7 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
     }
 
     private boolean hasAnyRegionCycle() {
-        String sql = """
+        return queryBoolean("""
             WITH RECURSIVE walk (id, parent_region_id, path, has_cycle) AS (
                 SELECT id, parent_region_id, ARRAY[id], FALSE
                 FROM administrative_regions
@@ -896,11 +891,28 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
                 WHERE NOT w.has_cycle
             )
             SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
-        """
-        try (Connection conn = rawDataSource.connection;
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            return rs.next() && rs.getBoolean(1)
+        """)
+    }
+
+    private void verifyConcurrentHttpReparentRound(int round) {
+        def regA = dataBuilder.region().withName("Race Reg A ${round}").withGeometry(createTestPolygon()).persist()
+        def regB = dataBuilder.region().withName("Race Reg B ${round}").withGeometry(createTestPolygon()).persist()
+        def reqA = asGlobalAdmin(HttpRequest.PUT(
+                "/administrative-regions/${regA.id()}",
+                new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), createCoordinates())
+        ))
+        def reqB = asGlobalAdmin(HttpRequest.PUT(
+                "/administrative-regions/${regB.id()}",
+                new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), createCoordinates())
+        ))
+        List<HttpStatus> statuses = runConcurrentStatusPair(
+                { client.exchange(reqA, AdministrativeRegion).status },
+                { client.exchange(reqB, AdministrativeRegion).status }
+        )
+        verifyAll {
+            statuses.count { it == HttpStatus.OK } == 1
+            statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+            !hasAnyRegionCycle()
         }
     }
 
@@ -943,41 +955,7 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
     def "HIERARCHY | concurrent opposing region reparents never commit a cycle"() {
         expect: "across 10 rounds of opposing concurrent reparents, at most one succeeds and zero cycles exist"
         (1..10).each { int round ->
-            def regA = dataBuilder.region().withName("Race Reg A ${round}").withGeometry(createTestPolygon()).persist()
-            def regB = dataBuilder.region().withName("Race Reg B ${round}").withGeometry(createTestPolygon()).persist()
-            def reqA = asGlobalAdmin(HttpRequest.PUT(
-                    "/administrative-regions/${regA.id()}",
-                    new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), createCoordinates())
-            ))
-            def reqB = asGlobalAdmin(HttpRequest.PUT(
-                    "/administrative-regions/${regB.id()}",
-                    new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), createCoordinates())
-            ))
-            CyclicBarrier barrier = new CyclicBarrier(2)
-            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
-                def futureA = pool.submit {
-                    barrier.await()
-                    try {
-                        return client.exchange(reqA, AdministrativeRegion).status
-                    } catch (HttpClientResponseException ex) {
-                        return ex.status
-                    }
-                }
-                def futureB = pool.submit {
-                    barrier.await()
-                    try {
-                        return client.exchange(reqB, AdministrativeRegion).status
-                    } catch (HttpClientResponseException ex) {
-                        return ex.status
-                    }
-                }
-                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
-                verifyAll {
-                    statuses.count { it == HttpStatus.OK } == 1
-                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
-                    !hasAnyRegionCycle()
-                }
-            }
+            verifyConcurrentHttpReparentRound(round)
         }
     }
 

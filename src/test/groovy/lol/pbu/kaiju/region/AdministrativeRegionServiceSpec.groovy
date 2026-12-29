@@ -32,8 +32,6 @@ import java.sql.ResultSet
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class AdministrativeRegionServiceSpec extends BaseControllerSpec {
@@ -1551,61 +1549,49 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         missingEx.status == HttpStatus.NOT_FOUND
     }
 
+    private static final String REGION_CYCLE_SQL = """
+        WITH RECURSIVE walk (id, parent_region_id, path, has_cycle) AS (
+            SELECT id, parent_region_id, ARRAY[id], FALSE FROM administrative_regions WHERE parent_region_id IS NOT NULL
+            UNION ALL
+            SELECT r.id, r.parent_region_id, w.path || r.id, r.id = ANY(w.path)
+            FROM administrative_regions r JOIN walk w ON r.id = w.parent_region_id WHERE NOT w.has_cycle
+        )
+        SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+    """
+
+    private void verifyOpposingRegionReparentRound(int round) {
+        def regA = dataBuilder.region().withName("Svc Race Reg A ${round}").persist()
+        def regB = dataBuilder.region().withName("Svc Race Reg B ${round}").persist()
+        List<HttpStatus> statuses = runConcurrentStatusPair(
+                {
+                    regionService.updateAdministrativeRegion(
+                            regA.id(),
+                            new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), validCoordinates()),
+                            testAdminUser.id()
+                    )
+                    return HttpStatus.OK
+                },
+                {
+                    regionService.updateAdministrativeRegion(
+                            regB.id(),
+                            new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), validCoordinates()),
+                            testAdminUser.id()
+                    )
+                    return HttpStatus.OK
+                }
+        )
+        boolean hasCycle = queryBoolean(REGION_CYCLE_SQL)
+        verifyAll {
+            statuses.count { it == HttpStatus.OK } == 1
+            statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+            !hasCycle
+        }
+    }
+
     def "HIERARCHY | concurrent updateAdministrativeRegion calls never commit a cycle"() {
         expect: "across 10 concurrent rounds, opposing reparents leave zero cycles in PostgreSQL"
-        String cycleSql = """
-            WITH RECURSIVE walk (id, parent_region_id, path, has_cycle) AS (
-                SELECT id, parent_region_id, ARRAY[id], FALSE FROM administrative_regions WHERE parent_region_id IS NOT NULL
-                UNION ALL
-                SELECT r.id, r.parent_region_id, w.path || r.id, r.id = ANY(w.path)
-                FROM administrative_regions r JOIN walk w ON r.id = w.parent_region_id WHERE NOT w.has_cycle
-            )
-            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
-        """
         (1..10).each { int round ->
-            def regA = dataBuilder.region().withName("Svc Race Reg A ${round}").persist()
-            def regB = dataBuilder.region().withName("Svc Race Reg B ${round}").persist()
-            CyclicBarrier barrier = new CyclicBarrier(2)
-            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
-                def futureA = pool.submit {
-                    barrier.await()
-                    try {
-                        regionService.updateAdministrativeRegion(
-                                regA.id(),
-                                new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), validCoordinates()),
-                                testAdminUser.id()
-                        )
-                        return HttpStatus.OK
-                    } catch (HttpStatusException ex) {
-                        return ex.status
-                    }
-                }
-                def futureB = pool.submit {
-                    barrier.await()
-                    try {
-                        regionService.updateAdministrativeRegion(
-                                regB.id(),
-                                new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), validCoordinates()),
-                                testAdminUser.id()
-                        )
-                        return HttpStatus.OK
-                    } catch (HttpStatusException ex) {
-                        return ex.status
-                    }
-                }
-                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
-                boolean hasCycle
-                try (Connection conn = rawDataSource.connection;
-                     PreparedStatement ps = conn.prepareStatement(cycleSql);
-                     ResultSet rs = ps.executeQuery()) {
-                    hasCycle = rs.next() && rs.getBoolean(1)
-                }
-                verifyAll {
-                    statuses.count { it == HttpStatus.OK } == 1
-                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
-                    !hasCycle
-                }
-            }
+            verifyOpposingRegionReparentRound(round)
         }
     }
 }

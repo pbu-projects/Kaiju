@@ -25,8 +25,6 @@ import java.sql.ResultSet
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 
 import static lol.pbu.kaiju.organization.VerificationStatus.UNVERIFIED
 
@@ -1383,42 +1381,30 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
         [hopCount, callerType] << [[1, 2, 3, 4], ["globalAdmin", "sharedOrgAdmin"]].combinations()
     }
 
+    private void verifyConcurrentHttpReparentRound(int round) {
+        def orgA = dataBuilder.organization().withName("Race Org A ${round}").persist()
+        def orgB = dataBuilder.organization().withName("Race Org B ${round}").persist()
+        def reqA = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgA.id()}", new UpdateOrganizationRequest(
+                orgA.name(), orgA.websiteUrl(), null, orgB.id(), true
+        )))
+        def reqB = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgB.id()}", new UpdateOrganizationRequest(
+                orgB.name(), orgB.websiteUrl(), null, orgA.id(), true
+        )))
+        List<HttpStatus> statuses = runConcurrentStatusPair(
+                { client.exchange(reqA, Organization).status },
+                { client.exchange(reqB, Organization).status }
+        )
+        verifyAll {
+            statuses.count { it == HttpStatus.OK } == 1
+            statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+            !hasAnyOrganizationCycle()
+        }
+    }
+
     def "HIERARCHY | concurrent opposing organization reparents never commit a cycle"() {
         expect: "across 10 rounds of opposing concurrent reparents, at most one succeeds and zero cycles exist"
         (1..10).each { int round ->
-            def orgA = dataBuilder.organization().withName("Race Org A ${round}").persist()
-            def orgB = dataBuilder.organization().withName("Race Org B ${round}").persist()
-            def reqA = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgA.id()}", new UpdateOrganizationRequest(
-                    orgA.name(), orgA.websiteUrl(), null, orgB.id(), true
-            )))
-            def reqB = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgB.id()}", new UpdateOrganizationRequest(
-                    orgB.name(), orgB.websiteUrl(), null, orgA.id(), true
-            )))
-            CyclicBarrier barrier = new CyclicBarrier(2)
-            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
-                def futureA = pool.submit {
-                    barrier.await()
-                    try {
-                        return client.exchange(reqA, Organization).status
-                    } catch (HttpClientResponseException ex) {
-                        return ex.status
-                    }
-                }
-                def futureB = pool.submit {
-                    barrier.await()
-                    try {
-                        return client.exchange(reqB, Organization).status
-                    } catch (HttpClientResponseException ex) {
-                        return ex.status
-                    }
-                }
-                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
-                verifyAll {
-                    statuses.count { it == HttpStatus.OK } == 1
-                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
-                    !hasAnyOrganizationCycle()
-                }
-            }
+            verifyConcurrentHttpReparentRound(round)
         }
     }
 
