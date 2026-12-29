@@ -48,7 +48,7 @@ Name classes, methods, and files so anyone can tell what they do without opening
 
 ## 4. Testing Conventions
 
-* **One Behavior Per Test:** Each test method must test only one behavior so any failure points directly to what broke. Use Spock `@Unroll` and `where:` data-driven tables when checking multiple inputs for the same behavior, and never bundle unrelated checks into one test method.
+* **One Behavior Per Test & Plain 8th-Grade English:** Each test method must test only one behavior so any failure points directly to what broke. Keep one `when:` and one `then:` (or a single `expect:`) per test, with no stacked `and:` blocks or chained `when:`/`then:` steps testing extra actions. Use Spock `@Unroll` and `where:` data-driven tables when checking multiple inputs for the same behavior, and write test names and `given:`/`when:`/`then:` labels in plain 8th-grade English without technical jargon.
 * **Data-Driven Combinations:** When a Spock `where:` block tests more than a couple of values across two or more variables, use Groovy `combinations()` (for example, `[roles, statuses].combinations()`) instead of large hand-maintained tables.
 * **Assertions:** Use Spock `verifyAll` blocks when checking multiple fields or conditions on an object or response. Never write loose consecutive assertions on the same target.
 * **Real Containers Over Mocks:** Prefer full HTTP pipeline integration tests against live PostgreSQL + PostGIS Testcontainers over mocking repositories or services.
