@@ -14,6 +14,19 @@ import java.net.http.HttpResponse as JavaHttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 
+/**
+ * Drives live browser sign-in and admin calls against Authentik during integration tests.
+ *
+ * <p>Uses Java's built-in {@link JavaHttpClient} instead of Micronaut's HTTP client because:
+ * <ul>
+ *   <li>It plugs into a custom {@link CookieHandler} so login and session cookies carry across
+ *       steps like a real browser (including {@code Secure} cookies over local {@code http://localhost}).</li>
+ *   <li>Each flow can choose whether to follow redirects or stop at every {@code 302}/{@code 303}
+ *       hop to inspect {@code Location} and {@code Set-Cookie} headers.</li>
+ *   <li>Tests create this helper as a plain {@code @Shared} object outside Micronaut's app context.</li>
+ *   <li>It returns raw responses and headers for every status code without throwing on {@code 3xx}/{@code 4xx}.</li>
+ * </ul>
+ */
 class AuthentikTestDriver {
 
     private static final String HEADER_SET_COOKIE = "Set-Cookie"
@@ -110,6 +123,7 @@ class AuthentikTestDriver {
     }
 
     void loginUserToAuthentik(CookieHandler handler, String username, String password = "KaijuCommunity2026!") {
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NORMAL)
@@ -161,6 +175,7 @@ class AuthentikTestDriver {
 
         loginUserToAuthentik(handler, username, password)
 
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         return JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NEVER)
@@ -221,6 +236,7 @@ class AuthentikTestDriver {
     OAuthLoginResult executeBrowserOAuthLogin(int serverPort, String username, String password = "KaijuCommunity2026!") {
         Map<String, String> cookies = [:]
         CookieHandler handler = createCookieJar(cookies)
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         JavaHttpClient browser = JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NEVER)
@@ -331,6 +347,7 @@ class AuthentikTestDriver {
     private JavaHttpClient createAdminClient(Map<String, String> cookies) {
         CookieHandler handler = createCookieJar(cookies)
         loginUserToAuthentik(handler, "sarah.admin1@kaiju.local")
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         return JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NORMAL)
