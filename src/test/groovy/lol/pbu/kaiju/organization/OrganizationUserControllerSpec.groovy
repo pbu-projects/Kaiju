@@ -876,40 +876,74 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "J3-1 | regular org admin gets 403 when adding LEAD_ORG_ADMIN via POST (#orgState)"() {
-        given: "an org #orgState with a regular ORG_ADMIN and a candidate user"
-        def org = dataBuilder.organization().withName("Post Lead ${orgState}").asPublic().persist()
+    def "J3-1 | regular org admin #method for #targetRole (#orgStateSpec.label) stops at ORG_ADMIN"() {
+        given: "an org #orgStateSpec.label with a regular ORG_ADMIN and a target user"
+        def org = dataBuilder.organization()
+                .withName("Role Ceiling ${orgStateSpec.label} ${method} ${targetRole}")
+                .asPublic()
+                .persist()
         def regularAdmin = dataBuilder.user().asStandardUser().persist()
-        def candidate = dataBuilder.user().asStandardUser().persist()
+        def targetUser = dataBuilder.user().asStandardUser().persist()
         dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
-        if (withExistingLead) {
+        if (orgStateSpec.withExistingLead) {
             def lead = dataBuilder.user().asStandardUser().persist()
             dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
         }
 
-        when: "the regular ORG_ADMIN tries to add candidate as LEAD_ORG_ADMIN"
-        client.exchange(
-                asStandardUser(
-                        HttpRequest.POST(
-                                "/organization-users",
-                                new CreateOrganizationUserRequest(candidate.id(), org.id(), OrganizationUserRole.LEAD_ORG_ADMIN)
-                        ),
-                        regularAdmin.id().toString()
-                ),
-                OrganizationUser
-        )
+        boolean isPost = method == "POST"
+        OrganizationUserRole initialRole = targetRole == OrganizationUserRole.ORG_MEMBER
+                ? OrganizationUserRole.ORG_SPONSOR
+                : OrganizationUserRole.ORG_MEMBER
+        if (!isPost) {
+            dataBuilder.organizationUser().withUser(targetUser).withOrganization(org).withRole(initialRole).persist()
+        }
 
-        then: "403 FORBIDDEN is returned and candidate is not added"
-        def e = thrown(HttpClientResponseException)
+        def rawRequest = isPost
+                ? HttpRequest.POST("/organization-users", new CreateOrganizationUserRequest(targetUser.id(), org.id(), targetRole))
+                : HttpRequest.PUT("/organization-users/${targetUser.id()}/${org.id()}", new UpdateOrganizationUserRequest(targetRole))
+        def authRequest = asStandardUser(rawRequest, regularAdmin.id().toString())
+
+        when: "the regular ORG_ADMIN sends #method to set #targetRole"
+        HttpStatus actualStatus
+        OrganizationUser body = null
+        try {
+            def response = client.exchange(authRequest, OrganizationUser)
+            actualStatus = response.status
+            body = response.body()
+            if (isPost && body != null) {
+                track(body)
+            }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "roles up to ORG_ADMIN return 200 without lead promotion and LEAD_ORG_ADMIN returns 403"
+        def persisted = organizationUserRepository.findById(new OrganizationUserId(targetUser.id(), org.id())).orElse(null)
         verifyAll {
-            e.status == HttpStatus.FORBIDDEN
-            !organizationUserRepository.existsById(new OrganizationUserId(candidate.id(), org.id()))
+            actualStatus == expectedStatus
+            if (expectedStatus == HttpStatus.OK) {
+                body != null
+                body.role() == targetRole
+                persisted != null
+                persisted.role() == targetRole
+            } else if (isPost) {
+                persisted == null
+            } else {
+                persisted != null
+                persisted.role() == initialRole
+            }
         }
 
         where:
-        orgState               | withExistingLead
-        "with existing lead"   | true
-        "without existing lead"| false
+        [orgStateSpec, method, targetRole] << [
+                [
+                        [label: "with existing lead", withExistingLead: true],
+                        [label: "without existing lead", withExistingLead: false]
+                ],
+                ["POST", "PUT"],
+                OrganizationUserRole.values().toList()
+        ].combinations()
+        expectedStatus = targetRole == OrganizationUserRole.LEAD_ORG_ADMIN ? HttpStatus.FORBIDDEN : HttpStatus.OK
     }
 
     def "J3-1 | regular org admin adding ORG_ADMIN to leadless org keeps ORG_ADMIN and cannot remove peer"() {
