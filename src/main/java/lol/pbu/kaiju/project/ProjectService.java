@@ -26,6 +26,9 @@ public interface ProjectService {
     Optional<Project> getProjectById(@NonNull UUID id);
 
     @NonNull
+    Optional<Project> getVisibleProjectById(@NonNull UUID id, @Nullable UUID actorUserId);
+
+    @NonNull
     Optional<ProjectLocationsView> getProjectLocations(
             @NonNull UUID id,
             boolean upcomingOnly,

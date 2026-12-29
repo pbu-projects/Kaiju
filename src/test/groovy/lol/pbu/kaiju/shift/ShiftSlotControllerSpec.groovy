@@ -4,6 +4,7 @@ import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
@@ -11,6 +12,7 @@ import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.project.ContributionType
 import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.user.User
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -24,6 +26,9 @@ class ShiftSlotControllerSpec extends BaseControllerSpec {
 
     @Inject
     ShiftSlotRepository shiftSlotRepository
+
+    @Inject
+    ShiftController shiftController
 
     /********** Appointment Slots Tests **********/
 
@@ -258,9 +263,9 @@ class ShiftSlotControllerSpec extends BaseControllerSpec {
                 Argument.listOf(ShiftSlotView)
         )
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def outsiderEx = thrown(HttpClientResponseException)
-        outsiderEx.status == HttpStatus.FORBIDDEN
+        outsiderEx.status == HttpStatus.NOT_FOUND
 
         when: "an authorized organization member requests GET /shifts/{id}/slots"
         def memberResp = client.exchange(
@@ -308,9 +313,9 @@ class ShiftSlotControllerSpec extends BaseControllerSpec {
                 Argument.listOf(ShiftSlotView)
         )
 
-        then: "outsider gets 404 for soft-deleted project or 403 for draft/pending"
+        then: "outsider gets 404 NOT_FOUND across all non-active and soft-deleted projects"
         def outsiderEx = thrown(HttpClientResponseException)
-        outsiderEx.status == (projState == "soft-deleted" ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN)
+        outsiderEx.status == HttpStatus.NOT_FOUND
 
         when: "the owning org manager requests GET /shifts/{id}/slots"
         def managerReq = asOrgManager(HttpRequest.GET("/shifts/${shift.id()}/slots"), TestPersonas.LAURA_LOCAL_MANAGER)
@@ -411,5 +416,108 @@ class ShiftSlotControllerSpec extends BaseControllerSpec {
         def ex = thrown(HttpClientResponseException)
         ex.status == HttpStatus.CONFLICT
         shiftSlotRepository.findById(slotId).isPresent()
+    }
+
+    private UUID persistSlotShiftForState(String shiftState) {
+        if (shiftState == "NON_EXISTENT") {
+            return UUID.randomUUID()
+        }
+        Project proj = persistProjectForVisibilityState(shiftState)
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(SECONDS)
+        def shift = dataBuilder.shift().forProject(proj).asVirtual().withTimes(start, start.plusHours(2)).persist()
+        dataBuilder.addShiftSlot(shift.id(), start, start.plusHours(1), "Hidden Slot", 2, null)
+        return shift.id()
+    }
+
+    @Unroll
+    def "SLOTS | #callerKey gets 404 with uniform body on GET /shifts/{id}/slots for #shiftState"() {
+        given: "a missing shift baseline and a target shift with a slot in state #shiftState"
+        UUID missingId = UUID.randomUUID()
+        String missingBody = fetchNotFoundBody(
+                requestForVisibilityCaller("/shifts/${missingId}/slots", callerKey),
+                String,
+                [(missingId.toString()): "<ID>"]
+        )
+        UUID shiftId = persistSlotShiftForState(shiftState)
+
+        when: "the caller requests GET /shifts/{id}/slots"
+        client.exchange(requestForVisibilityCaller("/shifts/${shiftId}/slots", callerKey), Argument.listOf(ShiftSlotView))
+
+        then: "404 Not Found is returned with the same body as a missing shift"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(shiftId.toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        [shiftState, callerKey] << [
+                [
+                        "DRAFT_PROJECT", "PENDING_PROJECT", "PENDING_UPDATE_PROJECT",
+                        "FLAGGED_PROJECT", "REJECTED_PROJECT", "SOFT_DELETED_PROJECT",
+                        "NON_EXISTENT", "RESTRICTED_ORG_PRIVATE", "RESTRICTED_ORG_UNVERIFIED",
+                        "RESTRICTED_ORG_EXPIRED", "PERSONAL_WORKSPACE"
+                ],
+                ["anonymous", "VICTOR_VOLUNTEER", "URSULA_UTAH_ADMIN", "ETHAN_SIBLING_DIRECTOR"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "SLOTS | allows #authorizedRole to view slots on a private draft project shift"() {
+        given: "a private draft project shift with one slot in a covering region and an authorized viewer"
+        def ctx = persistPrivateDraftProjectWithLocation(null, true)
+        Shift shift = ctx.shift as Shift
+        UUID slotId = dataBuilder.addShiftSlot(
+                shift.id(),
+                shift.startTime(),
+                shift.startTime().plusMinutes(30),
+                "Authorized Slot",
+                2,
+                null
+        )
+        def authedReq = requestForAuthorizedProjectRole("/shifts/${shift.id()}/slots", authorizedRole, ctx)
+
+        when: "requesting GET /shifts/{id}/slots"
+        def response = client.exchange(authedReq, Argument.listOf(ShiftSlotView))
+
+        then: "200 OK is returned with the slot"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body()*.id() == [slotId]
+        }
+
+        where:
+        authorizedRole << [
+                "GLOBAL_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_MEMBER",
+                "PROJECT_SPONSOR", "COVERING_REGION_DIRECTOR", "COVERING_REGION_AGENT"
+        ]
+    }
+
+    @Unroll
+    def "SLOTS | soft-deleted user receives 401 UNAUTHORIZED uniformly for #shiftScenario shift"() {
+        given: "a soft-deleted user and a target shift ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (shiftScenario) {
+            case "activePublic" -> {
+                def org = dataBuilder.organization().asPublic().verified().persist()
+                def proj = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.ACTIVE).persist()
+                yield dataBuilder.shift().forProject(proj).asVirtual().persist().id()
+            }
+            case "draftHidden" -> {
+                def proj = dataBuilder.project().forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.DRAFT).persist()
+                yield dataBuilder.shift().forProject(proj).asVirtual().persist().id()
+            }
+            default -> UUID.randomUUID()
+        }
+
+        when: "the soft-deleted user calls ShiftController.getShiftSlots directly"
+        shiftController.getShiftSlots(targetId, createPrincipal(deletedUser.id()))
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        shiftScenario << ["activePublic", "draftHidden", "missing"]
     }
 }

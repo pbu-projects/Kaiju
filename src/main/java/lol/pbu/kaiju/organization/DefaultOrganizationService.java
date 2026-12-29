@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 public class DefaultOrganizationService implements OrganizationService {
 
     private static final String ORGANIZATION_NOT_FOUND = "Organization not found";
+    private static final String PARENT_NOT_FOUND = "Parent organization does not exist";
     private static final String ORGANIZATION_USER_NOT_FOUND = "Organization user not found";
     private static final String LEAD_ORG_ADMIN_EXISTS =
             "Organization already has a lead org admin. Use lead-admin transfer instead";
@@ -92,6 +93,11 @@ public class DefaultOrganizationService implements OrganizationService {
                 .filter(user -> !user.isDeleted())
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED, "Creator user not found"));
 
+        UUID parentId = organization.parentId();
+        if (parentId != null) {
+            authorizationService.authorizeOrganizationAdmin(creatorUserId, parentId);
+        }
+
         String normalizedWebsiteUrl = PublicUrls.normalizeAndValidate(
                 organization.websiteUrl(),
                 MAX_WEBSITE_URL_LENGTH,
@@ -114,9 +120,8 @@ public class DefaultOrganizationService implements OrganizationService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Personal workspaces must be private");
         }
 
-        UUID parentId = organization.parentId();
         if (parentId != null && !organizationRepository.existsById(parentId)) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Parent organization does not exist");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
         }
 
         Organization toSave = organization.withCreationDetails(
@@ -144,8 +149,15 @@ public class DefaultOrganizationService implements OrganizationService {
     public Organization updateOrganization(@NonNull UUID id, @NonNull Organization organization, @NonNull UUID actorUserId) {
         authorizationService.authorizeOrganizationUpdate(actorUserId, id);
 
+        // Lock the organization tree before loading existing.parentId() so a concurrent reparent
+        // cannot let a stale parent ID bypass the parent admin check.
+        organizationRepository.lockHierarchy();
+
         Organization existing = organizationRepository.findById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND));
+
+        UUID parentId = organization.parentId();
+        validateParentChange(id, existing.parentId(), parentId, actorUserId);
 
         String normalizedWebsiteUrl = PublicUrls.normalizeAndValidate(
                 organization.websiteUrl(),
@@ -165,16 +177,6 @@ public class DefaultOrganizationService implements OrganizationService {
         if (existing.organizationType() == OrganizationType.PERSONAL_WORKSPACE
                 && !Boolean.FALSE.equals(organization.isPublic())) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Personal workspaces must be private");
-        }
-
-        UUID parentId = organization.parentId();
-        if (parentId != null) {
-            if (parentId.equals(id)) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An organization cannot be its own parent");
-            }
-            if (!organizationRepository.existsById(parentId)) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Parent organization does not exist");
-            }
         }
 
         Organization toUpdate = existing.withUpdatedDetails(
@@ -506,10 +508,34 @@ public class DefaultOrganizationService implements OrganizationService {
                     OrganizationEndorsementStatus.APPROVED
             );
         }
-        throw new HttpStatusException(
-                HttpStatus.FORBIDDEN,
-                "Forbidden: You do not have permission to view endorsements for this organization"
-        );
+        throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
+    }
+
+    private void validateParentChange(
+            UUID organizationId,
+            @Nullable UUID currentParentId,
+            @Nullable UUID newParentId,
+            UUID actorUserId
+    ) {
+        if (newParentId == null) {
+            return;
+        }
+        if (newParentId.equals(organizationId)) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An organization cannot be its own parent");
+        }
+        if (newParentId.equals(currentParentId)) {
+            return;
+        }
+        authorizationService.authorizeOrganizationAdmin(actorUserId, newParentId);
+        if (!organizationRepository.existsById(newParentId)) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
+        }
+        if (organizationRepository.isAncestor(organizationId, newParentId)) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "An organization cannot be moved under one of its descendants"
+            );
+        }
     }
 
     @Nullable

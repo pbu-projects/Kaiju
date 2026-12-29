@@ -17,6 +17,7 @@ import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.shift.Shift;
 import lol.pbu.kaiju.shift.ShiftService;
 import lol.pbu.kaiju.shift.ShiftView;
+import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
@@ -99,6 +100,12 @@ public class ProjectReadService {
 
     @Transactional(readOnly = true)
     @NonNull
+    public Optional<Project> getVisibleProjectById(@NonNull UUID id, @Nullable UUID actorUserId) {
+        return findVisibleProject(() -> projectRepository.findByIdAndDeletedAtIsNull(id), actorUserId);
+    }
+
+    @Transactional(readOnly = true)
+    @NonNull
     public Optional<ProjectLocationsView> getProjectLocations(
             @NonNull UUID id,
             boolean upcomingOnly,
@@ -127,11 +134,10 @@ public class ProjectReadService {
             @Nullable UUID actorUserId
     ) {
         String normalizedSlug = Text.normalize(slug);
-        if (normalizedSlug == null) {
-            return Optional.empty();
-        }
         return findVisibleProject(
-                () -> projectRepository.findBySlugIgnoreCaseAndDeletedAtIsNull(normalizedSlug),
+                () -> normalizedSlug == null
+                        ? Optional.empty()
+                        : projectRepository.findBySlugIgnoreCaseAndDeletedAtIsNull(normalizedSlug),
                 actorUserId
         ).map(project -> toProjectDetailView(project, upcomingOnly));
     }
@@ -233,18 +239,9 @@ public class ProjectReadService {
             Supplier<Optional<Project>> projectLookup,
             @Nullable UUID actorUserId
     ) {
-        Optional<Project> projectOpt = projectLookup.get();
-        if (projectOpt.isEmpty()) {
-            return Optional.empty();
-        }
-        Project project = projectOpt.get();
-        if (!authorizationService.canViewProject(actorUserId, project)) {
-            if (actorUserId == null) {
-                return Optional.empty();
-            }
-            throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
-        }
-        return projectOpt;
+        User actor = actorUserId != null ? authorizationService.requireActor(actorUserId) : null;
+        return projectLookup.get()
+                .filter(project -> authorizationService.canViewProjectForActor(actor, project));
     }
 
     private ProjectDetailView toProjectDetailView(Project project, boolean upcomingOnly) {

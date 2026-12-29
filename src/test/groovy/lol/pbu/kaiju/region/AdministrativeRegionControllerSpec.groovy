@@ -22,7 +22,12 @@ import org.locationtech.jts.geom.PrecisionModel
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class AdministrativeRegionControllerSpec extends BaseControllerSpec {
@@ -876,5 +881,134 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
 
         where:
         referenceType << ["child region", "active project", "soft-deleted project"]
+    }
+
+    private boolean hasAnyRegionCycle() {
+        String sql = """
+            WITH RECURSIVE walk (id, parent_region_id, path, has_cycle) AS (
+                SELECT id, parent_region_id, ARRAY[id], FALSE
+                FROM administrative_regions
+                WHERE parent_region_id IS NOT NULL
+                UNION ALL
+                SELECT r.id, r.parent_region_id, w.path || r.id, r.id = ANY(w.path)
+                FROM administrative_regions r
+                JOIN walk w ON r.id = w.parent_region_id
+                WHERE NOT w.has_cycle
+            )
+            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+        """
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getBoolean(1)
+        }
+    }
+
+    @Unroll
+    def "HIERARCHY | rejects #hopCount-hop region cycle via HTTP PUT with 400 BAD_REQUEST"() {
+        given: "a chain of #hopCount administrative regions"
+        List<AdministrativeRegion> chain = []
+        AdministrativeRegion previous = null
+        (1..hopCount).each { int idx ->
+            previous = dataBuilder.region()
+                    .withName("Reg Hop ${hopCount}-${idx} ${UUID.randomUUID().toString().take(6)}")
+                    .withParent(previous)
+                    .withGeometry(createTestPolygon())
+                    .persist()
+            chain.add(previous)
+        }
+        AdministrativeRegion root = chain.first()
+        AdministrativeRegion leaf = chain.last()
+
+        when: "moving the root region under the leaf region"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/administrative-regions/${root.id()}",
+                        new UpdateAdministrativeRegionRequest(root.name(), leaf.id(), createCoordinates())
+                )),
+                AdministrativeRegion
+        )
+
+        then: "400 Bad Request is returned and root parentRegionId stays null"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            administrativeRegionRepository.findById(root.id()).orElseThrow().parentRegionId() == null
+        }
+
+        where:
+        hopCount << [1, 2, 3, 4]
+    }
+
+    def "HIERARCHY | concurrent opposing region reparents never commit a cycle"() {
+        expect: "across 10 rounds of opposing concurrent reparents, at most one succeeds and zero cycles exist"
+        (1..10).each { int round ->
+            def regA = dataBuilder.region().withName("Race Reg A ${round}").withGeometry(createTestPolygon()).persist()
+            def regB = dataBuilder.region().withName("Race Reg B ${round}").withGeometry(createTestPolygon()).persist()
+            def reqA = asGlobalAdmin(HttpRequest.PUT(
+                    "/administrative-regions/${regA.id()}",
+                    new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), createCoordinates())
+            ))
+            def reqB = asGlobalAdmin(HttpRequest.PUT(
+                    "/administrative-regions/${regB.id()}",
+                    new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), createCoordinates())
+            ))
+            CyclicBarrier barrier = new CyclicBarrier(2)
+            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                def futureA = pool.submit {
+                    barrier.await()
+                    try {
+                        return client.exchange(reqA, AdministrativeRegion).status
+                    } catch (HttpClientResponseException ex) {
+                        return ex.status
+                    }
+                }
+                def futureB = pool.submit {
+                    barrier.await()
+                    try {
+                        return client.exchange(reqB, AdministrativeRegion).status
+                    } catch (HttpClientResponseException ex) {
+                        return ex.status
+                    }
+                }
+                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
+                verifyAll {
+                    statuses.count { it == HttpStatus.OK } == 1
+                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+                    !hasAnyRegionCycle()
+                }
+            }
+        }
+    }
+
+    @Unroll
+    def "HIERARCHY | allows moving a region to #targetDescription"() {
+        given: "a region tree with root, two siblings, and a child under sibling 1"
+        def root = dataBuilder.region().withName("Reg Root ${targetKey}").withGeometry(createTestPolygon()).persist()
+        def sibling1 = dataBuilder.region().withName("Reg Sibling 1 ${targetKey}").withParent(root).withGeometry(createTestPolygon()).persist()
+        def sibling2 = dataBuilder.region().withName("Reg Sibling 2 ${targetKey}").withParent(root).withGeometry(createTestPolygon()).persist()
+        def child = dataBuilder.region().withName("Reg Moving Child ${targetKey}").withParent(sibling1).withGeometry(createTestPolygon()).persist()
+        UUID newParentId = targetKey == "sibling" ? sibling2.id() : null
+
+        when: "updating the child region's parentRegionId"
+        def resp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/administrative-regions/${child.id()}",
+                        new UpdateAdministrativeRegionRequest(child.name(), newParentId, createCoordinates())
+                )),
+                AdministrativeRegion
+        )
+
+        then: "200 OK is returned and parentRegionId matches the target"
+        verifyAll {
+            resp.status == HttpStatus.OK
+            resp.body().parentRegionId() == newParentId
+            administrativeRegionRepository.findById(child.id()).orElseThrow().parentRegionId() == newParentId
+        }
+
+        where:
+        targetKey | targetDescription
+        "sibling" | "a non-descendant sibling"
+        "root"    | "root (null parent)"
     }
 }

@@ -24,6 +24,7 @@ import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shared.Text;
+import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
@@ -179,11 +180,9 @@ public class OrganizationController {
     @Get("/{id}")
     public Optional<Organization> getOrganization(@PathVariable UUID id, Principal principal) {
         UUID callerId = UUID.fromString(principal.getName());
+        User actor = authorizationService.requireActor(callerId);
         return organizationService.getOrganizationById(id)
-                .map(org -> {
-                    authorizationService.authorizeOrganizationView(callerId, org);
-                    return org;
-                });
+                .filter(org -> authorizationService.canViewOrganizationForActor(actor, org));
     }
 
     @Post

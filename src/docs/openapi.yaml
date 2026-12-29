@@ -2103,9 +2103,8 @@ paths:
     get:
       summary: Lists the time slots for a shift in start-time order.
       description: Lists the time slots for a shift in start-time order. Matches the
-        same viewing rules as the shift itself. Throws 403 FORBIDDEN if a signed-in
-        caller cannot view the shift. Throws 404 NOT_FOUND if the shift does not exist
-        or is hidden from the caller.
+        same viewing rules as the shift itself. Throws 404 NOT_FOUND if the shift
+        does not exist or is hidden from the caller.
       operationId: getShiftSlots
       parameters:
       - name: id

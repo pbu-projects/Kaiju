@@ -3,9 +3,12 @@ package lol.pbu.kaiju.project
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.user.User
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -19,6 +22,9 @@ import static lol.pbu.kaiju.project.ProjectType.STANDARD
 
 @MicronautTest(transactional = false)
 class ProjectDetailControllerSpec extends BaseControllerSpec {
+    @Inject
+    ProjectController projectController
+
     /********** Public Locations & Schedules Tests **********/
 
     def "LOCATIONS | anonymous GET /projects/{id}/locations returns location details grouped with ordered schedules and remaining spots"() {
@@ -281,7 +287,7 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         ]
     }
 
-    def "LOCATIONS | non-active project locations allow authorized members and deny outsiders with 403"() {
+    def "LOCATIONS | non-active project locations allow authorized members and hide from outsiders with 404"() {
         given: "a draft project with one location"
         def location = dataBuilder.location()
                 .withName("Draft Location")
@@ -316,13 +322,13 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
                 ProjectLocationsView
         )
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
     }
 
     @Unroll
-    def "LOCATIONS | authenticated GET /projects/{id}/locations returns 403 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
+    def "LOCATIONS | authenticated GET /projects/{id}/locations returns 404 for outsiders and 200 for org members on #orgMode org"(String orgMode) {
         given: "an active project under a #orgMode organization with an org member"
         def org = persistRestrictedOrg(orgMode)
         def member = dataBuilder.user().asStandardUser().persist()
@@ -346,9 +352,9 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
                 ProjectLocationsView
         )
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
 
         when: "an organization member requests GET /projects/{id}/locations"
         def memberResp = client.exchange(
@@ -726,16 +732,16 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
         when: "an unauthorized authenticated user requests the draft project"
         client.exchange(asVolunteer(HttpRequest.GET(draftPath), TestPersonas.VICTOR_VOLUNTEER), ProjectDetailView)
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def userDraftEx = thrown(HttpClientResponseException)
-        userDraftEx.status == HttpStatus.FORBIDDEN
+        userDraftEx.status == HttpStatus.NOT_FOUND
 
         when: "an unauthorized authenticated user requests the private-org project"
         client.exchange(asVolunteer(HttpRequest.GET(privatePath), TestPersonas.VICTOR_VOLUNTEER), ProjectDetailView)
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def userPrivateEx = thrown(HttpClientResponseException)
-        userPrivateEx.status == HttpStatus.FORBIDDEN
+        userPrivateEx.status == HttpStatus.NOT_FOUND
 
         when: "the owning org manager requests their draft project and private-org manager requests their private project"
         def draftManagerResp = client.exchange(
@@ -761,5 +767,131 @@ class ProjectDetailControllerSpec extends BaseControllerSpec {
 
         where:
         endpointType << ["id detail", "slug"]
+    }
+
+    private String resolveDetailEndpointPath(String endpoint, UUID id, String slug) {
+        return switch (endpoint) {
+            case "locations" -> "/projects/${id}/locations"
+            case "detail" -> "/projects/${id}/detail"
+            case "slug" -> "/projects/slug/${slug}"
+            default -> throw new IllegalArgumentException("Unknown endpoint: ${endpoint}")
+        }
+    }
+
+    private Map<String, Object> persistDetailTargetForState(String projectState) {
+        if (projectState == "NON_EXISTENT") {
+            return [id: UUID.randomUUID(), slug: "missing-slug-${UUID.randomUUID()}"]
+        }
+        String slug = "vis-detail-${projectState.toLowerCase()}-${UUID.randomUUID().toString().take(8)}"
+        Project saved = persistProjectForVisibilityState(projectState, slug)
+        return [id: saved.id(), slug: saved.slug()]
+    }
+
+    @Unroll
+    def "DETAIL | #callerKey gets 404 with uniform body on #endpoint for #projectState project"() {
+        given: "a missing baseline and a target project in state #projectState"
+        UUID missingId = UUID.randomUUID()
+        String missingSlug = "missing-slug-${UUID.randomUUID()}"
+        String missingPath = resolveDetailEndpointPath(endpoint, missingId, missingSlug)
+        String missingBody = fetchNotFoundBody(
+                requestForVisibilityCaller(missingPath, callerKey),
+                String,
+                [(missingId.toString()): "<ID>", (missingSlug): "<SLUG>"]
+        )
+        Map target = persistDetailTargetForState(projectState)
+        String targetPath = resolveDetailEndpointPath(endpoint, target.id as UUID, target.slug as String)
+
+        when: "the caller requests #endpoint"
+        client.exchange(requestForVisibilityCaller(targetPath, callerKey), Map)
+
+        then: "404 Not Found is returned with the same body as a missing project"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(
+                    ex.response.getBody(String).orElse(""),
+                    [((target.id as UUID).toString()): "<ID>", (target.slug as String): "<SLUG>"]
+            ) == missingBody
+        }
+
+        where:
+        [endpoint, projectState, callerKey] << [
+                ["locations", "detail", "slug"],
+                [
+                        "DRAFT", "PENDING", "PENDING_UPDATE", "FLAGGED", "REJECTED",
+                        "SOFT_DELETED", "NON_EXISTENT", "RESTRICTED_ORG_PRIVATE",
+                        "RESTRICTED_ORG_UNVERIFIED", "RESTRICTED_ORG_EXPIRED", "PERSONAL_WORKSPACE"
+                ],
+                ["anonymous", "VICTOR_VOLUNTEER", "URSULA_UTAH_ADMIN", "ETHAN_SIBLING_DIRECTOR"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "DETAIL | allows #authorizedRole to view #endpoint of a draft project under a private org"() {
+        given: "a private draft project in a covering region and an authorized viewer"
+        String slug = "auth-detail-${UUID.randomUUID().toString().take(8)}"
+        def ctx = persistPrivateDraftProjectWithLocation(slug)
+        Project project = ctx.project as Project
+        String path = resolveDetailEndpointPath(endpoint, project.id(), slug)
+        def authedReq = requestForAuthorizedProjectRole(path, authorizedRole, ctx)
+
+        when: "requesting #endpoint"
+        def response = client.exchange(authedReq, Map)
+
+        then: "200 OK is returned"
+        response.status == HttpStatus.OK
+
+        where:
+        [endpoint, authorizedRole] << [
+                ["locations", "detail", "slug"],
+                [
+                        "GLOBAL_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_MEMBER",
+                        "PROJECT_SPONSOR", "COVERING_REGION_DIRECTOR", "COVERING_REGION_AGENT"
+                ]
+        ].combinations()
+    }
+
+    @Unroll
+    def "DETAIL | soft-deleted user receives 401 UNAUTHORIZED uniformly on #endpoint for #projectScenario project"() {
+        given: "a soft-deleted user and a target project"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId
+        String targetSlug
+        if (projectScenario == "blank") {
+            targetId = null
+            targetSlug = "   "
+        } else if (projectScenario == "missing") {
+            targetId = UUID.randomUUID()
+            targetSlug = "missing-slug-${UUID.randomUUID()}"
+        } else {
+            def org = projectScenario == "activePublic"
+                    ? dataBuilder.organization().asPublic().verified().persist()
+                    : dataBuilder.organization().asPrivate().unverified().persist()
+            targetSlug = "deleted-user-${projectScenario.toLowerCase()}-${UUID.randomUUID().toString().take(8)}"
+            def proj = dataBuilder.project()
+                    .forOrg(org)
+                    .withSlug(targetSlug)
+                    .withStatus(projectScenario == "activePublic" ? ACTIVE : DRAFT)
+                    .persist()
+            targetId = proj.id()
+        }
+        def principal = createPrincipal(deletedUser.id())
+
+        when: "the soft-deleted user calls #endpoint directly on ProjectController"
+        switch (endpoint) {
+            case "locations" -> projectController.getProjectLocations(targetId, false, principal)
+            case "detail" -> projectController.getProjectDetail(targetId, false, principal)
+            case "slug" -> projectController.getProjectDetailBySlug(targetSlug, false, principal)
+        }
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        [endpoint, projectScenario] << (
+                [["locations", "detail", "slug"], ["activePublic", "draftHidden", "missing"]].combinations()
+                + [["slug", "blank"]]
+        )
     }
 }

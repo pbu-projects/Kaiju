@@ -90,19 +90,8 @@ public class ProjectController {
     @Secured(IS_ANONYMOUS)
     @Get("/{id}")
     public Optional<Project> getProject(@PathVariable UUID id, @Nullable Principal principal) {
-        Optional<Project> projectOpt = projectService.getProjectById(id);
-        if (projectOpt.isEmpty()) {
-            return Optional.empty();
-        }
-        Project project = projectOpt.get();
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
-        if (!authorizationService.canViewProject(userId, project)) {
-            if (userId == null) {
-                return Optional.empty();
-            }
-            throw new HttpStatusException(HttpStatus.FORBIDDEN, "You do not have permission to view this project");
-        }
-        return projectOpt;
+        return projectService.getVisibleProjectById(id, userId);
     }
 
     /**

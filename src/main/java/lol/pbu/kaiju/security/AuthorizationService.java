@@ -510,29 +510,41 @@ public class AuthorizationService {
         if (userId == null) {
             return false;
         }
-        User user = requireActor(userId);
-        if (user.role().hasPermission(Permission.SYSTEM_ADMIN)) {
+        return canViewProjectForActor(requireActor(userId), project);
+    }
+
+    public boolean canViewProjectForActor(@Nullable User actor, @NonNull Project project) {
+        if (project.deletedAt() != null) {
+            return false;
+        }
+        if (project.status() == ACTIVE && isPubliclyVisible(project.organization())) {
+            return true;
+        }
+        if (actor == null) {
+            return false;
+        }
+        if (actor.role().hasPermission(Permission.SYSTEM_ADMIN)) {
             return true;
         }
         if (project.organization() != null
                 && project.organization().id() != null
-                && queryRepository.isAnyOrgMember(user.id(), project.organization().id())) {
+                && queryRepository.isAnyOrgMember(actor.id(), project.organization().id())) {
             return true;
         }
-        if (project.id() != null && queryRepository.isProjectSponsor(user.id(), project.id())) {
+        if (project.id() != null && queryRepository.isProjectSponsor(actor.id(), project.id())) {
             return true;
         }
-        if (!isRegionalAdmin(user) || project.id() == null) {
+        if (!isRegionalAdmin(actor) || project.id() == null) {
             return false;
         }
         long locationCount = queryRepository.countProjectLocations(project.id());
-        if (hasProjectJurisdiction(user, project.id(), locationCount)) {
+        if (hasProjectJurisdiction(actor, project.id(), locationCount)) {
             return true;
         }
         return locationCount == 0
                 && project.managingRegion() != null
                 && project.managingRegion().id() != null
-                && queryRepository.isUserInRegion(user.id(), project.managingRegion().id());
+                && queryRepository.isUserInRegion(actor.id(), project.managingRegion().id());
     }
 
     /**
@@ -579,6 +591,13 @@ public class AuthorizationService {
         return canViewProject(userId, shift.project());
     }
 
+    public boolean canViewShiftForActor(@Nullable User actor, @NonNull Shift shift) {
+        if (shift.project() == null) {
+            return false;
+        }
+        return canViewProjectForActor(actor, shift.project());
+    }
+
     public void authorizeShiftView(@Nullable UUID userId, @NonNull Shift shift) {
         if (!canViewShift(userId, shift)) {
             if (userId == null) {
@@ -595,9 +614,18 @@ public class AuthorizationService {
         if (userId == null) {
             return false;
         }
-        User user = requireActor(userId);
-        return user.role().hasPermission(Permission.SYSTEM_ADMIN)
-                || (organization.id() != null && queryRepository.isAnyOrgMember(user.id(), organization.id()));
+        return canViewOrganizationForActor(requireActor(userId), organization);
+    }
+
+    public boolean canViewOrganizationForActor(@Nullable User actor, @NonNull Organization organization) {
+        if (isPubliclyVisible(organization)) {
+            return true;
+        }
+        if (actor == null) {
+            return false;
+        }
+        return actor.role().hasPermission(Permission.SYSTEM_ADMIN)
+                || (organization.id() != null && queryRepository.isAnyOrgMember(actor.id(), organization.id()));
     }
 
     public void authorizeOrganizationView(@Nullable UUID actorUserId, @NonNull Organization organization) {

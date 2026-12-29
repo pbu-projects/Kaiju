@@ -6,6 +6,7 @@ import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
@@ -15,8 +16,11 @@ import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectService
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.user.User
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @MicronautTest(transactional = false)
@@ -125,7 +129,7 @@ class ShiftPublicViewControllerSpec extends BaseControllerSpec {
         }
     }
 
-    def "READ | should return 403 Forbidden when standard user requests unauthorized draft or pending shift"() {
+    def "READ | should return 404 Not Found when standard user requests unauthorized draft or pending shift"() {
         given: "a shift belonging to a pending project"
         def pendingProj = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
@@ -144,9 +148,9 @@ class ShiftPublicViewControllerSpec extends BaseControllerSpec {
                 ShiftView
         )
 
-        then: "403 Forbidden is returned"
+        then: "404 Not Found is returned"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
     }
 
     def "READ | should return 404 Not Found for a non-existent shift ID"() {
@@ -257,7 +261,7 @@ class ShiftPublicViewControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "READ | authenticated GET /shifts/{id} returns 403 for outsiders and 200 for org members on #orgMode organization"(String orgMode) {
+    def "READ | authenticated GET /shifts/{id} returns 404 for outsiders and 200 for org members on #orgMode organization"(String orgMode) {
         given: "an active project shift belonging to a #orgMode organization with an org member"
         def restricted = persistRestrictedOrgShift(orgMode)
         def member = dataBuilder.user().asStandardUser().persist()
@@ -269,9 +273,9 @@ class ShiftPublicViewControllerSpec extends BaseControllerSpec {
                 ShiftView
         )
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
 
         when: "an organization member requests the shift"
         def memberResp = client.exchange(
@@ -638,5 +642,97 @@ class ShiftPublicViewControllerSpec extends BaseControllerSpec {
 
         where:
         sortField << ["project.title", "location.name", "unknownField"]
+    }
+
+    private UUID persistShiftForVisibilityState(String shiftState) {
+        if (shiftState == "NON_EXISTENT") {
+            return UUID.randomUUID()
+        }
+        Project proj = persistProjectForVisibilityState(shiftState)
+        return dataBuilder.shift().forProject(proj).asVirtual().persist().id()
+    }
+
+    @Unroll
+    def "READ | #callerKey gets 404 with uniform body for hidden or missing shift (#shiftState)"() {
+        given: "a missing shift baseline and a target shift in state #shiftState"
+        UUID missingId = UUID.randomUUID()
+        String missingBody = fetchNotFoundBody(
+                requestForVisibilityCaller("/shifts/${missingId}", callerKey),
+                String,
+                [(missingId.toString()): "<ID>"]
+        )
+        UUID shiftId = persistShiftForVisibilityState(shiftState)
+
+        when: "the caller requests GET /shifts/{id}"
+        client.exchange(requestForVisibilityCaller("/shifts/${shiftId}", callerKey), ShiftView)
+
+        then: "404 Not Found is returned with the same body as a missing shift"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(shiftId.toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        [shiftState, callerKey] << [
+                [
+                        "DRAFT_PROJECT", "PENDING_PROJECT", "PENDING_UPDATE_PROJECT",
+                        "FLAGGED_PROJECT", "REJECTED_PROJECT", "SOFT_DELETED_PROJECT",
+                        "NON_EXISTENT", "RESTRICTED_ORG_PRIVATE", "RESTRICTED_ORG_UNVERIFIED",
+                        "RESTRICTED_ORG_EXPIRED", "PERSONAL_WORKSPACE"
+                ],
+                ["anonymous", "VICTOR_VOLUNTEER", "URSULA_UTAH_ADMIN", "ETHAN_SIBLING_DIRECTOR"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "READ | allows #authorizedRole to view a shift on a private draft project"() {
+        given: "a private draft project shift in a covering region and an authorized viewer"
+        def ctx = persistPrivateDraftProjectWithLocation(null, true)
+        Shift shift = ctx.shift as Shift
+        def authedReq = requestForAuthorizedProjectRole("/shifts/${shift.id()}", authorizedRole, ctx)
+
+        when: "requesting GET /shifts/{id}"
+        def response = client.exchange(authedReq, ShiftView)
+
+        then: "200 OK is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().id() == shift.id()
+        }
+
+        where:
+        authorizedRole << [
+                "GLOBAL_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_MEMBER",
+                "PROJECT_SPONSOR", "COVERING_REGION_DIRECTOR", "COVERING_REGION_AGENT"
+        ]
+    }
+
+    @Unroll
+    def "READ | soft-deleted user receives 401 UNAUTHORIZED uniformly for #shiftScenario shift"() {
+        given: "a soft-deleted user and a target shift ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (shiftScenario) {
+            case "activePublic" -> {
+                def org = dataBuilder.organization().asPublic().verified().persist()
+                def proj = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.ACTIVE).persist()
+                yield dataBuilder.shift().forProject(proj).asVirtual().persist().id()
+            }
+            case "draftHidden" -> {
+                def proj = dataBuilder.project().forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.DRAFT).persist()
+                yield dataBuilder.shift().forProject(proj).asVirtual().persist().id()
+            }
+            default -> UUID.randomUUID()
+        }
+
+        when: "the soft-deleted user calls ShiftController.getShift directly"
+        shiftController.getShift(targetId, createPrincipal(deletedUser.id()))
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        shiftScenario << ["activePublic", "draftHidden", "missing"]
     }
 }

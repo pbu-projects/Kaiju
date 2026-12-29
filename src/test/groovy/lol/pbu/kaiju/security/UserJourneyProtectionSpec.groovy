@@ -69,7 +69,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "standard user gets 403 when viewing another org's draft project"() {
+    def "standard user gets 404 when viewing another org's draft project"() {
         given: "a draft project for Denver Metro Branch"
         def draft = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
@@ -84,9 +84,9 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
                 Project
         )
 
-        then: "access is denied with 403 FORBIDDEN"
+        then: "the draft project is hidden with 404 NOT_FOUND"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
     }
 
     def "org manager gets 404 when viewing soft-deleted project"() {
@@ -181,7 +181,7 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
         "global admin" | TestPersonas.SARAH_ADMIN
     }
 
-    def "standard user gets 403 when viewing draft project shift"() {
+    def "standard user gets 404 when viewing draft project shift"() {
         given: "a shift on a draft project"
         def draftProject = dataBuilder.project()
                 .forOrg(TestPersonas.DENVER_METRO_BRANCH_ID)
@@ -200,9 +200,9 @@ class UserJourneyProtectionSpec extends BaseControllerSpec {
                 ShiftView
         )
 
-        then: "access is blocked with 403 FORBIDDEN"
+        then: "the shift is hidden with 404 NOT_FOUND"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        e.status == HttpStatus.NOT_FOUND
     }
 
     def "org manager gets 404 when viewing soft-deleted project shift"() {

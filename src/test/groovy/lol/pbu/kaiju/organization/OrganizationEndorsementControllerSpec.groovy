@@ -3,11 +3,14 @@ package lol.pbu.kaiju.organization
 import io.micronaut.core.type.Argument
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
+import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.user.User
 import spock.lang.Unroll
 
 import java.time.OffsetDateTime
@@ -446,7 +449,7 @@ class OrganizationEndorsementControllerSpec extends BaseControllerSpec {
 
         where:
         [viewerType, orgState] << [["globalAdmin", "orgMember", "outsider"], ["public-verified", "private-unverified"]].combinations()
-        expectedStatus = (viewerType == "outsider" && orgState == "private-unverified") ? HttpStatus.FORBIDDEN : HttpStatus.OK
+        expectedStatus = (viewerType == "outsider" && orgState == "private-unverified") ? HttpStatus.NOT_FOUND : HttpStatus.OK
         expectedCount = (viewerType == "outsider") ? 1 : 2
     }
 
@@ -582,5 +585,149 @@ class OrganizationEndorsementControllerSpec extends BaseControllerSpec {
         then: "401 UNAUTHORIZED is returned"
         def ex = thrown(HttpClientResponseException)
         ex.status == HttpStatus.UNAUTHORIZED
+    }
+
+    @Unroll
+    def "ENDORSEMENT READ | hidden or missing organization (#orgState) returns 404 with uniform body for #outsiderPersona.displayName"() {
+        given: "a missing UUID baseline and a target organization in state #orgState"
+        UUID missingId = UUID.randomUUID()
+        String missingBody = fetchNotFoundBody(
+                asPersona(HttpRequest.GET("/organizations/${missingId}/endorsements"), outsiderPersona),
+                String,
+                [(missingId.toString()): "<ID>"]
+        )
+
+        UUID targetId
+        if (orgState == "nonExistent") {
+            targetId = UUID.randomUUID()
+        } else if (orgState == "PERSONAL_WORKSPACE") {
+            targetId = dataBuilder.organization().withName("Workspace Endorse ${UUID.randomUUID().toString().take(6)}").asPersonalWorkspace().persist().id()
+        } else {
+            targetId = persistRestrictedOrg(orgState).id()
+        }
+
+        when: "the outsider requests GET /organizations/{id}/endorsements"
+        client.exchange(asPersona(HttpRequest.GET("/organizations/${targetId}/endorsements"), outsiderPersona), Argument.listOf(OrganizationEndorsement))
+
+        then: "404 Not Found is returned with the same body as a missing UUID"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(targetId.toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        [orgState, outsiderPersona] << [
+                ["private", "UNVERIFIED", "PENDING_REVIEW", "SUSPENDED", "REVOKED", "expired", "PERSONAL_WORKSPACE", "nonExistent"],
+                [TestPersonas.VICTOR_VOLUNTEER, TestPersonas.URSULA_UTAH_ADMIN, TestPersonas.RACHEL_STATE_DIRECTOR, TestPersonas.SAMUEL_STATE_AGENT]
+        ].combinations()
+    }
+
+    @Unroll
+    def "ENDORSEMENT READ | allows #authorizedRole to view pending endorsements of a private unverified organization"() {
+        given: "a private unverified organization with a pending endorsement and a viewer with #authorizedRole"
+        def org = dataBuilder.organization().withName("Private Endorsements Org ${authorizedRole}").asPrivate().unverified().persist()
+        def endorsingOrg = dataBuilder.organization().withName("Endorsing Partner ${UUID.randomUUID().toString().take(6)}").asPublic().verified().persist()
+        User requester = dataBuilder.user().asStandardUser().persist()
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC)
+        OrganizationEndorsement pendingEndorsement = endorsementRepository.save(new OrganizationEndorsement(
+                null,
+                endorsingOrg.id(),
+                org.id(),
+                OrganizationEndorsementStatus.PENDING,
+                "Pending endorsement",
+                null,
+                requester.id(),
+                null,
+                now,
+                now,
+                null
+        ))
+
+        MutableHttpRequest<?> request = HttpRequest.GET("/organizations/${org.id()}/endorsements")
+        MutableHttpRequest<?> authedRequest
+        if (authorizedRole == "GLOBAL_ADMIN") {
+            authedRequest = asGlobalAdmin(request)
+        } else {
+            User viewer = dataBuilder.user().asStandardUser().persist()
+            switch (authorizedRole) {
+                case "LEAD_ORG_ADMIN" -> dataBuilder.organizationUser().asLeadOrgAdmin(viewer, org).persist()
+                case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(viewer, org).persist()
+                case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(viewer, org).persist()
+                case "ORG_SPONSOR" -> dataBuilder.organizationUser().asOrgSponsor(viewer, org).persist()
+                case "ORG_MEMBER" -> dataBuilder.organizationUser().asOrgMember(viewer, org).persist()
+            }
+            authedRequest = asStandardUser(request, viewer.id().toString())
+        }
+
+        when: "requesting GET /organizations/{id}/endorsements"
+        def response = client.exchange(authedRequest, Argument.listOf(OrganizationEndorsement))
+
+        then: "200 OK is returned with the pending endorsement"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body()*.id() == [pendingEndorsement.id()]
+            response.body()[0].status() == OrganizationEndorsementStatus.PENDING
+        }
+
+        where:
+        authorizedRole << ["GLOBAL_ADMIN", "LEAD_ORG_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER"]
+    }
+
+    @Unroll
+    def "ENDORSEMENT READ | hides private org endorsements with 404 and uniform body from #outsiderRole"() {
+        given: "a private org linked to Denver region, an active project with an external sponsor, and a missing baseline"
+        def org = dataBuilder.organization().withName("Private Endorse Region Org ${outsiderRole.take(6)}").asPrivate().unverified().persist()
+        dataBuilder.linkOrganizationToRegion(org.id(), TestPersonas.DENVER_COUNTY_REGION_ID)
+        def project = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.ACTIVE).persist()
+        User sponsor = dataBuilder.user().asStandardUser().persist()
+        assignProjectSponsor(sponsor.id(), project.id())
+
+        UUID missingId = UUID.randomUUID()
+        def missingRequest = outsiderRole == "regional director"
+                ? asRegionDirector(HttpRequest.GET("/organizations/${missingId}/endorsements"), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+                : asStandardUser(HttpRequest.GET("/organizations/${missingId}/endorsements"), sponsor.id().toString())
+        String missingBody = fetchNotFoundBody(missingRequest, String, [(missingId.toString()): "<ID>"])
+
+        def request = outsiderRole == "regional director"
+                ? asRegionDirector(HttpRequest.GET("/organizations/${org.id()}/endorsements"), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+                : asStandardUser(HttpRequest.GET("/organizations/${org.id()}/endorsements"), sponsor.id().toString())
+
+        when: "the #outsiderRole requests GET /organizations/{id}/endorsements"
+        client.exchange(request, Argument.listOf(OrganizationEndorsement))
+
+        then: "404 Not Found is returned with the same body as a missing UUID"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(org.id().toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        outsiderRole << ["regional director", "non-member project sponsor"]
+    }
+
+    @Unroll
+    def "ENDORSEMENT READ | soft-deleted user receives 401 UNAUTHORIZED uniformly for #orgScenario organization"() {
+        given: "a soft-deleted user and a target organization ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (orgScenario) {
+            case "public" -> dataBuilder.organization().asPublic().verified().persist().id()
+            case "private" -> dataBuilder.organization().asPrivate().unverified().persist().id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "the soft-deleted user requests GET /organizations/{id}/endorsements"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/organizations/${targetId}/endorsements"), deletedUser.id().toString()),
+                Argument.listOf(OrganizationEndorsement)
+        )
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        orgScenario << ["public", "private", "missing"]
     }
 }

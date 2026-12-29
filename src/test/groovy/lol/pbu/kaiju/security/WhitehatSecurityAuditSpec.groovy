@@ -208,9 +208,9 @@ class WhitehatSecurityAuditSpec extends BaseControllerSpec {
         when: "a standard user looks up the private organization by ID"
         client.exchange(asStandardUser(HttpRequest.GET("/organizations/${privateOrg.id()}").accept(MediaType.APPLICATION_JSON_TYPE)), Map)
 
-        then: "access should be denied or hidden"
+        then: "the private organization is hidden with 404 NOT_FOUND"
         def e = thrown(HttpClientResponseException)
-        e.status in [HttpStatus.FORBIDDEN, HttpStatus.NOT_FOUND]
+        e.status == HttpStatus.NOT_FOUND
     }
 
     def "standard user cannot create new user accounts"() {

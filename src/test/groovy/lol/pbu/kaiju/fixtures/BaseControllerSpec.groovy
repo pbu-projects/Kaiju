@@ -4,16 +4,21 @@ import groovy.util.logging.Slf4j
 import io.micronaut.context.annotation.Property
 import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
 import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpStatus
 import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.BlockingHttpClient
 import io.micronaut.http.client.HttpClient
 import io.micronaut.http.client.annotation.Client
+import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.security.token.generator.TokenGenerator
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.builder.KaijuDataBuilder
 import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.project.Project
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.region.AdministrativeRegion
+import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
@@ -203,6 +208,126 @@ abstract class BaseControllerSpec extends Specification {
             case "globalAdmin" -> asGlobalAdmin(HttpRequest.GET(path))
             default -> throw new IllegalArgumentException(viewerRole)
         }
+    }
+
+    protected String fetchNotFoundBody(
+            HttpRequest<?> request,
+            Class<?> responseType = String,
+            Map<String, String> replacements = [:]
+    ) {
+        try {
+            def resp = client.exchange(request, responseType)
+            throw new AssertionError("Expected 404 NOT_FOUND for ${request.path} but got ${resp.status}")
+        } catch (HttpClientResponseException ex) {
+            assert ex.status == HttpStatus.NOT_FOUND : "Expected 404 NOT_FOUND for ${request.path} but got ${ex.status}"
+            return normalizeErrorBody(ex.response.getBody(String).orElse(""), replacements)
+        }
+    }
+
+    protected String normalizeErrorBody(String body, Map<String, String> replacements = [:]) {
+        String normalized = body ?: ""
+        replacements.each { String token, String placeholder ->
+            normalized = normalized.replace(token, placeholder)
+        }
+        return normalized
+    }
+
+    protected MutableHttpRequest<?> requestForVisibilityCaller(String path, String callerKey) {
+        MutableHttpRequest<?> request = HttpRequest.GET(path)
+        return switch (callerKey) {
+            case "anonymous" -> request
+            case "VICTOR_VOLUNTEER" -> asVolunteer(request, TestPersonas.VICTOR_VOLUNTEER)
+            case "URSULA_UTAH_ADMIN" -> asOrgAdmin(request, TestPersonas.URSULA_UTAH_ADMIN)
+            case "ETHAN_SIBLING_DIRECTOR" -> asRegionDirector(request, TestPersonas.ETHAN_SIBLING_DIRECTOR)
+            default -> throw new IllegalArgumentException("Unknown callerKey: ${callerKey}")
+        }
+    }
+
+    protected Project persistProjectForVisibilityState(String projectState, String slug = null) {
+        def builder = dataBuilder.project()
+        if (slug != null) {
+            builder.withSlug(slug)
+        }
+        switch (projectState) {
+            case "DRAFT", "DRAFT_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.DRAFT)
+            case "PENDING", "PENDING_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.PENDING)
+            case "PENDING_UPDATE", "PENDING_UPDATE_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.PENDING_UPDATE)
+            case "FLAGGED", "FLAGGED_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.FLAGGED)
+            case "REJECTED", "REJECTED_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.REJECTED)
+            case "SOFT_DELETED", "SOFT_DELETED_PROJECT" -> builder.forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(ProjectStatus.ACTIVE).deleted()
+            case "RESTRICTED_ORG_PRIVATE" -> builder.forOrg(persistRestrictedOrg("private")).withStatus(ProjectStatus.ACTIVE)
+            case "RESTRICTED_ORG_UNVERIFIED" -> builder.forOrg(persistRestrictedOrg("UNVERIFIED")).withStatus(ProjectStatus.ACTIVE)
+            case "RESTRICTED_ORG_EXPIRED" -> builder.forOrg(persistRestrictedOrg("expired")).withStatus(ProjectStatus.ACTIVE)
+            case "PERSONAL_WORKSPACE" -> builder.forOrg(dataBuilder.organization().asPersonalWorkspace().persist()).withStatus(ProjectStatus.ACTIVE)
+            default -> throw new IllegalArgumentException("Unknown projectState: ${projectState}")
+        }
+        return builder.persist()
+    }
+
+    protected Map<String, Object> persistPrivateDraftProjectWithLocation(String slug = null, boolean withShift = false) {
+        def org = dataBuilder.organization().asPrivate().unverified().persist()
+        Polygon poly = new GeometryFactory().createPolygon([
+                new Coordinate(-105.2, 39.6), new Coordinate(-104.8, 39.6),
+                new Coordinate(-104.8, 39.9), new Coordinate(-105.2, 39.9),
+                new Coordinate(-105.2, 39.6)
+        ] as Coordinate[])
+        poly.setSRID(4326)
+        def region = dataBuilder.region()
+                .withName("Auth Vis Reg ${UUID.randomUUID().toString().take(6)}")
+                .withGeometry(poly)
+                .persist()
+        def location = dataBuilder.location()
+                .withName("Auth Vis Loc")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def projectBuilder = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(region)
+                .atLocation(location)
+                .withStatus(ProjectStatus.DRAFT)
+        if (slug != null) {
+            projectBuilder.withSlug(slug)
+        }
+        def project = projectBuilder.persist()
+        def shift = withShift
+                ? dataBuilder.shift().forProject(project).atLocation(location).persist()
+                : null
+        return [org: org, region: region, location: location, project: project, shift: shift]
+    }
+
+    protected MutableHttpRequest<?> requestForAuthorizedProjectRole(
+            String path,
+            String authorizedRole,
+            Map<String, Object> ctx
+    ) {
+        MutableHttpRequest<?> baseReq = HttpRequest.GET(path)
+        if (authorizedRole == "GLOBAL_ADMIN") {
+            return asGlobalAdmin(baseReq)
+        }
+        Organization org = ctx.org as Organization
+        AdministrativeRegion region = ctx.region as AdministrativeRegion
+        Project project = ctx.project as Project
+        if (authorizedRole in ["COVERING_REGION_DIRECTOR", "COVERING_REGION_AGENT"]) {
+            UserRole userRole = authorizedRole == "COVERING_REGION_DIRECTOR"
+                    ? UserRole.REGION_DIRECTOR
+                    : UserRole.REGION_AGENT
+            User regUser = dataBuilder.user().withRole(userRole).persist()
+            if (authorizedRole == "COVERING_REGION_DIRECTOR") {
+                dataBuilder.regionUser().asRegionDirector(regUser, region).persist()
+            } else {
+                dataBuilder.regionUser().asRegionAgent(regUser, region).persist()
+            }
+            return authenticated(baseReq, regUser.id().toString(), [regUser.role().name()])
+        }
+        User user = dataBuilder.user().asStandardUser().persist()
+        switch (authorizedRole) {
+            case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(user, org).persist()
+            case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(user, org).persist()
+            case "ORG_MEMBER" -> dataBuilder.organizationUser().asOrgMember(user, org).persist()
+            case "PROJECT_SPONSOR" -> assignProjectSponsor(user.id(), project.id())
+            default -> throw new IllegalArgumentException("Unknown authorizedRole: ${authorizedRole}")
+        }
+        return asStandardUser(baseReq, user.id().toString())
     }
 
     protected <T> MutableHttpRequest<T> asPersona(MutableHttpRequest<T> request, TestPersonas.Persona persona) {

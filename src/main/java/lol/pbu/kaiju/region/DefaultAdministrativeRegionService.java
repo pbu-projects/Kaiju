@@ -201,18 +201,14 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
         User actor = resolveActor(actorUserId);
         Polygon polygon = spatialMappingService.toValidPolygon(request.coordinates(), INVALID_GEOMETRY);
 
-        UUID parentRegionId = request.parentRegionId();
-        if (parentRegionId != null) {
-            if (id.equals(parentRegionId)) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An administrative region cannot be its own parent");
-            }
-            if (!regionRepository.existsById(parentRegionId)) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
-            }
-        }
+        // Lock the region tree before reading existing.parentRegionId() so concurrent reparents cannot form cycles.
+        regionRepository.lockHierarchy();
 
         AdministrativeRegion existing = regionRepository.findById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND));
+
+        UUID parentRegionId = request.parentRegionId();
+        validateParentRegionChange(id, existing.parentRegionId(), parentRegionId);
 
         AdministrativeRegion updated = existing.withUpdatedDetails(
                 request.name(),
@@ -224,6 +220,31 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
         String metadata = buildMetadata(Map.of("previousName", existing.name(), "newName", saved.name()));
         auditService.recordAdministrativeRegionAudit(id, actor, RegionAuditAction.UPDATE, metadata);
         return saved;
+    }
+
+    private void validateParentRegionChange(
+            UUID regionId,
+            @Nullable UUID currentParentRegionId,
+            @Nullable UUID newParentRegionId
+    ) {
+        if (newParentRegionId == null) {
+            return;
+        }
+        if (regionId.equals(newParentRegionId)) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "An administrative region cannot be its own parent");
+        }
+        if (newParentRegionId.equals(currentParentRegionId)) {
+            return;
+        }
+        if (!regionRepository.existsById(newParentRegionId)) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
+        }
+        if (regionRepository.isAncestor(regionId, newParentRegionId)) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "An administrative region cannot be moved under one of its descendants"
+            );
+        }
     }
 
     @Override
