@@ -14,7 +14,22 @@ import java.net.http.HttpResponse as JavaHttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 
+/**
+ * Drives live browser sign-in and admin calls against Authentik during integration tests.
+ *
+ * <p>Uses Java's built-in {@link JavaHttpClient} instead of Micronaut's HTTP client because:
+ * <ul>
+ *   <li>It plugs into a custom {@link CookieHandler} so login and session cookies carry across
+ *       steps like a real browser (including {@code Secure} cookies over local {@code http://localhost}).</li>
+ *   <li>Each flow can choose whether to follow redirects or stop at every {@code 302}/{@code 303}
+ *       hop to inspect {@code Location} and {@code Set-Cookie} headers.</li>
+ *   <li>Tests create this helper as a plain {@code @Shared} object outside Micronaut's app context.</li>
+ *   <li>It returns raw responses and headers for every status code without throwing on {@code 3xx}/{@code 4xx}.</li>
+ * </ul>
+ */
 class AuthentikTestDriver {
+
+    private static final String HEADER_SET_COOKIE = "Set-Cookie"
 
     private final String baseUrl
     private final String issuer
@@ -77,7 +92,7 @@ class AuthentikTestDriver {
 
             @Override
             void put(URI uri, Map<String, List<String>> responseHeaders) {
-                List<String> setCookieHeaders = responseHeaders.find { k, v -> "Set-Cookie".equalsIgnoreCase(k) }?.value
+                List<String> setCookieHeaders = responseHeaders.find { k, v -> HEADER_SET_COOKIE.equalsIgnoreCase(k) }?.value
                 if (setCookieHeaders == null) {
                     return
                 }
@@ -108,6 +123,7 @@ class AuthentikTestDriver {
     }
 
     void loginUserToAuthentik(CookieHandler handler, String username, String password = "KaijuCommunity2026!") {
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NORMAL)
@@ -159,6 +175,7 @@ class AuthentikTestDriver {
 
         loginUserToAuthentik(handler, username, password)
 
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         return JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NEVER)
@@ -219,6 +236,7 @@ class AuthentikTestDriver {
     OAuthLoginResult executeBrowserOAuthLogin(int serverPort, String username, String password = "KaijuCommunity2026!") {
         Map<String, String> cookies = [:]
         CookieHandler handler = createCookieJar(cookies)
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         JavaHttpClient browser = JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NEVER)
@@ -258,15 +276,20 @@ class AuthentikTestDriver {
                 .build()
         JavaHttpResponse<String> callbackResp = browser.send(callbackReq, JavaHttpResponse.BodyHandlers.ofString())
 
+        List<String> loginSetCookieHeaders = loginResp.headers().allValues(HEADER_SET_COOKIE)
+        List<String> callbackSetCookieHeaders = callbackResp.headers().allValues(HEADER_SET_COOKIE)
+
         return new OAuthLoginResult(
                 loginResp.statusCode(),
                 authorizeUrl,
                 loginCookies,
+                loginSetCookieHeaders,
                 authResp.statusCode(),
                 callbackUrl,
                 callbackResp.statusCode(),
                 callbackResp.headers().firstValue("Location").orElse(null),
                 cookies,
+                callbackSetCookieHeaders,
                 browser
         )
     }
@@ -324,6 +347,7 @@ class AuthentikTestDriver {
     private JavaHttpClient createAdminClient(Map<String, String> cookies) {
         CookieHandler handler = createCookieJar(cookies)
         loginUserToAuthentik(handler, "sarah.admin1@kaiju.local")
+        // Uses Java's HttpClient instead of Micronaut's; see class Javadoc.
         return JavaHttpClient.newBuilder()
                 .version(JavaHttpClient.Version.HTTP_1_1)
                 .followRedirects(JavaHttpClient.Redirect.NORMAL)
@@ -359,33 +383,47 @@ class AuthentikTestDriver {
         final int loginStatus
         final String authorizeUrl
         final Map<String, String> loginCookies
+        final List<String> loginSetCookieHeaders
         final int authStatus
         final String callbackUrl
         final int callbackStatus
         final String location
         final Map<String, String> cookies
+        final List<String> callbackSetCookieHeaders
         final JavaHttpClient browser
 
         OAuthLoginResult(
                 int loginStatus,
                 String authorizeUrl,
                 Map<String, String> loginCookies,
+                List<String> loginSetCookieHeaders,
                 int authStatus,
                 String callbackUrl,
                 int callbackStatus,
                 String location,
                 Map<String, String> cookies,
+                List<String> callbackSetCookieHeaders,
                 JavaHttpClient browser
         ) {
             this.loginStatus = loginStatus
             this.authorizeUrl = authorizeUrl
             this.loginCookies = loginCookies
+            this.loginSetCookieHeaders = List.copyOf(loginSetCookieHeaders)
             this.authStatus = authStatus
             this.callbackUrl = callbackUrl
             this.callbackStatus = callbackStatus
             this.location = location
             this.cookies = cookies
+            this.callbackSetCookieHeaders = List.copyOf(callbackSetCookieHeaders)
             this.browser = browser
+        }
+
+        String findLoginSetCookie(String cookieName) {
+            return loginSetCookieHeaders.find { it.startsWith("${cookieName}=") }
+        }
+
+        String findCallbackSetCookie(String cookieName) {
+            return callbackSetCookieHeaders.find { it.startsWith("${cookieName}=") }
         }
 
         boolean hasSecurityCookies() {

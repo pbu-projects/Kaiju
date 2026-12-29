@@ -51,6 +51,32 @@ Kaiju sets a secure `JWT` session cookie in Jenny's browser and redirects her to
 
 image::oauth-login-flow.svg[align="center",width=100%]
 
+== Browser Cookie Security and CSRF Protection
+
+When a volunteer signs in directly through Kaiju, the browser stores a `JWT` session cookie. Kaiju sets strict cookie flags and checks request headers so other websites cannot hijack a volunteer's active session.
+
+=== Default Cookie Flags
+
+* **Access and Refresh Cookies (`JWT`, `JWT_REFRESH_TOKEN`)**: Set `HttpOnly=true` so browser scripts cannot read the cookie, `SameSite=Lax` (`KAIJU_SECURITY_COOKIE_SAME_SITE`) so third-party form posts and background calls do not carry the session cookie, and `Secure=true` (`KAIJU_SECURITY_COOKIE_SECURE`) so cookies only travel over HTTPS even behind a reverse proxy or load balancer that handles HTTPS encryption before forwarding plain HTTP to Kaiju.
+* **OAuth2 Handshake Cookies (`OAUTH2_STATE`, `OAUTH2_PKCE`, `OPENID_NONCE`)**: Default to `HttpOnly=true` and `Secure=true` (`KAIJU_SECURITY_COOKIE_SECURE`). Micronaut's OAuth2 cookie configuration does not expose a `SameSite` setting, so top-level redirects back from Authentik keep working.
+* **SameSite Values**: `KAIJU_SECURITY_COOKIE_SAME_SITE` defaults to `Lax` and accepts `Lax` or `Strict` (use exact title-case `Lax` or `Strict`; invalid or unrecognized values silently drop the `SameSite` attribute from cookies). Avoid `None`.
+* **Local Plain-HTTP Testing**: Set `KAIJU_SECURITY_COOKIE_SECURE=false` only for local plain-HTTP Docker Compose setups where HTTPS is not turned on.
+
+WARNING: Never pair `KAIJU_SECURITY_COOKIE_SAME_SITE=None` with `KAIJU_SECURITY_COOKIE_SECURE=false` (modern browsers reject `SameSite=None` cookies unless `Secure` is also set), and never pair `SameSite=None` with `KAIJU_SECURITY_CSRF_ENABLED=false` (that removes the remaining protection against cross-site attacks).
+
+=== Stateless CSRF Checks
+
+For every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) carrying the session cookie, Kaiju checks browser https://developer.mozilla.org/en-US/docs/Glossary/Fetch_metadata_request_header[Fetch Metadata] (`Sec-Fetch-Site`) and https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin[Origin] headers to stop https://owasp.org/www-community/attacks/csrf[Cross-Site Request Forgery (CSRF)] attacks:
+
+* **Safe Methods, Bearer API Calls, and Guests**: `GET`, `HEAD`, `OPTIONS`, and `TRACE` requests, requests with an `Authorization: Bearer ...` header, and anonymous guest requests without a session cookie bypass CSRF checks automatically.
+* **Modern Browsers Behind Reverse Proxies**: When `Sec-Fetch-Site: same-origin` is present (and any `Origin` header is valid and non-null), Kaiju allows the request even if a reverse proxy that handles HTTPS encryption rewrote `Host` or forwarded plain HTTP, without relying on spoofable `X-Forwarded-*` headers.
+* **Cross-Origin Browser Frontends and Older Browsers**: When `Sec-Fetch-Site` is `same-site` or `cross-site`, or absent on an older browser behind a proxy, list the exact frontend origins in `KAIJU_SECURITY_CSRF_TRUSTED_ORIGINS` as comma-separated `http://` or `https://` origins with no trailing slash, path, query, fragment, or userinfo (for example, `https://app.volunteer.monster`). Requests without `Sec-Fetch-Site` and without a valid `Origin` are rejected with `403 Forbidden`.
+
+=== OIDC Callback and Logout Notes
+
+* **Keep `GET` Callbacks (`response_mode=query`)**: Kaiju expects Authentik to return the login code via a standard `GET` redirect. If an identity provider is changed to https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html[OAuth 2.0 Form Post Response Mode] (`response_mode=form_post`), the callback becomes a cross-site `POST`, which loses `SameSite=Lax` cookies and is rejected by `CsrfProtectionFilter` if the user already holds a `JWT` cookie. Keep `GET` callbacks rather than exempting login callbacks from CSRF checks.
+* **`POST /logout` vs. `GET /oauth/logout`**: `POST /logout` is protected by CSRF checks, and `micronaut.security.endpoints.logout.get-allowed: false` in `application.yml` only disables `GET /logout`. It does not disable `GET /oauth/logout`, which Micronaut OAuth2 registers when an identity provider advertises `end_session_endpoint`. Because `GET` is treated as safe and `SameSite=Lax` sends cookies on top-level cross-site `GET` navigations, disable that endpoint if unused or set `KAIJU_SECURITY_COOKIE_SAME_SITE=Strict` to prevent third-party pages from triggering logout links.
+
 == API Bearer Tokens for Frontend Servers
 
 When a frontend server (such as Next.js) signs in users on its own and calls Kaiju server-to-server, it sends a short-lived signed `access_token` in the `Authorization: Bearer <token>` header.
