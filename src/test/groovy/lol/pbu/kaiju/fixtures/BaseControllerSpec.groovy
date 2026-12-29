@@ -10,6 +10,7 @@ import io.micronaut.http.client.BlockingHttpClient
 import io.micronaut.http.client.HttpClient
 import io.micronaut.http.client.annotation.Client
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.security.token.generator.TokenGenerator
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
@@ -31,6 +32,8 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import javax.sql.DataSource
 
 @Slf4j
@@ -328,6 +331,34 @@ abstract class BaseControllerSpec extends Specification {
             default -> throw new IllegalArgumentException("Unknown authorizedRole: ${authorizedRole}")
         }
         return asStandardUser(baseReq, user.id().toString())
+    }
+
+    protected List<HttpStatus> runConcurrentStatusPair(Closure<HttpStatus> firstAction, Closure<HttpStatus> secondAction) {
+        CyclicBarrier barrier = new CyclicBarrier(2)
+        try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            def futureA = pool.submit { awaitAndRunStatus(barrier, firstAction) }
+            def futureB = pool.submit { awaitAndRunStatus(barrier, secondAction) }
+            return [futureA.get(), futureB.get()]
+        }
+    }
+
+    private static HttpStatus awaitAndRunStatus(CyclicBarrier barrier, Closure<HttpStatus> action) {
+        barrier.await()
+        try {
+            return action.call()
+        } catch (HttpClientResponseException ex) {
+            return ex.status
+        } catch (HttpStatusException ex) {
+            return ex.status
+        }
+    }
+
+    protected boolean queryBoolean(String sql) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getBoolean(1)
+        }
     }
 
     protected <T> MutableHttpRequest<T> asPersona(MutableHttpRequest<T> request, TestPersonas.Persona persona) {

@@ -21,13 +21,10 @@ import spock.lang.Unroll
 
 import java.sql.Connection
 import java.sql.PreparedStatement
-import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class DefaultOrganizationServiceSpec extends BaseControllerSpec {
@@ -844,64 +841,52 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         }
     }
 
+    private static final String ORGANIZATION_CYCLE_SQL = """
+        WITH RECURSIVE walk (id, parent_id, path, has_cycle) AS (
+            SELECT id, parent_id, ARRAY[id], FALSE FROM organizations WHERE parent_id IS NOT NULL
+            UNION ALL
+            SELECT o.id, o.parent_id, w.path || o.id, o.id = ANY(w.path)
+            FROM organizations o JOIN walk w ON o.id = w.parent_id WHERE NOT w.has_cycle
+        )
+        SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+    """
+
+    private void verifyOpposingReparentRound(int round, UUID adminId) {
+        def orgA = dataBuilder.organization().withName("Svc Race A ${round}").persist()
+        def orgB = dataBuilder.organization().withName("Svc Race B ${round}").persist()
+        List<HttpStatus> statuses = runConcurrentStatusPair(
+                {
+                    organizationService.updateOrganization(
+                            orgA.id(),
+                            Organization.forUpdate(orgA.id(), orgA.name(), orgA.websiteUrl(), orgB.id(), true),
+                            adminId
+                    )
+                    return HttpStatus.OK
+                },
+                {
+                    organizationService.updateOrganization(
+                            orgB.id(),
+                            Organization.forUpdate(orgB.id(), orgB.name(), orgB.websiteUrl(), orgA.id(), true),
+                            adminId
+                    )
+                    return HttpStatus.OK
+                }
+        )
+        boolean hasCycle = queryBoolean(ORGANIZATION_CYCLE_SQL)
+        verifyAll {
+            statuses.count { it == HttpStatus.OK } == 1
+            statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+            !hasCycle
+        }
+    }
+
     def "HIERARCHY | concurrent updateOrganization calls never create a cycle"() {
         given: "a global admin"
         def admin = dataBuilder.user().asAdmin().persist()
 
         expect: "across 10 concurrent rounds, opposing reparents leave zero cycles in PostgreSQL"
-        String cycleSql = """
-            WITH RECURSIVE walk (id, parent_id, path, has_cycle) AS (
-                SELECT id, parent_id, ARRAY[id], FALSE FROM organizations WHERE parent_id IS NOT NULL
-                UNION ALL
-                SELECT o.id, o.parent_id, w.path || o.id, o.id = ANY(w.path)
-                FROM organizations o JOIN walk w ON o.id = w.parent_id WHERE NOT w.has_cycle
-            )
-            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
-        """
         (1..10).each { int round ->
-            def orgA = dataBuilder.organization().withName("Svc Race A ${round}").persist()
-            def orgB = dataBuilder.organization().withName("Svc Race B ${round}").persist()
-            CyclicBarrier barrier = new CyclicBarrier(2)
-            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
-                def futureA = pool.submit {
-                    barrier.await()
-                    try {
-                        organizationService.updateOrganization(
-                                orgA.id(),
-                                Organization.forUpdate(orgA.id(), orgA.name(), orgA.websiteUrl(), orgB.id(), true),
-                                admin.id()
-                        )
-                        return HttpStatus.OK
-                    } catch (HttpStatusException ex) {
-                        return ex.status
-                    }
-                }
-                def futureB = pool.submit {
-                    barrier.await()
-                    try {
-                        organizationService.updateOrganization(
-                                orgB.id(),
-                                Organization.forUpdate(orgB.id(), orgB.name(), orgB.websiteUrl(), orgA.id(), true),
-                                admin.id()
-                        )
-                        return HttpStatus.OK
-                    } catch (HttpStatusException ex) {
-                        return ex.status
-                    }
-                }
-                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
-                boolean hasCycle
-                try (Connection conn = rawDataSource.connection;
-                     PreparedStatement ps = conn.prepareStatement(cycleSql);
-                     ResultSet rs = ps.executeQuery()) {
-                    hasCycle = rs.next() && rs.getBoolean(1)
-                }
-                verifyAll {
-                    statuses.count { it == HttpStatus.OK } == 1
-                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
-                    !hasCycle
-                }
-            }
+            verifyOpposingReparentRound(round, admin.id())
         }
     }
 
