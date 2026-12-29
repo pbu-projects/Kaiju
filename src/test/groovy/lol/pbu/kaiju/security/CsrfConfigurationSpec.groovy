@@ -73,7 +73,7 @@ class CsrfConfigurationSpec extends Specification {
         }
     }
 
-    def "trusted-origins normalizes entries and allows configured cross-site, same-site, and legacy requests"() {
+    def "[J4-1] trusted-origins normalizes entries and allows configured cross-site, same-site, and legacy requests"() {
         given: "a server configured with normalized trusted origins"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseServerConfig(
                 (PROP_TRUSTED_ORIGINS): "HTTPS://APP.VOLUNTEER.MONSTER:443, , http://[::1]:3000, http://staging.volunteer.monster:80"
@@ -144,7 +144,7 @@ class CsrfConfigurationSpec extends Specification {
     }
 
     @Unroll
-    def "cross-scheme non-default port '#configuredOrigin' preserves port and only matches '#matchingOrigin' (rejecting '#mismatchedOrigin')"() {
+    def "[J1-4] cross-scheme non-default port '#configuredOrigin' preserves port and only matches '#matchingOrigin' (rejecting '#mismatchedOrigin')"() {
         given: "a server configured with a single trusted origin"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseServerConfig(
                 (PROP_TRUSTED_ORIGINS): configuredOrigin
@@ -197,7 +197,7 @@ class CsrfConfigurationSpec extends Specification {
         HTTPS_DEFAULT_ORIGIN          | HTTPS_DEFAULT_ORIGIN          | HTTPS_NON_DEFAULT_PORT_ORIGIN
     }
 
-    def "kaiju.security.csrf.enabled=false disables CSRF checks"() {
+    def "[J4-2] kaiju.security.csrf.enabled=false disables CSRF checks"() {
         given: "a server with CSRF explicitly disabled"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseServerConfig(
                 "KAIJU_SECURITY_CSRF_ENABLED": "false"
@@ -228,7 +228,7 @@ class CsrfConfigurationSpec extends Specification {
         server?.close()
     }
 
-    def "custom access token cookie name protects CUSTOM_JWT and ignores unrelated JWT cookies"() {
+    def "[J4-3] custom access token cookie name protects CUSTOM_JWT and ignores unrelated JWT cookies"() {
         given: "a server configured with cookie-name CUSTOM_JWT"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseServerConfig(
                 "micronaut.security.token.cookie.cookie-name": "CUSTOM_JWT"
@@ -264,7 +264,7 @@ class CsrfConfigurationSpec extends Specification {
     }
 
     @Unroll
-    def "CsrfProtectionFilter bean is inactive when #scenario so stale JWT cookies never cause false 403s"() {
+    def "[J4-4] CsrfProtectionFilter bean is inactive when #scenario so stale JWT cookies never cause false 403s"() {
         given: "a server with cookie token reading disabled (#scenario)"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseServerConfig(extraProps))
         BlockingHttpClient client = server.applicationContext.createBean(HttpClient, server.URL).toBlocking()
@@ -311,7 +311,7 @@ class CsrfConfigurationSpec extends Specification {
         }
     }
 
-    def "empty string and null trusted-origins entries bind cleanly to an empty set"() {
+    def "[J4-5] empty string and null trusted-origins entries bind cleanly to an empty set"() {
         when: "binding empty environment string or constructor null entry"
         ApplicationContext context = ApplicationContext.run([
                 (PROP_DATASOURCES_ENABLED): false,
@@ -334,7 +334,7 @@ class CsrfConfigurationSpec extends Specification {
     }
 
     @Unroll
-    def "invalid trusted-origins value '#badOrigin' fails fast on startup even when csrf.enabled=false"() {
+    def "[J4-6] invalid trusted-origins value '#badOrigin' fails fast on startup even when csrf.enabled=false"() {
         given: "an application context with csrf disabled and an invalid trusted-origins entry"
         ApplicationContext context = ApplicationContext.run([
                 (PROP_DATASOURCES_ENABLED)   : false,

@@ -430,7 +430,7 @@ class AuthentikOidcIntegrationSpec extends Specification {
         ex.status == HttpStatus.UNAUTHORIZED
     }
 
-    def "live Authentik token for unseeded standard user triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
+    def "[C1] live Authentik token for unseeded standard user triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
         given: "an unseeded temporary standard user who exists only in Authentik"
         String tempUserEmail = "jit-user-${UUID.randomUUID()}@kaiju.local"
         Integer tempAuthUserId = authentikDriver.createTempUser(tempUserEmail, "JIT User Test", "Kaiju Standard Users")

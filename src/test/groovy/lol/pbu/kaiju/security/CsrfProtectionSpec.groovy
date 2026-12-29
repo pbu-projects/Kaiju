@@ -265,7 +265,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "signed-in regional admin approves pending project with cookie and Sec-Fetch-Site same-origin"() {
+    def "[J1-1] signed-in regional admin approves pending project with cookie and Sec-Fetch-Site same-origin"() {
         given: "a pending project in Denver County and a regional director JWT cookie"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -286,7 +286,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "same-origin Sec-Fetch-Site works behind a reverse proxy rewriting Host"() {
+    def "[J1-1] same-origin Sec-Fetch-Site works behind a reverse proxy rewriting Host"() {
         given: "a pending project and regional director cookie for reverse proxy check"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -306,7 +306,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "older browser without Sec-Fetch-Site succeeds when Origin matches target Host"() {
+    def "[J1-2] older browser without Sec-Fetch-Site succeeds when Origin matches target Host"() {
         given: "a pending project and regional director cookie for legacy browser check"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -327,7 +327,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "same-origin cookie request to US boundary sync reaches controller validation instead of CSRF 403"() {
+    def "[J1-3] same-origin cookie request to US boundary sync reaches controller validation instead of CSRF 403"() {
         given: "a global admin JWT cookie for boundary sync validation"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
 
@@ -343,7 +343,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         ex.status == HttpStatus.BAD_REQUEST
     }
 
-    def "same-origin POST /logout succeeds and clears the JWT cookie"() {
+    def "[C4] same-origin POST /logout succeeds and clears the JWT cookie"() {
         given: "a signed-in user cookie for logout"
         String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
 
@@ -365,7 +365,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "origin normalization and case-insensitive header handling: #scenario"() {
+    def "[J1-4] origin normalization and case-insensitive header handling: #scenario"() {
         given: "a pending project and regional director cookie for header normalization"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -400,7 +400,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         "case-insensitive Origin"             | HOST_LOCALHOST         | null          | "HTTP://LOCALHOST:80"  | HTTP_OK
     }
 
-    def "non-Bearer Authorization Basic paired with JWT cookie still enforces CSRF protection"() {
+    def "[J1-5] non-Bearer Authorization Basic paired with JWT cookie still enforces CSRF protection"() {
         given: "a pending project and regional director cookie for Basic auth check"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -433,7 +433,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "cross-site PUT /projects/{id}/status is rejected and leaves project PENDING in database"() {
+    def "[J1-6] cross-site PUT /projects/{id}/status is rejected and leaves project PENDING in database"() {
         given: "a pending project and regional director cookie for cross-site denial"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -459,7 +459,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "cross-site call to body-less US boundary sync route '#path' is rejected before controller runs"() {
+    def "[J1-7] cross-site call to body-less US boundary sync route '#path' is rejected before controller runs"() {
         given: "a global admin JWT cookie for body-less sync route check"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
 
@@ -483,7 +483,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         ]
     }
 
-    def "cross-site POST /logout is rejected and does not clear the session cookie"() {
+    def "[J1-8] cross-site POST /logout is rejected and does not clear the session cookie"() {
         given: "a signed-in user cookie for cross-site logout rejection"
         String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
 
@@ -503,7 +503,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "malformed or duplicate Host header (#scenario) is rejected with 403 when Sec-Fetch-Site is absent"() {
+    def "[J1-9] malformed or duplicate Host header (#scenario) is rejected with 403 when Sec-Fetch-Site is absent"() {
         given: "a pending project and regional director cookie for malformed Host check"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -529,7 +529,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "forbidden CSRF matrix rejects #method when #scenario"() {
+    def "[J1-10] forbidden CSRF matrix rejects #method when #scenario"() {
         given: "a global admin JWT cookie for forbidden matrix"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
         List<List<String>> headers = FORBIDDEN_HEADER_SCENARIOS.get(scenario).call(embeddedServer.port)
@@ -548,7 +548,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "safe method #method bypasses CSRF protection even when #scenario"() {
+    def "[J1-11] safe method #method bypasses CSRF protection even when #scenario"() {
         given: "a signed-in user cookie for safe-method bypass"
         String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
         List<List<String>> headers = switch (scenario) {
@@ -573,7 +573,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         ].combinations()
     }
 
-    def "Bearer API client succeeds on mutating routes without Origin or Sec-Fetch-Site even when paired with JWT cookie"() {
+    def "[J2-1, J2-2] Bearer API client succeeds on mutating routes without Origin or Sec-Fetch-Site even when paired with JWT cookie"() {
         given: "two pending projects, a regional director Bearer token, and a global admin Bearer token"
         Project firstPending = createPendingDenverProject()
         Project secondPending = createPendingDenverProject()
@@ -614,7 +614,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "invalid, expired, or blank Bearer header (#scenario) with valid JWT cookie returns 401 instead of falling back"() {
+    def "[J2-3] invalid, expired, or blank Bearer header (#scenario) with valid JWT cookie returns 401 instead of falling back"() {
         given: "a pending project and regional director cookie for Bearer precedence check"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
@@ -642,7 +642,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         "bare"      | "Bearer"
     }
 
-    def "anonymous guest visitor can book and manage a shift without Origin or Sec-Fetch-Site"() {
+    def "[J3-1] anonymous guest visitor can book and manage a shift without Origin or Sec-Fetch-Site"() {
         given: "an active public shift"
         Shift shift = createPublicShift()
 
@@ -673,7 +673,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "anonymous request to protected mutation returns 401 while cross-site cookie user gets CSRF 403"() {
+    def "[J3-2, J3-3] anonymous request to protected mutation returns 401 while cross-site cookie user gets CSRF 403"() {
         given: "a pending project, an active public shift, and a volunteer JWT cookie"
         Project pending = createPendingDenverProject()
         Shift shift = createPublicShift()

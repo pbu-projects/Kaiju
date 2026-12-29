@@ -55,7 +55,7 @@ class CookieConfigurationSpec extends Specification {
         }
     }
 
-    def "default access and refresh token cookies enable HttpOnly, Secure, and SameSite=Lax"() {
+    def "[C2] default access and refresh token cookies enable HttpOnly, Secure, and SameSite=Lax"() {
         given: "an application context using default application.yml security cookie settings"
         ApplicationContext context = ApplicationContext.run(baseOfflineServerConfig())
 
@@ -79,7 +79,7 @@ class CookieConfigurationSpec extends Specification {
         context?.close()
     }
 
-    def "default OAuth2 state, PKCE, and nonce cookies enable HttpOnly and Secure without SameSite"() {
+    def "[C3] default OAuth2 state, PKCE, and nonce cookies enable HttpOnly and Secure without SameSite"() {
         given: "an application context with OAuth2 enabled"
         ApplicationContext context = ApplicationContext.run(baseOfflineServerConfig(
                 "micronaut.security.oauth2.enabled"                              : true,
@@ -110,7 +110,7 @@ class CookieConfigurationSpec extends Specification {
         context?.close()
     }
 
-    def "POST /logout clears JWT cookie with Max-Age=0, Path=/, HttpOnly, Secure, and SameSite=Lax by default"() {
+    def "[C4] POST /logout clears JWT cookie with Max-Age=0, Path=/, HttpOnly, Secure, and SameSite=Lax by default"() {
         given: "a running server with default cookie settings and a signed JWT"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseOfflineServerConfig())
         TokenGenerator tokenGenerator = server.applicationContext.getBean(TokenGenerator)
@@ -136,7 +136,7 @@ class CookieConfigurationSpec extends Specification {
         server?.close()
     }
 
-    def "cookie security environment overrides update both binding and POST /logout Set-Cookie headers"() {
+    def "[C5] cookie security environment overrides update both binding and POST /logout Set-Cookie headers"() {
         given: "a running server overriding secure=false and same-site=Strict"
         EmbeddedServer server = ApplicationContext.run(EmbeddedServer, baseOfflineServerConfig(
                 "KAIJU_SECURITY_COOKIE_SECURE"   : "false",
@@ -172,7 +172,7 @@ class CookieConfigurationSpec extends Specification {
     }
 
     @Unroll
-    def "invalid SameSite value '#invalidSameSite' fails to bind and drops SameSite"() {
+    def "[C6] invalid SameSite value '#invalidSameSite' fails to bind and drops SameSite"() {
         given: "an application context configured with an invalid SameSite value"
         ApplicationContext context = ApplicationContext.run(baseOfflineServerConfig(
                 "KAIJU_SECURITY_COOKIE_SAME_SITE": invalidSameSite
