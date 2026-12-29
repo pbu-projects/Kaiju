@@ -32,6 +32,7 @@ import lol.pbu.kaiju.signup.ShiftSignupView;
 import lol.pbu.kaiju.signup.SignupService;
 import lol.pbu.kaiju.signup.SignupStatus;
 import lol.pbu.kaiju.tag.Tag;
+import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
@@ -184,7 +185,6 @@ public class ShiftController {
     /**
      * Lists the time slots for a shift in start-time order.
      * Matches the same viewing rules as the shift itself.
-     * Throws 403 FORBIDDEN if a signed-in caller cannot view the shift.
      * Throws 404 NOT_FOUND if the shift does not exist or is hidden from the caller.
      *
      * @param id        the shift ID
@@ -280,14 +280,9 @@ public class ShiftController {
 
     private Optional<Shift> findAuthorizedShift(UUID id, @Nullable Principal principal) {
         UUID userId = principal != null ? UUID.fromString(principal.getName()) : null;
+        User actor = userId != null ? authorizationService.requireActor(userId) : null;
         return shiftService.getShiftById(id)
-                .filter(shift -> userId != null || authorizationService.canViewShift(null, shift))
-                .map(shift -> {
-                    if (userId != null) {
-                        authorizationService.authorizeShiftView(userId, shift);
-                    }
-                    return shift;
-                });
+                .filter(shift -> authorizationService.canViewShiftForActor(actor, shift));
     }
 
     @Post

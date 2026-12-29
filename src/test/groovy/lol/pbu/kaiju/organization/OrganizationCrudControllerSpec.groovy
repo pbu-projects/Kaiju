@@ -5,17 +5,28 @@ import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
+import io.micronaut.http.MutableHttpRequest
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 import static lol.pbu.kaiju.organization.VerificationStatus.UNVERIFIED
 
@@ -876,5 +887,712 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
         where:
         callerLabel << ["standardUser", "otherOrgAdmin"]
+    }
+
+    /********** Issue #196: Parent Permissions, Hierarchy Cycles, and 404 Visibility **********/
+
+    private MutableHttpRequest<?> requestForParentRole(
+            MutableHttpRequest<?> request,
+            String roleKey,
+            Organization parentOrg,
+            Organization childOrg = null
+    ) {
+        switch (roleKey) {
+            case "GLOBAL_ADMIN":
+                return asGlobalAdmin(request, TestPersonas.SARAH_ADMIN)
+            case "LEAD_ORG_ADMIN":
+                User lead = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asLeadOrgAdmin(lead, parentOrg).persist()
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(lead, childOrg).persist()
+                }
+                return asStandardUser(request, lead.id().toString())
+            case "ORG_ADMIN":
+                User admin = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgAdmin(admin, parentOrg).persist()
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(admin, childOrg).persist()
+                }
+                return asStandardUser(request, admin.id().toString())
+            case "ORG_MANAGER":
+                User mgr = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgManager(mgr, parentOrg).persist()
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(mgr, childOrg).persist()
+                }
+                return asStandardUser(request, mgr.id().toString())
+            case "ORG_SPONSOR":
+                User sponsor = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgSponsor(sponsor, parentOrg).persist()
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(sponsor, childOrg).persist()
+                }
+                return asStandardUser(request, sponsor.id().toString())
+            case "ORG_MEMBER":
+                User member = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgMember(member, parentOrg).persist()
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(member, childOrg).persist()
+                }
+                return asStandardUser(request, member.id().toString())
+            case "REGION_DIRECTOR":
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(TestPersonas.RACHEL_STATE_DIRECTOR.id, childOrg.id()).persist()
+                }
+                return asRegionDirector(request, TestPersonas.RACHEL_STATE_DIRECTOR)
+            case "REGION_AGENT":
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(TestPersonas.SAMUEL_STATE_AGENT.id, childOrg.id()).persist()
+                }
+                return asRegionAgent(request, TestPersonas.SAMUEL_STATE_AGENT)
+            case "OUTSIDER_ORG_ADMIN":
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(TestPersonas.URSULA_UTAH_ADMIN.id, childOrg.id()).persist()
+                }
+                return asOrgAdmin(request, TestPersonas.URSULA_UTAH_ADMIN)
+            case "VOLUNTEER":
+                if (childOrg != null) {
+                    dataBuilder.organizationUser().asOrgAdmin(TestPersonas.VICTOR_VOLUNTEER.id, childOrg.id()).persist()
+                }
+                return asVolunteer(request, TestPersonas.VICTOR_VOLUNTEER)
+            default:
+                throw new IllegalArgumentException("Unknown roleKey: ${roleKey}")
+        }
+    }
+
+    private boolean hasAnyOrganizationCycle() {
+        String sql = """
+            WITH RECURSIVE walk (id, parent_id, path, has_cycle) AS (
+                SELECT id, parent_id, ARRAY[id], FALSE
+                FROM organizations
+                WHERE parent_id IS NOT NULL
+                UNION ALL
+                SELECT o.id, o.parent_id, w.path || o.id, o.id = ANY(w.path)
+                FROM organizations o
+                JOIN walk w ON o.id = w.parent_id
+                WHERE NOT w.has_cycle
+            )
+            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+        """
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getBoolean(1)
+        }
+    }
+
+    private long countChildOrganizations(UUID parentId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM organizations WHERE parent_id = ?")) {
+            ps.setObject(1, parentId)
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L
+            }
+        }
+    }
+
+    private static HttpStatus expectedParentOracleStatus(String callerKey, String parentTarget) {
+        if (callerKey != "SARAH_ADMIN") {
+            return HttpStatus.FORBIDDEN
+        }
+        return parentTarget == "randomNonExistentUuid" ? HttpStatus.BAD_REQUEST : HttpStatus.OK
+    }
+
+    private String fetchForbiddenBody(HttpRequest<?> request, Map<String, String> replacements = [:]) {
+        try {
+            def resp = client.exchange(request, Organization)
+            throw new AssertionError("Expected 403 FORBIDDEN for ${request.path} but got ${resp.status}")
+        } catch (HttpClientResponseException ex) {
+            assert ex.status == HttpStatus.FORBIDDEN : "Expected 403 FORBIDDEN for ${request.path} but got ${ex.status}"
+            return normalizeErrorBody(ex.response.getBody(String).orElse(""), replacements)
+        }
+    }
+
+    @Unroll
+    def "PARENT AUTH | #operation under parent returns #expectedStatus for #parentRole"() {
+        given: "a parent organization and a child organization when reparenting"
+        Organization parentOrg = dataBuilder.organization()
+                .withName("Parent Gate ${parentRole} ${UUID.randomUUID().toString().take(6)}")
+                .asPublic()
+                .verified()
+                .persist()
+        Organization childOrg = operation == "reparent"
+                ? dataBuilder.organization()
+                        .withName("Child Gate ${parentRole} ${UUID.randomUUID().toString().take(6)}")
+                        .asPublic()
+                        .unverified()
+                        .persist()
+                : null
+
+        def baseRequest = operation == "create"
+                ? HttpRequest.POST("/organizations", new CreateOrganizationRequest(
+                        "New Branch ${UUID.randomUUID().toString().take(6)}",
+                        "https://example.org",
+                        null,
+                        parentOrg.id(),
+                        true
+                ))
+                : HttpRequest.PUT("/organizations/${childOrg.id()}", new UpdateOrganizationRequest(
+                        childOrg.name(),
+                        childOrg.websiteUrl(),
+                        null,
+                        parentOrg.id(),
+                        childOrg.isPublic()
+                ))
+        def authedRequest = requestForParentRole(baseRequest, parentRole, parentOrg, childOrg)
+
+        when: "submitting the #operation request"
+        HttpStatus actualStatus
+        Organization body = null
+        try {
+            def resp = client.exchange(authedRequest, Organization)
+            actualStatus = resp.status
+            body = resp.body()
+            if (operation == "create" && body != null) {
+                track(body)
+            }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "status and persisted parent match permission rules"
+        verifyAll {
+            actualStatus == expectedStatus
+            if (expectedStatus == HttpStatus.OK) {
+                body != null
+                body?.parentId() == parentOrg.id()
+                organizationRepository.findById(body.id()).orElseThrow().parentId() == parentOrg.id()
+            } else if (operation == "create") {
+                countChildOrganizations(parentOrg.id()) == 0L
+            } else if (childOrg != null) {
+                organizationRepository.findById(childOrg.id()).orElseThrow().parentId() == null
+            }
+        }
+
+        where:
+        [operation, parentRole] << [
+                ["create", "reparent"],
+                [
+                        "GLOBAL_ADMIN",
+                        "LEAD_ORG_ADMIN",
+                        "ORG_ADMIN",
+                        "ORG_MANAGER",
+                        "ORG_SPONSOR",
+                        "ORG_MEMBER",
+                        "REGION_DIRECTOR",
+                        "REGION_AGENT",
+                        "OUTSIDER_ORG_ADMIN",
+                        "VOLUNTEER"
+                ]
+        ].combinations()
+        expectedStatus = (parentRole in ["GLOBAL_ADMIN", "LEAD_ORG_ADMIN", "ORG_ADMIN"])
+                ? HttpStatus.OK
+                : HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "PARENT AUTH | rejects #scenario with 403 FORBIDDEN"() {
+        given: "a parent org and a child org with boundary roles"
+        def parentOrg = dataBuilder.organization().withName("Parent Boundary ${scenario.take(8)}").persist()
+        def childOrg = dataBuilder.organization().withName("Child Boundary ${scenario.take(8)}").persist()
+        def actor = dataBuilder.user().asStandardUser().persist()
+        if (scenario == "parent-only admin reparenting unrelated child") {
+            dataBuilder.organizationUser().asOrgAdmin(actor, parentOrg).persist()
+        } else {
+            dataBuilder.organizationUser().asOrgAdmin(actor, childOrg).persist()
+            dataBuilder.organizationUser().asOrgManager(actor, parentOrg).persist()
+        }
+        def payload = new UpdateOrganizationRequest(childOrg.name(), childOrg.websiteUrl(), null, parentOrg.id(), true)
+
+        when: "attempting to link child under parent"
+        client.exchange(asStandardUser(HttpRequest.PUT("/organizations/${childOrg.id()}", payload), actor.id().toString()), Organization)
+
+        then: "403 Forbidden is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.FORBIDDEN
+
+        where:
+        scenario << [
+                "parent-only admin reparenting unrelated child",
+                "child admin with only ORG_MANAGER on parent"
+        ]
+    }
+
+    @Unroll
+    def "PARENT AUTH | checks parent permission before bad URL, duplicate slug, and cycle checks on #operation"() {
+        given: "an existing org with a slug and a three-level tree A -> B -> C"
+        String takenSlug = "taken-slug-${UUID.randomUUID().toString().take(8)}"
+        dataBuilder.organization().withName("Slug Holder").withSlug(takenSlug).persist()
+        def orgA = dataBuilder.organization().withName("Tree Root A").persist()
+        def orgB = dataBuilder.organization().withName("Tree Child B").withParent(orgA).persist()
+        def orgC = dataBuilder.organization().withName("Tree Grandchild C").withParent(orgB).persist()
+        def childAdmin = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(childAdmin, orgA).persist()
+
+        def request = operation == "create"
+                ? asVolunteer(HttpRequest.POST("/organizations", new CreateOrganizationRequest(
+                        "Bad Create",
+                        "https://localhost/bad",
+                        null,
+                        orgC.id(),
+                        true,
+                        takenSlug,
+                        null,
+                        null,
+                        null,
+                        OrganizationType.PARTNER
+                )), TestPersonas.VICTOR_VOLUNTEER)
+                : asStandardUser(HttpRequest.PUT("/organizations/${orgA.id()}", new UpdateOrganizationRequest(
+                        "Tree Root A",
+                        "https://localhost/bad",
+                        null,
+                        orgC.id(),
+                        true,
+                        takenSlug,
+                        null,
+                        null,
+                        null
+                )), childAdmin.id().toString())
+
+        when: "submitting #operation with unauthorized parent, invalid URL, and taken slug"
+        client.exchange(request, Organization)
+
+        then: "403 Forbidden is returned before field validation, slug conflict, or cycle checks"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.FORBIDDEN
+
+        where:
+        operation << ["create", "update"]
+    }
+
+    @Unroll
+    def "PARENT ORACLE | #operation returns #expectedStatus for #callerKey targeting #parentTarget"() {
+        given: "a target private org, a personal workspace, and a child org for updates"
+        def privateTarget = dataBuilder.organization().withName("Oracle Private").asPrivate().unverified().persist()
+        def workspaceTarget = dataBuilder.organization().withName("Oracle Workspace").asPersonalWorkspace().persist()
+        UUID candidateParentId = switch (parentTarget) {
+            case "realPrivateOrg" -> privateTarget.id()
+            case "realPersonalWorkspace" -> workspaceTarget.id()
+            default -> UUID.randomUUID()
+        }
+        def childOrg = operation == "update"
+                ? dataBuilder.organization().withName("Oracle Child ${UUID.randomUUID().toString().take(6)}").persist()
+                : null
+
+        def buildRequest = { UUID parentUuid ->
+            def rawReq = operation == "create"
+                    ? HttpRequest.POST("/organizations", new CreateOrganizationRequest(
+                            "Oracle New ${UUID.randomUUID().toString().take(6)}",
+                            "https://example.org",
+                            null,
+                            parentUuid,
+                            true
+                    ))
+                    : HttpRequest.PUT("/organizations/${childOrg.id()}", new UpdateOrganizationRequest(
+                            childOrg.name(),
+                            childOrg.websiteUrl(),
+                            null,
+                            parentUuid,
+                            true
+                    ))
+            return switch (callerKey) {
+                case "VICTOR_VOLUNTEER" -> asVolunteer(rawReq, TestPersonas.VICTOR_VOLUNTEER)
+                case "URSULA_UTAH_ADMIN" -> asOrgAdmin(rawReq, TestPersonas.URSULA_UTAH_ADMIN)
+                case "NOAH_NATIONAL_MANAGER" -> asOrgManager(rawReq, TestPersonas.NOAH_NATIONAL_MANAGER)
+                case "RACHEL_STATE_DIRECTOR" -> asRegionDirector(rawReq, TestPersonas.RACHEL_STATE_DIRECTOR)
+                default -> asGlobalAdmin(rawReq, TestPersonas.SARAH_ADMIN)
+            }
+        }
+        if (childOrg != null && callerKey != "SARAH_ADMIN") {
+            UUID actorId = TestPersonas."${callerKey}".id
+            dataBuilder.organizationUser().asOrgAdmin(actorId, childOrg.id()).persist()
+        }
+        Map<String, String> idMask = childOrg != null ? [(childOrg.id().toString()): "<ID>"] : [:]
+        String missingParentForbiddenBody = expectedStatus == HttpStatus.FORBIDDEN
+                ? fetchForbiddenBody(buildRequest(UUID.randomUUID()), idMask)
+                : ""
+
+        when: "calling #operation with #parentTarget"
+        HttpStatus actualStatus
+        String bodyText = ""
+        try {
+            def resp = client.exchange(buildRequest(candidateParentId), Organization)
+            actualStatus = resp.status
+            if (operation == "create" && resp.body() != null) {
+                track(resp.body())
+            }
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+            bodyText = normalizeErrorBody(ex.response.getBody(String).orElse(""), idMask)
+        }
+
+        then: "non-admins get identical 403 status and body across real and missing parents, while global admin gets 200 or 400"
+        verifyAll {
+            actualStatus == expectedStatus
+            expectedStatus != HttpStatus.FORBIDDEN || bodyText == missingParentForbiddenBody
+            callerKey != "SARAH_ADMIN" || parentTarget != "randomNonExistentUuid" || bodyText.contains("Parent organization does not exist")
+        }
+
+        where:
+        [operation, parentTarget, callerKey] << [
+                ["create", "update"],
+                ["realPrivateOrg", "realPersonalWorkspace", "randomNonExistentUuid"],
+                ["VICTOR_VOLUNTEER", "URSULA_UTAH_ADMIN", "NOAH_NATIONAL_MANAGER", "RACHEL_STATE_DIRECTOR", "SARAH_ADMIN"]
+        ].combinations()
+        expectedStatus = expectedParentOracleStatus(callerKey, parentTarget)
+    }
+
+    @Unroll
+    def "PARENT AUTH | #childRole can keep unchanged parent during routine edit"() {
+        given: "a parent org and a child org with a #childRole"
+        def parentOrg = dataBuilder.organization().withName("Kept Parent ${childRole}").persist()
+        def childOrg = dataBuilder.organization().withName("Branch ${childRole}").withParent(parentOrg).persist()
+        User actor = dataBuilder.user().asStandardUser().persist()
+        switch (childRole) {
+            case "LEAD_ORG_ADMIN" -> dataBuilder.organizationUser().asLeadOrgAdmin(actor, childOrg).persist()
+            case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(actor, childOrg).persist()
+            case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(actor, childOrg).persist()
+        }
+
+        when: "editing child name while keeping parentId unchanged"
+        def resp = client.exchange(
+                asStandardUser(HttpRequest.PUT("/organizations/${childOrg.id()}", new UpdateOrganizationRequest(
+                        "Renamed ${childRole}",
+                        childOrg.websiteUrl(),
+                        null,
+                        parentOrg.id(),
+                        true
+                )), actor.id().toString()),
+                Organization
+        )
+
+        then: "200 OK is returned and parentId stays intact"
+        verifyAll {
+            resp.status == HttpStatus.OK
+            resp.body().name() == "Renamed ${childRole}"
+            resp.body().parentId() == parentOrg.id()
+        }
+
+        where:
+        childRole << ["LEAD_ORG_ADMIN", "ORG_ADMIN", "ORG_MANAGER"]
+    }
+
+    @Unroll
+    def "PARENT AUTH | #childRole can detach child organization to root with null parentId"() {
+        given: "a parent org and a child org with a #childRole"
+        def parentOrg = dataBuilder.organization().withName("Detach Parent ${childRole}").persist()
+        def childOrg = dataBuilder.organization().withName("Detach Branch ${childRole}").withParent(parentOrg).persist()
+        def request = HttpRequest.PUT("/organizations/${childOrg.id()}", new UpdateOrganizationRequest(
+                "Detached ${childRole}",
+                childOrg.websiteUrl(),
+                null,
+                null,
+                true
+        ))
+        def authedRequest
+        if (childRole == "GLOBAL_ADMIN") {
+            authedRequest = asGlobalAdmin(request)
+        } else {
+            User actor = dataBuilder.user().asStandardUser().persist()
+            switch (childRole) {
+                case "LEAD_ORG_ADMIN" -> dataBuilder.organizationUser().asLeadOrgAdmin(actor, childOrg).persist()
+                case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(actor, childOrg).persist()
+                case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(actor, childOrg).persist()
+            }
+            authedRequest = asStandardUser(request, actor.id().toString())
+        }
+
+        when: "detaching child to root with null parentId"
+        def resp = client.exchange(authedRequest, Organization)
+
+        then: "200 OK is returned and parentId is cleared in DB"
+        verifyAll {
+            resp.status == HttpStatus.OK
+            resp.body().parentId() == null
+            organizationRepository.findById(childOrg.id()).orElseThrow().parentId() == null
+        }
+
+        where:
+        childRole << ["GLOBAL_ADMIN", "LEAD_ORG_ADMIN", "ORG_ADMIN", "ORG_MANAGER"]
+    }
+
+    @Unroll
+    def "SECURITY | rejects unauthenticated #method with parentId with 401 UNAUTHORIZED"() {
+        given: "an existing parent organization"
+        def parentOrg = dataBuilder.organization().withName("Unauth Parent ${method}").persist()
+        def request = method == "POST"
+                ? HttpRequest.POST("/organizations", new CreateOrganizationRequest(
+                        "Unauth Child", "https://example.org", null, parentOrg.id(), true
+                ))
+                : HttpRequest.PUT("/organizations/${parentOrg.id()}", new UpdateOrganizationRequest(
+                        "Unauth Update", "https://example.org", null, parentOrg.id(), true
+                ))
+
+        when: "calling #method without auth"
+        client.exchange(request, Organization)
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        method << ["POST", "PUT"]
+    }
+
+    @Unroll
+    def "HIERARCHY | rejects #hopCount-hop organization cycle for #callerType via HTTP PUT"() {
+        given: "a chain of #hopCount organizations"
+        List<Organization> chain = []
+        Organization previous = null
+        (1..hopCount).each { int idx ->
+            previous = dataBuilder.organization()
+                    .withName("Org Hop ${hopCount}-${idx} ${UUID.randomUUID().toString().take(6)}")
+                    .withParent(previous)
+                    .persist()
+            chain.add(previous)
+        }
+        Organization root = chain.first()
+        Organization leaf = chain.last()
+
+        def baseRequest = HttpRequest.PUT("/organizations/${root.id()}", new UpdateOrganizationRequest(
+                root.name(), root.websiteUrl(), null, leaf.id(), root.isPublic()
+        ))
+        def authedRequest
+        if (callerType == "globalAdmin") {
+            authedRequest = asGlobalAdmin(baseRequest)
+        } else {
+            User sharedAdmin = dataBuilder.user().asStandardUser().persist()
+            dataBuilder.organizationUser().asOrgAdmin(sharedAdmin, root).persist()
+            if (leaf.id() != root.id()) {
+                dataBuilder.organizationUser().asOrgAdmin(sharedAdmin, leaf).persist()
+            }
+            authedRequest = asStandardUser(baseRequest, sharedAdmin.id().toString())
+        }
+
+        when: "attempting to point the root org under the leaf org"
+        client.exchange(authedRequest, Organization)
+
+        then: "400 Bad Request is returned and root parent remains null"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            organizationRepository.findById(root.id()).orElseThrow().parentId() == null
+        }
+
+        where:
+        [hopCount, callerType] << [[1, 2, 3, 4], ["globalAdmin", "sharedOrgAdmin"]].combinations()
+    }
+
+    def "HIERARCHY | concurrent opposing organization reparents never commit a cycle"() {
+        expect: "across 10 rounds of opposing concurrent reparents, at most one succeeds and zero cycles exist"
+        (1..10).each { int round ->
+            def orgA = dataBuilder.organization().withName("Race Org A ${round}").persist()
+            def orgB = dataBuilder.organization().withName("Race Org B ${round}").persist()
+            def reqA = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgA.id()}", new UpdateOrganizationRequest(
+                    orgA.name(), orgA.websiteUrl(), null, orgB.id(), true
+            )))
+            def reqB = asGlobalAdmin(HttpRequest.PUT("/organizations/${orgB.id()}", new UpdateOrganizationRequest(
+                    orgB.name(), orgB.websiteUrl(), null, orgA.id(), true
+            )))
+            CyclicBarrier barrier = new CyclicBarrier(2)
+            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                def futureA = pool.submit {
+                    barrier.await()
+                    try {
+                        return client.exchange(reqA, Organization).status
+                    } catch (HttpClientResponseException ex) {
+                        return ex.status
+                    }
+                }
+                def futureB = pool.submit {
+                    barrier.await()
+                    try {
+                        return client.exchange(reqB, Organization).status
+                    } catch (HttpClientResponseException ex) {
+                        return ex.status
+                    }
+                }
+                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
+                verifyAll {
+                    statuses.count { it == HttpStatus.OK } == 1
+                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+                    !hasAnyOrganizationCycle()
+                }
+            }
+        }
+    }
+
+    @Unroll
+    def "HIERARCHY | allows moving an organization to #targetDescription"() {
+        given: "a parent with two siblings and a child under the first sibling"
+        def root = dataBuilder.organization().withName("Root Org ${targetKey}").persist()
+        def sibling1 = dataBuilder.organization().withName("Sibling 1 ${targetKey}").withParent(root).persist()
+        def sibling2 = dataBuilder.organization().withName("Sibling 2 ${targetKey}").withParent(root).persist()
+        def child = dataBuilder.organization().withName("Moving Child ${targetKey}").withParent(sibling1).persist()
+        UUID newParentId = targetKey == "sibling" ? sibling2.id() : null
+
+        when: "updating the child organization's parentId"
+        def resp = client.exchange(
+                asGlobalAdmin(HttpRequest.PUT("/organizations/${child.id()}", new UpdateOrganizationRequest(
+                        child.name(), child.websiteUrl(), null, newParentId, true
+                ))),
+                Organization
+        )
+
+        then: "200 OK is returned and parentId matches the target"
+        verifyAll {
+            resp.status == HttpStatus.OK
+            resp.body().parentId() == newParentId
+            organizationRepository.findById(child.id()).orElseThrow().parentId() == newParentId
+        }
+
+        where:
+        targetKey | targetDescription
+        "sibling" | "a non-descendant sibling"
+        "root"    | "root (null parent)"
+    }
+
+    @Unroll
+    def "READ | hidden or missing organization (#orgState) returns 404 with uniform body for #outsiderPersona.displayName"() {
+        given: "a missing UUID baseline and a target organization in state #orgState"
+        UUID missingId = UUID.randomUUID()
+        String missingBody = fetchNotFoundBody(
+                asPersona(HttpRequest.GET("/organizations/${missingId}"), outsiderPersona),
+                String,
+                [(missingId.toString()): "<ID>"]
+        )
+
+        UUID targetId
+        if (orgState == "nonExistent") {
+            targetId = UUID.randomUUID()
+        } else if (orgState == "PERSONAL_WORKSPACE") {
+            targetId = dataBuilder.organization().withName("Hidden Workspace ${UUID.randomUUID().toString().take(6)}").asPersonalWorkspace().persist().id()
+        } else {
+            targetId = persistRestrictedOrg(orgState).id()
+        }
+
+        when: "the outsider requests GET /organizations/{id}"
+        client.exchange(asPersona(HttpRequest.GET("/organizations/${targetId}"), outsiderPersona), Organization)
+
+        then: "404 Not Found is returned with the same body as a missing UUID"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(targetId.toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        [orgState, outsiderPersona] << [
+                ["private", "UNVERIFIED", "PENDING_REVIEW", "SUSPENDED", "REVOKED", "expired", "PERSONAL_WORKSPACE", "nonExistent"],
+                [TestPersonas.VICTOR_VOLUNTEER, TestPersonas.URSULA_UTAH_ADMIN, TestPersonas.RACHEL_STATE_DIRECTOR, TestPersonas.SAMUEL_STATE_AGENT]
+        ].combinations()
+    }
+
+    @Unroll
+    def "READ | allows #authorizedRole to view a private unverified organization"() {
+        given: "a private unverified organization and a viewer with #authorizedRole"
+        def org = dataBuilder.organization().withName("Private Viewer Org").asPrivate().unverified().persist()
+        MutableHttpRequest<?> request = HttpRequest.GET("/organizations/${org.id()}")
+        MutableHttpRequest<?> authedRequest
+        if (authorizedRole == "GLOBAL_ADMIN") {
+            authedRequest = asGlobalAdmin(request)
+        } else {
+            User viewer = dataBuilder.user().asStandardUser().persist()
+            switch (authorizedRole) {
+                case "LEAD_ORG_ADMIN" -> dataBuilder.organizationUser().asLeadOrgAdmin(viewer, org).persist()
+                case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(viewer, org).persist()
+                case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(viewer, org).persist()
+                case "ORG_SPONSOR" -> dataBuilder.organizationUser().asOrgSponsor(viewer, org).persist()
+                case "ORG_MEMBER" -> dataBuilder.organizationUser().asOrgMember(viewer, org).persist()
+            }
+            authedRequest = asStandardUser(request, viewer.id().toString())
+        }
+
+        when: "requesting GET /organizations/{id}"
+        def response = client.exchange(authedRequest, Organization)
+
+        then: "200 OK is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().id() == org.id()
+        }
+
+        where:
+        authorizedRole << ["GLOBAL_ADMIN", "LEAD_ORG_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER"]
+    }
+
+    @Unroll
+    def "READ | hides private organization with 404 and uniform body from #outsiderRole"() {
+        given: "a private org linked to Denver region, an active project with an external sponsor, and a missing baseline"
+        def org = dataBuilder.organization().withName("Private Sponsor Region Org ${outsiderRole.take(6)}").asPrivate().unverified().persist()
+        dataBuilder.linkOrganizationToRegion(org.id(), TestPersonas.DENVER_COUNTY_REGION_ID)
+        def project = dataBuilder.project().forOrg(org).withStatus(ProjectStatus.ACTIVE).persist()
+        User sponsor = dataBuilder.user().asStandardUser().persist()
+        assignProjectSponsor(sponsor.id(), project.id())
+
+        UUID missingId = UUID.randomUUID()
+        def missingRequest = outsiderRole == "regional director"
+                ? asRegionDirector(HttpRequest.GET("/organizations/${missingId}"), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+                : asStandardUser(HttpRequest.GET("/organizations/${missingId}"), sponsor.id().toString())
+        String missingBody = fetchNotFoundBody(missingRequest, String, [(missingId.toString()): "<ID>"])
+
+        def request = outsiderRole == "regional director"
+                ? asRegionDirector(HttpRequest.GET("/organizations/${org.id()}"), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+                : asStandardUser(HttpRequest.GET("/organizations/${org.id()}"), sponsor.id().toString())
+
+        when: "the #outsiderRole requests GET /organizations/{id}"
+        client.exchange(request, Organization)
+
+        then: "404 Not Found is returned with the same body as a missing UUID"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(org.id().toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        outsiderRole << ["regional director", "non-member project sponsor"]
+    }
+
+    @Unroll
+    def "READ | soft-deleted user receives 401 UNAUTHORIZED uniformly for #orgScenario organization"() {
+        given: "a soft-deleted user and a target organization ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (orgScenario) {
+            case "public" -> dataBuilder.organization().asPublic().verified().persist().id()
+            case "private" -> dataBuilder.organization().asPrivate().unverified().persist().id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "the soft-deleted user requests GET /organizations/{id}"
+        client.exchange(asStandardUser(HttpRequest.GET("/organizations/${targetId}"), deletedUser.id().toString()), Organization)
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpClientResponseException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        orgScenario << ["public", "private", "missing"]
+    }
+
+    @Unroll
+    def "READ | direct getOrganization call rejects soft-deleted user with 401 UNAUTHORIZED for #orgScenario organization"() {
+        given: "a soft-deleted user and a target organization ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (orgScenario) {
+            case "public" -> dataBuilder.organization().asPublic().verified().persist().id()
+            case "private" -> dataBuilder.organization().asPrivate().unverified().persist().id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "calling OrganizationController.getOrganization directly with the soft-deleted user's principal"
+        organizationController.getOrganization(targetId, createPrincipal(deletedUser.id()))
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        orgScenario << ["public", "private", "missing"]
     }
 }

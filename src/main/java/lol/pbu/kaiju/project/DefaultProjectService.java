@@ -121,6 +121,13 @@ public class DefaultProjectService implements ProjectService {
     @Override
     @Transactional(readOnly = true)
     @NonNull
+    public Optional<Project> getVisibleProjectById(@NonNull UUID id, @Nullable UUID actorUserId) {
+        return projectReadService.getVisibleProjectById(id, actorUserId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
     public Optional<ProjectLocationsView> getProjectLocations(
             @NonNull UUID id,
             boolean upcomingOnly,

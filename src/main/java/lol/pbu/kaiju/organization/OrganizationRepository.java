@@ -23,6 +23,24 @@ public interface OrganizationRepository extends PageableRepository<Organization,
     @Query("SELECT id FROM organizations WHERE id = :id FOR UPDATE")
     Optional<UUID> lockByIdForUpdate(@NonNull UUID id);
 
+    @Query("SELECT CAST(pg_advisory_xact_lock(hashtextextended('organization-hierarchy', 0)) AS TEXT)")
+    String lockHierarchy();
+
+    @Query(value = """
+        WITH RECURSIVE ancestors (id, parent_id, path) AS (
+            SELECT id, parent_id, ARRAY[id]
+            FROM organizations
+            WHERE id = :candidateParentId
+            UNION ALL
+            SELECT o.id, o.parent_id, a.path || o.id
+            FROM organizations o
+            JOIN ancestors a ON o.id = a.parent_id
+            WHERE NOT (o.id = ANY(a.path))
+        )
+        SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = :organizationId)
+    """, nativeQuery = true)
+    boolean isAncestor(@NonNull UUID organizationId, @NonNull UUID candidateParentId);
+
     @NonNull
     CursoredPage<Organization> findAll(@NonNull CursoredPageable pageable);
 

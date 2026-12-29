@@ -19,10 +19,15 @@ import lol.pbu.kaiju.user.UserRole
 import org.locationtech.jts.geom.GeometryFactory
 import spock.lang.Unroll
 
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class DefaultOrganizationServiceSpec extends BaseControllerSpec {
@@ -772,5 +777,168 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
         operation                || expectedStatus       | expectedMessage
         "transferLeadOrgAdmin"   || HttpStatus.CONFLICT  | "Target member is no longer part of this organization"
         "updateOrganizationUser" || HttpStatus.NOT_FOUND | "Organization user not found"
+    }
+
+    @Unroll
+    def "HIERARCHY | updateOrganization rejects #hopCount-hop cycle with 400 BAD_REQUEST"() {
+        given: "a global admin and a #hopCount-hop organization chain"
+        def admin = dataBuilder.user().asAdmin().persist()
+        List<Organization> chain = []
+        Organization previous = null
+        (1..hopCount).each { int idx ->
+            previous = dataBuilder.organization()
+                    .withName("Svc Hop ${hopCount}-${idx} ${UUID.randomUUID().toString().take(6)}")
+                    .withParent(previous)
+                    .persist()
+            chain.add(previous)
+        }
+        Organization root = chain.first()
+        Organization leaf = chain.last()
+
+        when: "reparenting root under leaf"
+        organizationService.updateOrganization(
+                root.id(),
+                Organization.forUpdate(root.id(), root.name(), root.websiteUrl(), leaf.id(), root.isPublic()),
+                admin.id()
+        )
+
+        then: "400 Bad Request is thrown and root parent remains null"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            organizationRepository.findById(root.id()).orElseThrow().parentId() == null
+        }
+
+        where:
+        hopCount << [1, 2, 3, 4]
+    }
+
+    def "HIERARCHY | isAncestor handles missing parents and pre-existing cycles cleanly"() {
+        given: "two organizations linked into a corrupt 2-node cycle via raw SQL and an unrelated org"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def cycleA = dataBuilder.organization().withName("Cycle A").persist()
+        def cycleB = dataBuilder.organization().withName("Cycle B").withParent(cycleA).persist()
+        def unrelated = dataBuilder.organization().withName("Unrelated Org").persist()
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("UPDATE organizations SET parent_id = ? WHERE id = ?")) {
+            ps.setObject(1, cycleB.id())
+            ps.setObject(2, cycleA.id())
+            ps.executeUpdate()
+        }
+
+        when: "checking isAncestor for a missing parent and across the pre-existing cycle"
+        boolean missingParentResult = organizationRepository.isAncestor(cycleA.id(), UUID.randomUUID())
+        boolean cycleWalkResult = organizationRepository.isAncestor(unrelated.id(), cycleA.id())
+        Organization updated = organizationService.updateOrganization(
+                cycleA.id(),
+                Organization.forUpdate(cycleA.id(), "Cycle A Routine Edit", cycleA.websiteUrl(), cycleB.id(), cycleA.isPublic()),
+                admin.id()
+        )
+
+        then: "queries terminate cleanly and routine edit keeping existing parent succeeds"
+        verifyAll {
+            !missingParentResult
+            !cycleWalkResult
+            updated.name() == "Cycle A Routine Edit"
+            updated.parentId() == cycleB.id()
+        }
+    }
+
+    def "HIERARCHY | concurrent updateOrganization calls never create a cycle"() {
+        given: "a global admin"
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        expect: "across 10 concurrent rounds, opposing reparents leave zero cycles in PostgreSQL"
+        String cycleSql = """
+            WITH RECURSIVE walk (id, parent_id, path, has_cycle) AS (
+                SELECT id, parent_id, ARRAY[id], FALSE FROM organizations WHERE parent_id IS NOT NULL
+                UNION ALL
+                SELECT o.id, o.parent_id, w.path || o.id, o.id = ANY(w.path)
+                FROM organizations o JOIN walk w ON o.id = w.parent_id WHERE NOT w.has_cycle
+            )
+            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+        """
+        (1..10).each { int round ->
+            def orgA = dataBuilder.organization().withName("Svc Race A ${round}").persist()
+            def orgB = dataBuilder.organization().withName("Svc Race B ${round}").persist()
+            CyclicBarrier barrier = new CyclicBarrier(2)
+            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                def futureA = pool.submit {
+                    barrier.await()
+                    try {
+                        organizationService.updateOrganization(
+                                orgA.id(),
+                                Organization.forUpdate(orgA.id(), orgA.name(), orgA.websiteUrl(), orgB.id(), true),
+                                admin.id()
+                        )
+                        return HttpStatus.OK
+                    } catch (HttpStatusException ex) {
+                        return ex.status
+                    }
+                }
+                def futureB = pool.submit {
+                    barrier.await()
+                    try {
+                        organizationService.updateOrganization(
+                                orgB.id(),
+                                Organization.forUpdate(orgB.id(), orgB.name(), orgB.websiteUrl(), orgA.id(), true),
+                                admin.id()
+                        )
+                        return HttpStatus.OK
+                    } catch (HttpStatusException ex) {
+                        return ex.status
+                    }
+                }
+                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
+                boolean hasCycle
+                try (Connection conn = rawDataSource.connection;
+                     PreparedStatement ps = conn.prepareStatement(cycleSql);
+                     ResultSet rs = ps.executeQuery()) {
+                    hasCycle = rs.next() && rs.getBoolean(1)
+                }
+                verifyAll {
+                    statuses.count { it == HttpStatus.OK } == 1
+                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+                    !hasCycle
+                }
+            }
+        }
+    }
+
+    def "getEndorsementsForOrganization throws 404 for hidden org"() {
+        given: "a private unverified org and an outsider"
+        def privateOrg = dataBuilder.organization().withName("Hidden Endorsements").asPrivate().unverified().persist()
+        def outsider = dataBuilder.user().asStandardUser().persist()
+
+        when: "outsider requests endorsements for the private org"
+        organizationService.getEndorsementsForOrganization(privateOrg.id(), outsider.id())
+
+        then: "404 NOT_FOUND with Organization not found is thrown"
+        HttpStatusException hiddenEx = thrown()
+        verifyAll(hiddenEx) {
+            status == HttpStatus.NOT_FOUND
+            message == "Organization not found"
+        }
+    }
+
+    @Unroll
+    def "getEndorsementsForOrganization throws 401 for deleted actor on #orgScenario org"() {
+        given: "a deleted user and a target organization ID"
+        def deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (orgScenario) {
+            case "public" -> dataBuilder.organization().withName("Public Endorsements").asPublic().verified().persist().id()
+            case "private" -> dataBuilder.organization().withName("Private Endorsements").asPrivate().unverified().persist().id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "deleted user requests endorsements for the organization"
+        organizationService.getEndorsementsForOrganization(targetId, deletedUser.id())
+
+        then: "401 UNAUTHORIZED is thrown"
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        orgScenario << ["public", "private", "missing"]
     }
 }

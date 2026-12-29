@@ -3,14 +3,21 @@ package lol.pbu.kaiju.project
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
+import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
+import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import lol.pbu.kaiju.organization.Organization
+import lol.pbu.kaiju.user.User
 import net.datafaker.Faker
 import spock.lang.Shared
 import spock.lang.Unroll
+
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
 
 import static lol.pbu.kaiju.project.ProjectStatus.ACTIVE
 import static lol.pbu.kaiju.project.ProjectStatus.DRAFT
@@ -18,6 +25,9 @@ import static lol.pbu.kaiju.project.ProjectType.STANDARD
 
 @MicronautTest(transactional = false)
 class ProjectVisibilityControllerSpec extends BaseControllerSpec {
+    @Inject
+    ProjectController projectController
+
     @Shared
     Faker faker = new Faker()
 
@@ -172,7 +182,7 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
         where:
         callerLabel              | asVolunteerCaller | expectedStatus
         "anonymous visitor"      | false             | HttpStatus.NOT_FOUND
-        "unaffiliated volunteer" | true              | HttpStatus.FORBIDDEN
+        "unaffiliated volunteer" | true              | HttpStatus.NOT_FOUND
     }
 
     @Unroll
@@ -212,7 +222,7 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "READ | #orgMode org active project returns 404 for anonymous and 403 for standard user on GET /projects/{id}"(String orgMode) {
+    def "READ | #orgMode org active project returns 404 for anonymous and standard user on GET /projects/{id}"(String orgMode) {
         given: "an active project under a #orgMode organization"
         def org = persistRestrictedOrg(orgMode)
         def project = dataBuilder.project()
@@ -232,9 +242,9 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
         when: "an unrelated standard user requests GET /projects/{id}"
         client.exchange(asVolunteer(HttpRequest.GET("/projects/${project.id()}"), TestPersonas.VICTOR_VOLUNTEER), Project)
 
-        then: "403 FORBIDDEN is returned"
+        then: "404 NOT_FOUND is returned"
         def userEx = thrown(HttpClientResponseException)
-        userEx.status == HttpStatus.FORBIDDEN
+        userEx.status == HttpStatus.NOT_FOUND
 
         where:
         orgMode << RESTRICTED_ORG_MODES
@@ -308,5 +318,83 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
                 ["private", "UNVERIFIED", "expired"],
                 ["orgMember", "sponsor", "regionalAdmin", "globalAdmin"]
         ].combinations()
+    }
+
+    @Unroll
+    def "READ | #callerKey gets 404 with uniform body for hidden or missing project (#projectState)"() {
+        given: "a missing project baseline and a target project in state #projectState"
+        UUID missingId = UUID.randomUUID()
+        String missingBody = fetchNotFoundBody(
+                requestForVisibilityCaller("/projects/${missingId}", callerKey),
+                String,
+                [(missingId.toString()): "<ID>"]
+        )
+        UUID projectId = projectState == "NON_EXISTENT"
+                ? UUID.randomUUID()
+                : persistProjectForVisibilityState(projectState).id()
+
+        when: "the caller requests GET /projects/{id}"
+        client.exchange(requestForVisibilityCaller("/projects/${projectId}", callerKey), Project)
+
+        then: "404 Not Found is returned with the same body as a missing project"
+        def ex = thrown(HttpClientResponseException)
+        verifyAll {
+            ex.status == HttpStatus.NOT_FOUND
+            normalizeErrorBody(ex.response.getBody(String).orElse(""), [(projectId.toString()): "<ID>"]) == missingBody
+        }
+
+        where:
+        [projectState, callerKey] << [
+                [
+                        "DRAFT", "PENDING", "PENDING_UPDATE", "FLAGGED", "REJECTED",
+                        "SOFT_DELETED", "NON_EXISTENT", "RESTRICTED_ORG_PRIVATE",
+                        "RESTRICTED_ORG_UNVERIFIED", "RESTRICTED_ORG_EXPIRED", "PERSONAL_WORKSPACE"
+                ],
+                ["anonymous", "VICTOR_VOLUNTEER", "URSULA_UTAH_ADMIN", "ETHAN_SIBLING_DIRECTOR"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "READ | allows #authorizedRole to view a draft project under a private org"() {
+        given: "a private draft project in a covering region and a viewer with #authorizedRole"
+        def ctx = persistPrivateDraftProjectWithLocation()
+        Project project = ctx.project as Project
+        def authedReq = requestForAuthorizedProjectRole("/projects/${project.id()}", authorizedRole, ctx)
+
+        when: "requesting GET /projects/{id}"
+        def response = client.exchange(authedReq, Project)
+
+        then: "200 OK is returned"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().id() == project.id()
+        }
+
+        where:
+        authorizedRole << [
+                "GLOBAL_ADMIN", "ORG_ADMIN", "ORG_MANAGER", "ORG_MEMBER",
+                "PROJECT_SPONSOR", "COVERING_REGION_DIRECTOR", "COVERING_REGION_AGENT"
+        ]
+    }
+
+    @Unroll
+    def "READ | soft-deleted user receives 401 UNAUTHORIZED uniformly for #projectScenario project"() {
+        given: "a soft-deleted user and a target project ID"
+        User deletedUser = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        UUID targetId = switch (projectScenario) {
+            case "activePublic" -> dataBuilder.project().forOrg(dataBuilder.organization().asPublic().verified().persist()).withStatus(ACTIVE).persist().id()
+            case "draftHidden" -> dataBuilder.project().forOrg(TestPersonas.DENVER_METRO_BRANCH_ID).withStatus(DRAFT).persist().id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "the soft-deleted user calls ProjectController.getProject directly"
+        projectController.getProject(targetId, createPrincipal(deletedUser.id()))
+
+        then: "401 Unauthorized is returned"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.UNAUTHORIZED
+
+        where:
+        projectScenario << ["activePublic", "draftHidden", "missing"]
     }
 }

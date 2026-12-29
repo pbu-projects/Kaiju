@@ -32,6 +32,8 @@ import java.sql.ResultSet
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 @MicronautTest(transactional = false)
 class AdministrativeRegionServiceSpec extends BaseControllerSpec {
@@ -1471,5 +1473,139 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         "lat -Infinity" | Double.NEGATIVE_INFINITY | -104.9d
         "lon +Infinity" | 39.7d                    | Double.POSITIVE_INFINITY
         "lon -Infinity" | 39.7d                    | Double.NEGATIVE_INFINITY
+    }
+
+    @Unroll
+    def "HIERARCHY | updateAdministrativeRegion rejects #hopCount-hop cycle with 400 BAD_REQUEST"() {
+        given: "a #hopCount-hop chain of administrative regions"
+        List<AdministrativeRegion> chain = []
+        AdministrativeRegion previous = null
+        (1..hopCount).each { int idx ->
+            previous = dataBuilder.region()
+                    .withName("Svc Reg Hop ${hopCount}-${idx} ${UUID.randomUUID().toString().take(6)}")
+                    .withParent(previous)
+                    .persist()
+            chain.add(previous)
+        }
+        AdministrativeRegion root = chain.first()
+        AdministrativeRegion leaf = chain.last()
+
+        when: "moving root under leaf"
+        regionService.updateAdministrativeRegion(
+                root.id(),
+                new UpdateAdministrativeRegionRequest(root.name(), leaf.id(), validCoordinates()),
+                testAdminUser.id()
+        )
+
+        then: "400 Bad Request is thrown and root parentRegionId stays null"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            regionRepository.findById(root.id()).orElseThrow().parentRegionId() == null
+        }
+
+        where:
+        hopCount << [1, 2, 3, 4]
+    }
+
+    def "HIERARCHY | isAncestor handles missing parents and pre-existing cycles cleanly"() {
+        given: "a corrupt 2-node region cycle injected via raw SQL and an unrelated region"
+        def cycleA = dataBuilder.region().withName("Reg Cycle A").persist()
+        def cycleB = dataBuilder.region().withName("Reg Cycle B").withParent(cycleA).persist()
+        def unrelated = dataBuilder.region().withName("Reg Unrelated").persist()
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("UPDATE administrative_regions SET parent_region_id = ? WHERE id = ?")) {
+            ps.setObject(1, cycleB.id())
+            ps.setObject(2, cycleA.id())
+            ps.executeUpdate()
+        }
+
+        when: "checking isAncestor on a missing parent and across the pre-existing cycle"
+        boolean missingParentResult = regionRepository.isAncestor(cycleA.id(), UUID.randomUUID())
+        boolean cycleWalkResult = regionRepository.isAncestor(unrelated.id(), cycleA.id())
+        AdministrativeRegion updated = regionService.updateAdministrativeRegion(
+                cycleA.id(),
+                new UpdateAdministrativeRegionRequest("Reg Cycle A Edited", cycleB.id(), validCoordinates()),
+                testAdminUser.id()
+        )
+
+        then: "queries terminate cleanly and routine update keeping existing parent succeeds"
+        verifyAll {
+            !missingParentResult
+            !cycleWalkResult
+            updated.name() == "Reg Cycle A Edited"
+            updated.parentRegionId() == cycleB.id()
+        }
+    }
+
+    def "HIERARCHY | updateAdministrativeRegion returns 404 when both target region and parent are missing"() {
+        when: "updating a missing region ID with a missing parentRegionId"
+        regionService.updateAdministrativeRegion(
+                UUID.randomUUID(),
+                new UpdateAdministrativeRegionRequest("Missing Target", UUID.randomUUID(), validCoordinates()),
+                testAdminUser.id()
+        )
+
+        then: "404 Not Found is returned before parent validation"
+        HttpStatusException missingEx = thrown()
+        missingEx.status == HttpStatus.NOT_FOUND
+    }
+
+    def "HIERARCHY | concurrent updateAdministrativeRegion calls never commit a cycle"() {
+        expect: "across 10 concurrent rounds, opposing reparents leave zero cycles in PostgreSQL"
+        String cycleSql = """
+            WITH RECURSIVE walk (id, parent_region_id, path, has_cycle) AS (
+                SELECT id, parent_region_id, ARRAY[id], FALSE FROM administrative_regions WHERE parent_region_id IS NOT NULL
+                UNION ALL
+                SELECT r.id, r.parent_region_id, w.path || r.id, r.id = ANY(w.path)
+                FROM administrative_regions r JOIN walk w ON r.id = w.parent_region_id WHERE NOT w.has_cycle
+            )
+            SELECT EXISTS (SELECT 1 FROM walk WHERE has_cycle)
+        """
+        (1..10).each { int round ->
+            def regA = dataBuilder.region().withName("Svc Race Reg A ${round}").persist()
+            def regB = dataBuilder.region().withName("Svc Race Reg B ${round}").persist()
+            CyclicBarrier barrier = new CyclicBarrier(2)
+            try (def pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                def futureA = pool.submit {
+                    barrier.await()
+                    try {
+                        regionService.updateAdministrativeRegion(
+                                regA.id(),
+                                new UpdateAdministrativeRegionRequest(regA.name(), regB.id(), validCoordinates()),
+                                testAdminUser.id()
+                        )
+                        return HttpStatus.OK
+                    } catch (HttpStatusException ex) {
+                        return ex.status
+                    }
+                }
+                def futureB = pool.submit {
+                    barrier.await()
+                    try {
+                        regionService.updateAdministrativeRegion(
+                                regB.id(),
+                                new UpdateAdministrativeRegionRequest(regB.name(), regA.id(), validCoordinates()),
+                                testAdminUser.id()
+                        )
+                        return HttpStatus.OK
+                    } catch (HttpStatusException ex) {
+                        return ex.status
+                    }
+                }
+                List<HttpStatus> statuses = [futureA.get(), futureB.get()]
+                boolean hasCycle
+                try (Connection conn = rawDataSource.connection;
+                     PreparedStatement ps = conn.prepareStatement(cycleSql);
+                     ResultSet rs = ps.executeQuery()) {
+                    hasCycle = rs.next() && rs.getBoolean(1)
+                }
+                verifyAll {
+                    statuses.count { it == HttpStatus.OK } == 1
+                    statuses.count { it == HttpStatus.BAD_REQUEST } == 1
+                    !hasCycle
+                }
+            }
+        }
     }
 }

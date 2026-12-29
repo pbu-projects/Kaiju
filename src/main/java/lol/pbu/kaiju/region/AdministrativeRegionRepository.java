@@ -24,6 +24,24 @@ public interface AdministrativeRegionRepository extends PageableRepository<Admin
     @Query(value = "DELETE FROM administrative_regions WHERE id = :id RETURNING name", nativeQuery = true)
     Optional<String> deleteAndReturnName(@NonNull UUID id);
 
+    @Query("SELECT CAST(pg_advisory_xact_lock(hashtextextended('administrative-region-hierarchy', 0)) AS TEXT)")
+    String lockHierarchy();
+
+    @Query(value = """
+        WITH RECURSIVE ancestors (id, parent_region_id, path) AS (
+            SELECT id, parent_region_id, ARRAY[id]
+            FROM administrative_regions
+            WHERE id = :candidateParentId
+            UNION ALL
+            SELECT r.id, r.parent_region_id, a.path || r.id
+            FROM administrative_regions r
+            JOIN ancestors a ON r.id = a.parent_region_id
+            WHERE NOT (r.id = ANY(a.path))
+        )
+        SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = :regionId)
+    """, nativeQuery = true)
+    boolean isAncestor(@NonNull UUID regionId, @NonNull UUID candidateParentId);
+
     @Query(value = """
         SELECT id, name, level, country_code, state_code, time_zone
         FROM administrative_regions
