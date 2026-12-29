@@ -12,11 +12,14 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -32,6 +35,7 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class LocationController {
 
     public static final String DEFAULT_SORT_FIELD = LocationService.DEFAULT_SORT_FIELD;
+    public static final Set<String> ALLOWED_SORT_FIELDS = LocationService.ALLOWED_SORT_FIELDS;
 
     private final LocationService locationService;
 
@@ -39,8 +43,9 @@ public class LocationController {
         this.locationService = locationService;
     }
 
+    @CursoredQueryParams
     @Get
-    public CursoredPage<Location> getLocations(@Nullable @Valid CursoredPageable pageable) {
+    public CursoredPage<Location> getLocations(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
         return locationService.getLocations(pageable);
     }
 

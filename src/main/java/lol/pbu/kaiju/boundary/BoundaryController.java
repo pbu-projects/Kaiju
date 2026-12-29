@@ -12,11 +12,14 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -32,6 +35,7 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class BoundaryController {
 
     public static final String DEFAULT_SORT_FIELD = BoundaryService.DEFAULT_SORT_FIELD;
+    public static final Set<String> ALLOWED_SORT_FIELDS = BoundaryService.ALLOWED_SORT_FIELDS;
 
     private final BoundaryService boundaryService;
 
@@ -45,8 +49,9 @@ public class BoundaryController {
      * @param pageable pagination and sorting parameters
      * @return a cursored page of {@link Boundary} records
      */
+    @CursoredQueryParams
     @Get
-    public CursoredPage<Boundary> getBoundaries(@Nullable @Valid CursoredPageable pageable) {
+    public CursoredPage<Boundary> getBoundaries(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
         return boundaryService.getBoundaries(pageable);
     }
 

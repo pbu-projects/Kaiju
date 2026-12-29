@@ -13,17 +13,20 @@ import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.shared.PageRequests;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -44,6 +47,9 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class AdministrativeRegionController {
 
     public static final String DEFAULT_SORT_FIELD = "name";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", DEFAULT_SORT_FIELD, "parentRegionId", "level", "countryCode", "stateCode", "timeZone", "geoid"
+    );
 
     private final AdministrativeRegionService administrativeRegionService;
     private final BoundaryIngestionService boundaryIngestionService;
@@ -66,9 +72,14 @@ public class AdministrativeRegionController {
      * @param pageable cursor pagination parameters (cursor, limit, sort)
      * @return a page containing administrative region entities and next cursor details
      */
+    @CursoredQueryParams
     @Get
-    public CursoredPage<AdministrativeRegion> getAdministrativeRegions(@Nullable @Valid CursoredPageable pageable) {
-        return administrativeRegionService.getAdministrativeRegions(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<AdministrativeRegion> getAdministrativeRegions(
+            @Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable
+    ) {
+        return administrativeRegionService.getAdministrativeRegions(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     /**

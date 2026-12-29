@@ -141,6 +141,7 @@ micronaut {
             modelPackageName.set("lol.pbu.kaiju.client.model")
             useReactive.set(false)
             noArgsConstructor.set(true)
+            generateEnumConverters.set(false)
             schemaMapping.put("Geometry", "org.locationtech.jts.geom.Geometry")
             schemaMapping.put("Point", "org.locationtech.jts.geom.Point")
         }

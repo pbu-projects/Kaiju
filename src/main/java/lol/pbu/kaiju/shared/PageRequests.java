@@ -24,15 +24,33 @@ public final class PageRequests {
 
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 100;
+    private static final String PAGE_NUMBER_MIN_ERROR = "Page number must be at least 0.";
+    private static final String PAGE_SIZE_MIN_ERROR = "Page size must be at least 1.";
 
     private PageRequests() {
     }
 
     public static CursoredPageable resolvePageable(@Nullable CursoredPageable pageable, String sortField) {
-        if (pageable == null || pageable.isUnpaged()) {
+        if (pageable == null) {
             return CursoredPageable.from(DEFAULT_PAGE_SIZE, Sort.of(Sort.Order.asc(sortField)));
         }
         Sort resolvedSort = pageable.isSorted() ? pageable.getSort() : Sort.of(Sort.Order.asc(sortField));
+        if (pageable.isUnpaged()) {
+            return CursoredPageable.from(
+                    0,
+                    null,
+                    Pageable.Mode.CURSOR_NEXT,
+                    DEFAULT_PAGE_SIZE,
+                    resolvedSort,
+                    pageable.requestTotal()
+            );
+        }
+        if (pageable.getNumber() < 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PAGE_NUMBER_MIN_ERROR);
+        }
+        if (pageable.getSize() < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PAGE_SIZE_MIN_ERROR);
+        }
         int resolvedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
         if (resolvedSize != pageable.getSize() || !pageable.isSorted()) {
             return CursoredPageable.from(
@@ -69,10 +87,10 @@ public final class PageRequests {
             return Pageable.from(0, DEFAULT_PAGE_SIZE);
         }
         if (pageable.getNumber() < 0) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page number must be at least 0.");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PAGE_NUMBER_MIN_ERROR);
         }
         if (pageable.getSize() < 1) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Page size must be at least 1.");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, PAGE_SIZE_MIN_ERROR);
         }
         int cappedSize = Math.min(pageable.getSize(), MAX_PAGE_SIZE);
         if (pageable.getMode() != Pageable.Mode.OFFSET

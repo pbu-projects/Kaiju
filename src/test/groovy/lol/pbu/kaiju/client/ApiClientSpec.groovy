@@ -20,6 +20,7 @@ import lol.pbu.kaiju.client.model.CreateProjectRequest
 import lol.pbu.kaiju.client.model.CreateShiftSignupRequest
 import lol.pbu.kaiju.client.model.CreateShiftSlotRequest
 import lol.pbu.kaiju.client.model.CreateTagRequest
+import lol.pbu.kaiju.client.model.CursorMode
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegion
 import lol.pbu.kaiju.client.model.CursoredPageAdministrativeRegionAuditLog
 import lol.pbu.kaiju.client.model.CursoredPageBoundary
@@ -73,6 +74,7 @@ import lol.pbu.kaiju.project.ContributionType as DomainContributionType
 import lol.pbu.kaiju.project.PhysicalDemand as DomainPhysicalDemand
 import lol.pbu.kaiju.project.ProjectStatus as DomainProjectStatus
 import lol.pbu.kaiju.user.User as DomainUser
+import spock.lang.Unroll
 
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -142,7 +144,7 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching paginated administrative regions"
-        CursoredPageAdministrativeRegion page = defaultApi.getAdministrativeRegions(null)
+        CursoredPageAdministrativeRegion page = defaultApi.getAdministrativeRegions(null, null, null, null, null, null)
 
         then: "regions list is not empty"
         verifyAll(page) {
@@ -174,7 +176,7 @@ class ApiClientSpec extends BaseControllerSpec {
                 .persist()
 
         when: "fetching paginated organizations"
-        CursoredPageOrganization page = defaultApi.getOrganizations(null)
+        CursoredPageOrganization page = defaultApi.getOrganizations(null, null, null, null, null, null)
 
         then: "organizations list is not empty"
         verifyAll(page) {
@@ -214,7 +216,7 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching paginated users"
-        CursoredPageUser page = defaultApi.getUsers(null)
+        CursoredPageUser page = defaultApi.getUsers(null, null, null, null, null, null)
 
         then: "users list is not empty"
         verifyAll(page) {
@@ -269,7 +271,7 @@ class ApiClientSpec extends BaseControllerSpec {
         }
 
         when: "listing tags"
-        CursoredPageTag tagsPage = defaultApi.getTags(null)
+        CursoredPageTag tagsPage = defaultApi.getTags(null, null, null, null, null, null)
 
         then: "the created tag appears in list"
         verifyAll(tagsPage) {
@@ -290,7 +292,7 @@ class ApiClientSpec extends BaseControllerSpec {
         when: "deleting the tag"
         defaultApi.deleteTag(createdTag.id)
         tagDeleted = true
-        CursoredPageTag tagsAfterDelete = defaultApi.getTags(null)
+        CursoredPageTag tagsAfterDelete = defaultApi.getTags(null, null, null, null, null, null)
 
         then: "the deleted tag is gone"
         verifyAll(tagsAfterDelete) {
@@ -309,20 +311,20 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching projects"
-        CursoredPageProject projects = defaultApi.getProjects(null, null)
+        CursoredPageProject projects = defaultApi.getProjects(null, null, null, null, null, null, null)
 
         then: "projects response is valid"
         projects != null
 
         when: "fetching shifts"
-        CursoredPageShiftView shifts = defaultApi.getShifts(null, null)
+        CursoredPageShiftView shifts = defaultApi.getShifts(null, null, null, null, null, null, null)
 
         then: "shifts response is valid"
         shifts != null
 
         when: "fetching shifts anonymously"
         clientAuthFilter.clear()
-        CursoredPageShiftView publicShifts = defaultApi.getShifts(null, null)
+        CursoredPageShiftView publicShifts = defaultApi.getShifts(null, null, null, null, null, null, null)
 
         then: "public shifts response is valid"
         verifyAll(publicShifts) {
@@ -380,13 +382,13 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching locations"
-        CursoredPageLocation locations = defaultApi.getLocations(null)
+        CursoredPageLocation locations = defaultApi.getLocations(null, null, null, null, null, null)
 
         then: "locations response is valid"
         locations != null
 
         when: "fetching boundaries"
-        CursoredPageBoundary boundaries = defaultApi.getBoundaries(null)
+        CursoredPageBoundary boundaries = defaultApi.getBoundaries(null, null, null, null, null, null)
 
         then: "boundaries response is valid"
         boundaries != null
@@ -397,19 +399,19 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching organization audit logs"
-        CursoredPageOrganizationAuditLog orgLogs = defaultApi.getOrganizationAuditLogs(null)
+        CursoredPageOrganizationAuditLog orgLogs = defaultApi.getOrganizationAuditLogs(null, null, null, null, null, null)
 
         then: "organization audit logs response is valid"
         orgLogs != null
 
         when: "fetching project audit logs"
-        CursoredPageProjectAuditLog projLogs = defaultApi.getProjectAuditLogs(null)
+        CursoredPageProjectAuditLog projLogs = defaultApi.getProjectAuditLogs(null, null, null, null, null, null)
 
         then: "project audit logs response is valid"
         projLogs != null
 
         when: "fetching administrative region audit logs"
-        CursoredPageAdministrativeRegionAuditLog regionLogs = defaultApi.getAdministrativeRegionAuditLogs(null, null)
+        CursoredPageAdministrativeRegionAuditLog regionLogs = defaultApi.getAdministrativeRegionAuditLogs(null, null, null, null, null, null, null)
 
         then: "administrative region audit logs response is valid"
         regionLogs != null
@@ -430,7 +432,7 @@ class ApiClientSpec extends BaseControllerSpec {
 
         when: "fetching the audit log by ID and in the audit log list via DefaultApi"
         ProjectAuditLog byId = defaultApi.getProjectAuditLog(saved.id())
-        CursoredPageProjectAuditLog page = defaultApi.getProjectAuditLogs(null)
+        CursoredPageProjectAuditLog page = defaultApi.getProjectAuditLogs(null, null, null, null, null, null)
 
         then: "ESCALATED action and null actor deserialize cleanly"
         verifyAll(byId) {
@@ -457,7 +459,7 @@ class ApiClientSpec extends BaseControllerSpec {
         loginAs(TestPersonas.SARAH_ADMIN)
 
         when: "fetching region users"
-        CursoredPageRegionUser regionUsers = defaultApi.getRegionUsers(null)
+        CursoredPageRegionUser regionUsers = defaultApi.getRegionUsers(null, null, null, null, null, null)
 
         then: "region users response is valid"
         regionUsers != null
@@ -473,7 +475,7 @@ class ApiClientSpec extends BaseControllerSpec {
         }
 
         when: "fetching organization users"
-        CursoredPageOrganizationUser orgUsers = defaultApi.getOrganizationUsers(null)
+        CursoredPageOrganizationUser orgUsers = defaultApi.getOrganizationUsers(null, null, null, null, null, null)
 
         then: "organization users response is valid"
         orgUsers != null
@@ -1204,6 +1206,184 @@ class ApiClientSpec extends BaseControllerSpec {
             regionalRoute.target == ContactRoutingTarget.REGIONAL_SPECIALIST
             regionalRoute.regionId != null
             regionalRoute.insideRegion == true
+        }
+    }
+
+    @Unroll
+    def "DefaultApi pages projects with multi-sort, comma titles, and requestTotal=#requestTotal"(boolean requestTotal) {
+        given: "two active projects with the same comma-containing title and distinct createdAt timestamps"
+        clientAuthFilter.clear()
+        String suffix = UUID.randomUUID().toString().take(8)
+        String exactTitle = "Client Page, Comma ${suffix}"
+        OffsetDateTime baseTime = OffsetDateTime.now(ZoneOffset.UTC).withNano(0)
+        def org = dataBuilder.organization()
+                .withName("Client Page Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        def firstProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(exactTitle)
+                .withDescription("First project for DefaultApi pagination test.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withCreatedAt(baseTime.minusMinutes(10))
+                .persist()
+        def secondProj = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(exactTitle)
+                .withDescription("Second project for DefaultApi pagination test.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withCreatedAt(baseTime.minusMinutes(5))
+                .persist()
+
+        when: "fetching page 1 and advancing forward then backward via returned cursors"
+        CursoredPageProject page1 = defaultApi.getProjects(
+                null,
+                1,
+                ["title,asc", "createdAt,asc"],
+                null,
+                CursorMode.NEXT,
+                requestTotal,
+                exactTitle
+        )
+        List<String> nextCursor = ((page1.cursors[0] as Map).elements as List).collect { it.toString() }
+        CursoredPageProject page2 = defaultApi.getProjects(
+                null,
+                1,
+                ["title,asc", "createdAt,asc"],
+                nextCursor,
+                CursorMode.NEXT,
+                requestTotal,
+                exactTitle
+        )
+        List<String> prevCursor = ((page2.cursors[0] as Map).elements as List).collect { it.toString() }
+        CursoredPageProject backToPage1 = defaultApi.getProjects(
+                null,
+                1,
+                ["title,asc", "createdAt,asc"],
+                prevCursor,
+                CursorMode.PREVIOUS,
+                requestTotal,
+                exactTitle
+        )
+
+        then: "comma titles, all CursoredPage metadata fields, and cursors round-trip cleanly"
+        verifyAll {
+            page1.content*.id == [firstProj.id()]
+            page1.pageable.size == 1
+            page1.pageNumber == 0
+            page1.offset == 0L
+            page1.size == 1
+            page1.empty == false
+            page1.numberOfElements == 1
+            page1.cursors.size() == 1
+            requestTotal ? page1.totalSize == 2L : page1.totalSize == -1L
+            requestTotal ? page1.totalPages == 2 : page1.totalPages == -1
+            page2.content*.id == [secondProj.id()]
+            backToPage1.content*.id == [firstProj.id()]
+        }
+
+        where:
+        requestTotal << [true, false]
+    }
+
+    @Unroll
+    def "DefaultApi navigates #sortDescription cursors cleanly with mode=#cursorMode"(
+            String sortDescription,
+            List<String> sortOrders,
+            CursorMode cursorMode
+    ) {
+        given: "two active projects matching an exact comma title with distinct createdAt timestamps"
+        clientAuthFilter.clear()
+        String suffix = UUID.randomUUID().toString().take(8)
+        String exactTitle = "Client Offset, ${suffix}"
+        OffsetDateTime baseTime = OffsetDateTime.now(ZoneOffset.UTC).withNano(0)
+        def org = dataBuilder.organization()
+                .withName("Client Offset Org ${suffix}")
+                .asPublic()
+                .verified()
+                .persist()
+        def earlier = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(exactTitle)
+                .withDescription("Earlier project for DefaultApi cursor test.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withCreatedAt(baseTime.minusMinutes(10))
+                .persist()
+        def later = dataBuilder.project()
+                .forOrg(org)
+                .withTitle(exactTitle)
+                .withDescription("Later project for DefaultApi cursor test.")
+                .withStatus(DomainProjectStatus.ACTIVE)
+                .withCreatedAt(baseTime.minusMinutes(5))
+                .persist()
+
+        when: "fetching the initial page for #cursorMode and stepping with the returned cursor"
+        CursoredPageProject startPage = defaultApi.getProjects(
+                null,
+                1,
+                sortOrders,
+                null,
+                cursorMode,
+                false,
+                exactTitle
+        )
+        List<String> cursorElements = ((startPage.cursors[0] as Map).elements as List).collect { it.toString() }
+        CursoredPageProject steppedPage = defaultApi.getProjects(
+                null,
+                1,
+                sortOrders,
+                cursorElements,
+                cursorMode,
+                false,
+                exactTitle
+        )
+
+        then: "both pages succeed with ISO-8601 offset timestamps in cursor and distinct ordered projects"
+        UUID expectedFirst = cursorMode == CursorMode.NEXT ? earlier.id() : later.id()
+        UUID expectedSecond = cursorMode == CursorMode.NEXT ? later.id() : earlier.id()
+        int tsIndex = sortOrders.size() - 1
+        String tsCursor = cursorElements[tsIndex]
+        verifyAll {
+            tsCursor ==~ /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/
+            OffsetDateTime.parse(tsCursor).toInstant() ==
+                    (cursorMode == CursorMode.NEXT ? earlier.createdAt() : later.createdAt()).toInstant()
+            startPage.content*.id == [expectedFirst]
+            steppedPage.content*.id == [expectedSecond]
+        }
+
+        where:
+        [sortDescription, sortOrders, cursorMode] << [
+                [["createdAt,asc", ["createdAt,asc"]], ["title,asc + createdAt,asc", ["title,asc", "createdAt,asc"]]],
+                [CursorMode.NEXT, CursorMode.PREVIOUS]
+        ].combinations().collect { pair ->
+            [pair[0][0], pair[0][1], pair[1]]
+        }
+    }
+
+    def "DefaultApi pages secured tags endpoint with size, sort, and cursor round-trip"() {
+        given: "a logged-in global admin and two tags"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        dataBuilder.tag().withName("aaa-client-tag-${suffix}").persist()
+        dataBuilder.tag().withName("zzz-client-tag-${suffix}").persist()
+
+        when: "fetching the first page ascending and stepping forward then backward"
+        CursoredPageTag page1 = defaultApi.getTags(null, 1, ["name,asc"], null, CursorMode.NEXT, true)
+        List<String> cursor1 = ((page1.cursors[0] as Map).elements as List).collect { it.toString() }
+        CursoredPageTag page2 = defaultApi.getTags(null, 1, ["name,asc"], cursor1, CursorMode.NEXT, true)
+        List<String> cursor2 = ((page2.cursors[0] as Map).elements as List).collect { it.toString() }
+        CursoredPageTag prevPage = defaultApi.getTags(null, 1, ["name,asc"], cursor2, CursorMode.PREVIOUS, true)
+
+        then: "DefaultApi pages cleanly across secured tags"
+        verifyAll {
+            page1.content.size() == 1
+            page1.content[0].id != null
+            page2.content.size() == 1
+            page2.content[0].id != page1.content[0].id
+            prevPage.content.size() == 1
+            prevPage.content[0].id == page1.content[0].id
+            page1.totalSize >= 2L
         }
     }
 }

@@ -14,12 +14,15 @@ import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.security.Permission;
 import lol.pbu.kaiju.shared.PageRequests;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -42,6 +45,7 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class TagController {
 
     public static final String DEFAULT_SORT_FIELD = "name";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", DEFAULT_SORT_FIELD);
     private static final String TAG_NOT_FOUND = "Tag not found";
 
     private final TagRepository tagRepository;
@@ -56,9 +60,10 @@ public class TagController {
      * @param pageable pagination and sorting parameters
      * @return a cursored page of tags
      */
+    @CursoredQueryParams
     @Get
-    public CursoredPage<Tag> getTags(@Nullable @Valid CursoredPageable pageable) {
-        return tagRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<Tag> getTags(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
+        return tagRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS));
     }
 
     /**

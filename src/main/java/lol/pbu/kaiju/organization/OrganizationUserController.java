@@ -12,12 +12,15 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.shared.PageRequests;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -29,6 +32,9 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class OrganizationUserController {
 
     public static final String DEFAULT_SORT_FIELD = "id.userId";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            DEFAULT_SORT_FIELD, "id.organizationId", "role"
+    );
 
     private final OrganizationService organizationService;
 
@@ -36,10 +42,15 @@ public class OrganizationUserController {
         this.organizationService = organizationService;
     }
 
+    @CursoredQueryParams
     @Secured(SYSTEM_ADMIN_CLAIM)
     @Get
-    public CursoredPage<OrganizationUser> getOrganizationUsers(@Nullable @Valid CursoredPageable pageable) {
-        return organizationService.getOrganizationUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<OrganizationUser> getOrganizationUsers(
+            @Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable
+    ) {
+        return organizationService.getOrganizationUsers(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     @Get("/{userId}/{organizationId}")

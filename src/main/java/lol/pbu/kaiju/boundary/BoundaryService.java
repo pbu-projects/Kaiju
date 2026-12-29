@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Polygon;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.http.HttpStatus.NOT_FOUND;
@@ -24,6 +25,7 @@ import static io.micronaut.http.HttpStatus.NOT_FOUND;
 public class BoundaryService {
 
     public static final String DEFAULT_SORT_FIELD = "name";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", DEFAULT_SORT_FIELD);
     private static final String BOUNDARY_NOT_FOUND = "Boundary not found";
     public static final String INVALID_GEOMETRY = "Boundary geometry is topologically invalid";
 
@@ -43,7 +45,9 @@ public class BoundaryService {
 
     @Transactional(readOnly = true)
     public CursoredPage<Boundary> getBoundaries(@Nullable CursoredPageable pageable) {
-        return boundaryRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+        return boundaryRepository.findAll(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     @Transactional(readOnly = true)

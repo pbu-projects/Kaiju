@@ -17,12 +17,14 @@ import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lol.pbu.kaiju.boundary.Boundary;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.moderation.ModerationService;
 import lol.pbu.kaiju.organization.Organization;
@@ -72,11 +74,12 @@ public class ProjectController {
         this.moderationService = moderationService;
     }
 
+    @CursoredQueryParams
     @Secured(IS_ANONYMOUS)
     @Get
     public CursoredPage<Project> getProjects(
             @Nullable String title,
-            @Nullable @Valid CursoredPageable pageable,
+            @Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable,
             @Nullable Principal principal
     ) {
         CursoredPageable resolved = PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS);
