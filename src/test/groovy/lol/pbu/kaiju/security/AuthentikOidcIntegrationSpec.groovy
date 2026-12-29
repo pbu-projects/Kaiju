@@ -430,7 +430,7 @@ class AuthentikOidcIntegrationSpec extends Specification {
         ex.status == HttpStatus.UNAUTHORIZED
     }
 
-    def "[C1] live Authentik token for unseeded standard user triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
+    def "live Authentik token for unseeded standard user triggers JIT provisioning into PostgreSQL as STANDARD_USER"() {
         given: "an unseeded temporary standard user who exists only in Authentik"
         String tempUserEmail = "jit-user-${UUID.randomUUID()}@kaiju.local"
         Integer tempAuthUserId = authentikDriver.createTempUser(tempUserEmail, "JIT User Test", "Kaiju Standard Users")
@@ -445,10 +445,6 @@ class AuthentikOidcIntegrationSpec extends Specification {
             loginStatus == 302
             authorizeUrl.contains(authentikDriver.baseUrl)
             hasSecurityCookies()
-            ["OAUTH2_STATE", "OAUTH2_PKCE", "OPENID_NONCE"].every { cookieName ->
-                def header = findLoginSetCookie(cookieName)
-                header != null && hasCookieAttributes(header, ["httponly", "secure"])
-            }
         }
 
         and: "Authentik approves and redirects back to Kaiju callback with authorization code"
@@ -460,11 +456,9 @@ class AuthentikOidcIntegrationSpec extends Specification {
         }
 
         and: "callback completes with redirect and sets JWT session cookie"
-        String jwtSetCookie = loginResult.findCallbackSetCookie("JWT")
         verifyAll(loginResult) {
             isRedirected()
             hasJwtCookie()
-            jwtSetCookie != null && hasCookieAttributes(jwtSetCookie, ["httponly", "secure", "samesite=lax"])
         }
 
         and: "the temporary user now physically exists in PostgreSQL as a STANDARD_USER"
@@ -491,6 +485,30 @@ class AuthentikOidcIntegrationSpec extends Specification {
         loginResult?.authenticatedClient()?.close()
         userRepository.findByEmail(tempUserEmail).ifPresent { userRepository.delete(it) }
         authentikDriver.deleteTempUser(tempAuthUserId)
+    }
+
+    def "[C1] browser sign-in sends safe cookie flags"() {
+        given: "a volunteer account in Authentik"
+        AuthentikTestDriver.OAuthLoginResult loginResult = null
+
+        when: "the volunteer signs in through the browser"
+        loginResult = authentikDriver.executeBrowserOAuthLogin(embeddedServer.port, TestPersonas.VICTOR_VOLUNTEER.email)
+
+        then: "the sign-in and session cookies include safe browser flags"
+        List<String> handshakeAttrs = ["httponly", "secure"]
+        String stateCookie = loginResult.findLoginSetCookie("OAUTH2_STATE")
+        String pkceCookie = loginResult.findLoginSetCookie("OAUTH2_PKCE")
+        String nonceCookie = loginResult.findLoginSetCookie("OPENID_NONCE")
+        String jwtSetCookie = loginResult.findCallbackSetCookie("JWT")
+        verifyAll {
+            stateCookie != null && hasCookieAttributes(stateCookie, handshakeAttrs)
+            pkceCookie != null && hasCookieAttributes(pkceCookie, handshakeAttrs)
+            nonceCookie != null && hasCookieAttributes(nonceCookie, handshakeAttrs)
+            jwtSetCookie != null && hasCookieAttributes(jwtSetCookie, [*handshakeAttrs, "samesite=lax"])
+        }
+
+        cleanup:
+        loginResult?.authenticatedClient()?.close()
     }
 
     def "live Authentik token for Alice Smith grants access to protected /projects endpoint with 200 OK"() {

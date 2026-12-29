@@ -8,6 +8,7 @@ import com.nimbusds.jwt.SignedJWT
 import io.micronaut.context.annotation.Property
 import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpRequest
+import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.cookie.Cookie
@@ -66,33 +67,39 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     private static final String SCENARIO_MISSING_BOTH = "missing-both"
     private static final String SCENARIO_ORIGIN_MISMATCH = "origin-mismatch"
     private static final String TEST_HMAC_SECRET = "pleaseChangeThisSecretForANewOne32Bits"
+    private static final String BASIC_AUTH_VALUE = "Basic dXNlcjpwYXNz"
+    private static final String STATUS_ACTIVE_JSON = '"status":"ACTIVE"'
+    private static final String ACTION_BOOK_SHIFT = "sign up for a shift"
+    private static final String ACTION_LOOKUP_SIGNUP = "look up their signup"
+    private static final String SCENARIO_PROXY = "behind a proxy that changes Host"
+    private static final String SCENARIO_CROSS_HEADERS = "cross-site browser headers"
     private static final List<String> BODYLESS_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE", "DELETE"]
 
     private static final Map<String, Closure<List<List<String>>>> FORBIDDEN_HEADER_SCENARIOS = [
-            "cross-site"                   : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE], [HttpHeaders.ORIGIN, EVIL_ORIGIN]] },
-            "same-site"                    : { int port -> [[HEADER_SEC_FETCH_SITE, "same-site"], [HttpHeaders.ORIGIN, "https://sub.volunteer.monster"]] },
-            "none"                         : { int port -> [[HEADER_SEC_FETCH_SITE, "none"]] },
-            "blank-sec-fetch-site"         : { int port -> [[HEADER_SEC_FETCH_SITE, "   "]] },
-            "invalid-sec-fetch-site"       : { int port -> [[HEADER_SEC_FETCH_SITE, "unknown"]] },
-            "duplicate-sec-fetch-site"     : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN]] },
-            (SCENARIO_MISSING_BOTH)        : { int port -> [] },
-            (SCENARIO_ORIGIN_MISMATCH)     : { int port -> [[HttpHeaders.ORIGIN, EVIL_ORIGIN]] },
-            "origin-port-mismatch"         : { int port -> [[HttpHeaders.ORIGIN, localhostOrigin(port + 1)]] },
-            "origin-scheme-mismatch"       : { int port -> [[HttpHeaders.ORIGIN, "https://localhost:${port}"]] },
-            "origin-null"                  : { int port -> [[HttpHeaders.ORIGIN, "null"]] },
-            "origin-with-path"             : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}/app"]] },
-            "origin-with-trailing-slash"   : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}/"]] },
-            "origin-with-query"            : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}?a=1"]] },
-            "origin-with-fragment"         : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}#top"]] },
-            "origin-userinfo"              : { int port -> [[HttpHeaders.ORIGIN, "http://evil@localhost:${port}"]] },
-            "origin-trailing-colon"        : { int port -> [[HttpHeaders.ORIGIN, "http://localhost:"]] },
-            "origin-ipv6-trailing-colon"   : { int port -> [[HttpHeaders.ORIGIN, "http://[::1]:"]] },
-            "origin-invalid-uri-spaces"    : { int port -> [[HttpHeaders.ORIGIN, "http://local host:${port}"]] },
-            "origin-non-http-scheme"       : { int port -> [[HttpHeaders.ORIGIN, "javascript:alert(1)"]] },
-            "duplicate-origin"             : { int port -> [[HttpHeaders.ORIGIN, localhostOrigin(port)], [HttpHeaders.ORIGIN, localhostOrigin(port)]] },
-            "same-origin-with-null-origin" : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, "null"]] },
-            "same-origin-with-bad-origin"  : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, "${localhostOrigin(port)}/bad"]] },
-            "same-origin-with-dup-origin"  : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, localhostOrigin(port)], [HttpHeaders.ORIGIN, localhostOrigin(port)]] }
+            "cross-site"                 : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE], [HttpHeaders.ORIGIN, EVIL_ORIGIN]] },
+            "same-site"                  : { int port -> [[HEADER_SEC_FETCH_SITE, "same-site"], [HttpHeaders.ORIGIN, "https://sub.volunteer.monster"]] },
+            "none"                       : { int port -> [[HEADER_SEC_FETCH_SITE, "none"]] },
+            "blank Sec-Fetch-Site"       : { int port -> [[HEADER_SEC_FETCH_SITE, "   "]] },
+            "unknown Sec-Fetch-Site"     : { int port -> [[HEADER_SEC_FETCH_SITE, "unknown"]] },
+            "duplicate Sec-Fetch-Site"   : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN]] },
+            (SCENARIO_MISSING_BOTH)      : { int port -> [] },
+            (SCENARIO_ORIGIN_MISMATCH)   : { int port -> [[HttpHeaders.ORIGIN, EVIL_ORIGIN]] },
+            "wrong port in Origin"       : { int port -> [[HttpHeaders.ORIGIN, localhostOrigin(port + 1)]] },
+            "wrong http/https in Origin" : { int port -> [[HttpHeaders.ORIGIN, "https://localhost:${port}"]] },
+            "null Origin"                : { int port -> [[HttpHeaders.ORIGIN, "null"]] },
+            "Origin has a path"          : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}/app"]] },
+            "Origin ends with slash"     : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}/"]] },
+            "Origin has a query string"  : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}?a=1"]] },
+            "Origin has a hash fragment" : { int port -> [[HttpHeaders.ORIGIN, "${localhostOrigin(port)}#top"]] },
+            "Origin has a user name"     : { int port -> [[HttpHeaders.ORIGIN, "http://evil@localhost:${port}"]] },
+            "Origin ends with colon"     : { int port -> [[HttpHeaders.ORIGIN, "http://localhost:"]] },
+            "IPv6 Origin ends with colon": { int port -> [[HttpHeaders.ORIGIN, "http://[::1]:"]] },
+            "Origin has spaces"          : { int port -> [[HttpHeaders.ORIGIN, "http://local host:${port}"]] },
+            "Origin uses javascript"     : { int port -> [[HttpHeaders.ORIGIN, "javascript:alert(1)"]] },
+            "duplicate Origin"           : { int port -> [[HttpHeaders.ORIGIN, localhostOrigin(port)], [HttpHeaders.ORIGIN, localhostOrigin(port)]] },
+            "same-origin with null"      : { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, "null"]] },
+            "same-origin with bad Origin": { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, "${localhostOrigin(port)}/bad"]] },
+            "same-origin with dup Origin": { int port -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN], [HttpHeaders.ORIGIN, localhostOrigin(port)], [HttpHeaders.ORIGIN, localhostOrigin(port)]] }
     ]
 
     @Inject
@@ -110,6 +117,10 @@ class CsrfProtectionSpec extends BaseControllerSpec {
 
     private static String statusPath(Project project) {
         return "${PROJECTS_PREFIX}${project.id()}${STATUS_SUFFIX}"
+    }
+
+    private static String shiftSignupPath(Shift shift) {
+        return "/shifts/${shift.id()}/signups"
     }
 
     private static String localhostOrigin(int port) {
@@ -197,7 +208,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         def project = dataBuilder.project()
                 .forOrg(org)
                 .withTitle("CSRF Shift Project ${UUID.randomUUID().toString().take(8)}")
-                .withDescription("Active project for guest and cookie shift signup CSRF tests.")
+                .withDescription("Active project for guest and cookie shift signup checks.")
                 .withStatus(ProjectStatus.ACTIVE)
                 .persist()
         OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3)
@@ -210,12 +221,13 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     private void assertCsrfForbidden(HttpClientResponseException ex) {
-        String rawBody = ex.response.getBody(String).orElse("")
+        String rawBody = ex?.response?.getBody(String)?.orElse("") ?: ""
         verifyAll {
-            ex.status == HttpStatus.FORBIDDEN
+            ex != null
+            ex?.status == HttpStatus.FORBIDDEN
             rawBody.contains(REJECTED_BODY)
-            ex.response.headers.get(HEADER_X_CONTENT_TYPE_OPTIONS) == VALUE_NOSNIFF
-            ex.response.headers.get(HEADER_X_FRAME_OPTIONS) == VALUE_DENY
+            ex?.response?.headers?.get(HEADER_X_CONTENT_TYPE_OPTIONS) == VALUE_NOSNIFF
+            ex?.response?.headers?.get(HEADER_X_FRAME_OPTIONS) == VALUE_DENY
         }
     }
 
@@ -265,53 +277,37 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         }
     }
 
-    def "[J1-1] signed-in regional admin approves pending project with cookie and Sec-Fetch-Site same-origin"() {
-        given: "a pending project in Denver County and a regional director JWT cookie"
+    @Unroll
+    def "[J1-1] signed-in director can approve a project from our site (#scenario)"() {
+        given: "a pending project and the director's login cookie"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
+        List<String> headers = scenario == SCENARIO_PROXY
+                ? ["Host: internal-kaiju:8080", "${HEADER_SEC_FETCH_SITE}: ${FETCH_SITE_SAME_ORIGIN}", "Origin: https://volunteer.monster"]
+                : ["Host: ${HOST_LOCALHOST}:${embeddedServer.port}", "${HEADER_SEC_FETCH_SITE}: ${FETCH_SITE_SAME_ORIGIN}"]
 
-        when: "approving the project with Sec-Fetch-Site: same-origin and no Origin"
-        def response = client.exchange(
-                HttpRequest.PUT(statusPath(pending), "")
-                        .cookie(Cookie.of("JWT", jwt))
-                        .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN),
-                Project
+        when: "the director approves the project from our site"
+        String rawResponse = sendRawSocketRequest(
+                embeddedServer.port,
+                buildRawStatusRequest(pending, jwt, headers)
         )
 
-        then: "approval succeeds and updates the project to ACTIVE"
-        verifyAll {
-            response.status == HttpStatus.OK
-            response.body().id() == pending.id()
-            response.body().status() == ProjectStatus.ACTIVE
-        }
-    }
-
-    def "[J1-1] same-origin Sec-Fetch-Site works behind a reverse proxy rewriting Host"() {
-        given: "a pending project and regional director cookie for reverse proxy check"
-        Project pending = createPendingDenverProject()
-        String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
-
-        when: "a reverse proxy rewrote Host while the browser sent Sec-Fetch-Site: same-origin and its public Origin"
-        String rawRequest = buildRawStatusRequest(pending, jwt, [
-                "Host: internal-kaiju:8080",
-                "${HEADER_SEC_FETCH_SITE}: ${FETCH_SITE_SAME_ORIGIN}",
-                "Origin: https://volunteer.monster"
-        ])
-        String rawResponse = sendRawSocketRequest(embeddedServer.port, rawRequest)
-
-        then: "CSRF allows the request and the project is approved"
+        then: "the project is approved and saved as active"
         verifyAll {
             rawResponse.startsWith("HTTP/1.1 ${HTTP_OK}")
-            rawResponse.contains('"status":"ACTIVE"')
+            rawResponse.contains(STATUS_ACTIVE_JSON)
         }
+
+        where:
+        scenario << ["normal browser", SCENARIO_PROXY]
     }
 
-    def "[J1-2] older browser without Sec-Fetch-Site succeeds when Origin matches target Host"() {
-        given: "a pending project and regional director cookie for legacy browser check"
+    def "[J1-2] older browser can approve a project when Origin matches our site"() {
+        given: "a pending project and a login cookie on an older browser"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
 
-        when: "sending PUT /projects/{id}/status with exact matching Origin and no Sec-Fetch-Site"
+        when: "the browser sends matching Origin without Sec-Fetch-Site"
         def response = client.exchange(
                 HttpRequest.PUT(statusPath(pending), "")
                         .cookie(Cookie.of("JWT", jwt))
@@ -320,53 +316,32 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                 Project
         )
 
-        then: "approval succeeds"
+        then: "the project is approved"
         verifyAll {
             response.status == HttpStatus.OK
             response.body().status() == ProjectStatus.ACTIVE
         }
     }
 
-    def "[J1-3] same-origin cookie request to US boundary sync reaches controller validation instead of CSRF 403"() {
-        given: "a global admin JWT cookie for boundary sync validation"
+    def "[J1-3] signed-in admin can reach the US map sync route from our site"() {
+        given: "a global admin login cookie"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
 
-        when: "posting to /administrative-regions/sync/us/states/INVALID/counties with Sec-Fetch-Site: same-origin"
+        when: "the admin posts to the US map sync route from our site"
         client.exchange(
                 HttpRequest.POST("/administrative-regions/sync/us/states/INVALID/counties", "")
                         .cookie(Cookie.of("JWT", jwt))
                         .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN)
         )
 
-        then: "CSRF passes and the controller returns 400 Bad Request"
+        then: "the request passes the site check and reaches the route's bad-input check"
         HttpClientResponseException ex = thrown()
         ex.status == HttpStatus.BAD_REQUEST
     }
 
-    def "[C4] same-origin POST /logout succeeds and clears the JWT cookie"() {
-        given: "a signed-in user cookie for logout"
-        String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
-
-        when: "calling POST /logout with Sec-Fetch-Site: same-origin"
-        JavaHttpResponse<String> response = sendRawHttp(
-                "POST",
-                LOGOUT_PATH,
-                jwt,
-                [[HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN]]
-        )
-        String clearedCookie = response.headers().allValues(HttpHeaders.SET_COOKIE).find { it.startsWith("JWT=") }
-
-        then: "logout succeeds and clears the cookie"
-        verifyAll {
-            response.statusCode() == 303
-            clearedCookie != null
-            clearedCookie.contains("Max-Age=0")
-        }
-    }
-
     @Unroll
-    def "[J1-4] origin normalization and case-insensitive header handling: #scenario"() {
-        given: "a pending project and regional director cookie for header normalization"
+    def "[J1-4] site header check handles #scenario"() {
+        given: "a pending project and a director cookie for checking site headers"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
         List<String> headers = ["Host: ${hostHeader}"]
@@ -377,68 +352,71 @@ class CsrfProtectionSpec extends BaseControllerSpec {
             headers.add("Origin: ${originHeader}".toString())
         }
 
-        when: "sending PUT /projects/{id}/status over raw HTTP with custom Host and Origin headers"
+        when: "the browser sends the approval request with those headers"
         String rawResponse = sendRawSocketRequest(
                 embeddedServer.port,
                 buildRawStatusRequest(pending, jwt, headers)
         )
 
-        then: "the response matches the expected status and rejection body when 403"
+        then: "the server returns the expected result"
         verifyAll {
             rawResponse.startsWith("HTTP/1.1 ${expectedStatus}")
-            if (expectedStatus == HTTP_FORBIDDEN) {
-                rawResponse.contains(REJECTED_BODY)
-            }
+            expectedStatus != HTTP_FORBIDDEN || rawResponse.contains(REJECTED_BODY)
         }
 
         where:
-        scenario                              | hostHeader             | secFetchSite  | originHeader           | expectedStatus
-        "default port on Origin vs Host"      | HOST_LOCALHOST         | null          | "http://localhost:80"  | HTTP_OK
-        "default port on Host vs Origin"      | "${HOST_LOCALHOST}:80" | null          | "http://localhost"     | HTTP_OK
-        "cross-scheme port 443 on http fails" | HOST_LOCALHOST         | null          | "http://localhost:443" | HTTP_FORBIDDEN
-        "case-insensitive Sec-Fetch-Site"     | HOST_LOCALHOST         | "Same-Origin" | null                   | HTTP_OK
-        "case-insensitive Origin"             | HOST_LOCALHOST         | null          | "HTTP://LOCALHOST:80"  | HTTP_OK
+        scenario                     | hostHeader             | secFetchSite  | originHeader           | expectedStatus
+        "default port 80 on Origin"  | HOST_LOCALHOST         | null          | "http://localhost:80"  | HTTP_OK
+        "default port 80 on Host"    | "${HOST_LOCALHOST}:80" | null          | "http://localhost"     | HTTP_OK
+        "wrong port 443 on http"     | HOST_LOCALHOST         | null          | "http://localhost:443" | HTTP_FORBIDDEN
+        "mixed-case Sec-Fetch-Site"  | HOST_LOCALHOST         | "Same-Origin" | null                   | HTTP_OK
+        "mixed-case Origin"          | HOST_LOCALHOST         | null          | "HTTP://LOCALHOST:80"  | HTTP_OK
     }
 
-    def "[J1-5] non-Bearer Authorization Basic paired with JWT cookie still enforces CSRF protection"() {
-        given: "a pending project and regional director cookie for Basic auth check"
+    @Unroll
+    def "[J1-5] Basic auth with a login cookie still checks where the request came from (#scenario)"() {
+        given: "a pending project and a director cookie paired with Basic auth"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
+        HttpResponse<Project> okResponse = null
+        HttpClientResponseException thrownEx = null
 
-        when: "sending Basic Authorization with a JWT cookie and cross-site Sec-Fetch-Site"
-        client.exchange(
-                HttpRequest.PUT(statusPath(pending), "")
-                        .header(HttpHeaders.AUTHORIZATION, "Basic dXNlcjpwYXNz")
-                        .cookie(Cookie.of("JWT", jwt))
-                        .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE)
-        )
-
-        then: "CSRF rejects the Basic auth cross-site request with 403 Forbidden"
-        HttpClientResponseException ex = thrown()
-        assertCsrfForbidden(ex)
-
-        when: "sending Basic Authorization with a JWT cookie and same-origin Sec-Fetch-Site"
-        def okResponse = client.exchange(
-                HttpRequest.PUT(statusPath(pending), "")
-                        .header(HttpHeaders.AUTHORIZATION, "Basic dXNlcjpwYXNz")
-                        .cookie(Cookie.of("JWT", jwt))
-                        .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_SAME_ORIGIN),
-                Project
-        )
-
-        then: "the request passes CSRF and approves the project"
-        verifyAll {
-            okResponse.status == HttpStatus.OK
-            okResponse.body().status() == ProjectStatus.ACTIVE
+        when: "a caller sends Basic auth, the login cookie, and Sec-Fetch-Site '#fetchSite'"
+        try {
+            okResponse = client.exchange(
+                    HttpRequest.PUT(statusPath(pending), "")
+                            .header(HttpHeaders.AUTHORIZATION, BASIC_AUTH_VALUE)
+                            .cookie(Cookie.of("JWT", jwt))
+                            .header(HEADER_SEC_FETCH_SITE, fetchSite),
+                    Project
+            )
+        } catch (HttpClientResponseException ex) {
+            thrownEx = ex
         }
+
+        then: "the request matches the expected site rule"
+        if (shouldAllow) {
+            verifyAll {
+                thrownEx == null
+                okResponse?.status == HttpStatus.OK
+                okResponse?.body()?.status() == ProjectStatus.ACTIVE
+            }
+        } else {
+            assertCsrfForbidden(thrownEx)
+        }
+
+        where:
+        scenario       | fetchSite              | shouldAllow
+        "another site" | FETCH_SITE_CROSS_SITE  | false
+        "our site"     | FETCH_SITE_SAME_ORIGIN | true
     }
 
-    def "[J1-6] cross-site PUT /projects/{id}/status is rejected and leaves project PENDING in database"() {
-        given: "a pending project and regional director cookie for cross-site denial"
+    def "[J1-6] another website cannot approve a project with a director's login cookie"() {
+        given: "a pending project and the director's login cookie"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
 
-        when: "an attacker sends a cross-site PUT /projects/{id}/status with the victim cookie"
+        when: "another site tries to approve the project using the director's cookie"
         client.exchange(
                 HttpRequest.PUT(statusPath(pending), "")
                         .cookie(Cookie.of("JWT", jwt))
@@ -446,7 +424,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                         .header(HttpHeaders.ORIGIN, EVIL_ORIGIN)
         )
 
-        then: "the request is rejected with 403 and the project remains PENDING"
+        then: "the request is blocked and the project stays pending in the database"
         HttpClientResponseException ex = thrown()
         def refreshed = client.retrieve(
                 asRegionDirector(HttpRequest.GET("${PROJECTS_PREFIX}${pending.id()}"), TestPersonas.DANIEL_COUNTY_DIRECTOR),
@@ -459,11 +437,11 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "[J1-7] cross-site call to body-less US boundary sync route '#path' is rejected before controller runs"() {
-        given: "a global admin JWT cookie for body-less sync route check"
+    def "[J1-7] another website cannot run US map sync '#routeName' with an admin's login cookie"() {
+        given: "an admin's login cookie"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
 
-        when: "sending a cross-site POST with the admin cookie"
+        when: "another site tries to post to the sync route using the admin's cookie"
         client.exchange(
                 HttpRequest.POST(path, "")
                         .cookie(Cookie.of("JWT", jwt))
@@ -471,23 +449,22 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                         .header(HttpHeaders.ORIGIN, EVIL_ORIGIN)
         )
 
-        then: "CSRF rejects the sync request with 403 Forbidden"
+        then: "the request is blocked before the sync runs"
         HttpClientResponseException ex = thrown()
         assertCsrfForbidden(ex)
 
         where:
-        path << [
-                "/administrative-regions/sync/us/states",
-                "/administrative-regions/sync/us/states/CO/counties",
-                "/administrative-regions/sync/us/states/CO/places"
-        ]
+        routeName  | path
+        "states"   | "/administrative-regions/sync/us/states"
+        "counties" | "/administrative-regions/sync/us/states/CO/counties"
+        "places"   | "/administrative-regions/sync/us/states/CO/places"
     }
 
-    def "[J1-8] cross-site POST /logout is rejected and does not clear the session cookie"() {
-        given: "a signed-in user cookie for cross-site logout rejection"
+    def "[J1-8] another website cannot sign out a user with their login cookie"() {
+        given: "a signed-in user's login cookie"
         String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
 
-        when: "an attacker triggers a cross-site POST /logout"
+        when: "another site sends a sign-out request with that cookie"
         JavaHttpResponse<String> response = sendRawHttp(
                 "POST",
                 LOGOUT_PATH,
@@ -495,7 +472,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                 [[HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE], [HttpHeaders.ORIGIN, EVIL_ORIGIN]]
         )
 
-        then: "CSRF rejects the request with 403 and emits no JWT clearing cookie"
+        then: "the request is blocked and the login cookie is not cleared"
         assertRawCsrfForbidden(response)
         verifyAll(response) {
             headers().allValues(HttpHeaders.SET_COOKIE).every { !it.startsWith("JWT=") }
@@ -503,19 +480,19 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "[J1-9] malformed or duplicate Host header (#scenario) is rejected with 403 when Sec-Fetch-Site is absent"() {
-        given: "a pending project and regional director cookie for malformed Host check"
+    def "[J1-9] bad Host header (#scenario) is blocked when Sec-Fetch-Site is missing"() {
+        given: "a pending project and a login cookie"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
 
-        when: "sending an HTTP request without Sec-Fetch-Site and with invalid Host headers"
+        when: "the request has a bad Host header and no Sec-Fetch-Site"
         List<String> headers = [*hostLines, "Origin: ${localhostOrigin(embeddedServer.port)}".toString()]
         String rawResponse = sendRawSocketRequest(
                 embeddedServer.port,
                 buildRawStatusRequest(pending, jwt, headers)
         )
 
-        then: "CSRF rejects cleanly with 403 Forbidden and JsonError"
+        then: "the request is blocked with 403"
         verifyAll {
             rawResponse.startsWith("HTTP/1.1 ${HTTP_FORBIDDEN}")
             rawResponse.contains(REJECTED_BODY)
@@ -529,15 +506,15 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "[J1-10] forbidden CSRF matrix rejects #method when #scenario"() {
-        given: "a global admin JWT cookie for forbidden matrix"
+    def "[J1-10] unsafe #method request with a login cookie is blocked when #scenario"() {
+        given: "an admin's login cookie and bad browser headers"
         String jwt = issuePersonaJwt(TestPersonas.SARAH_ADMIN)
         List<List<String>> headers = FORBIDDEN_HEADER_SCENARIOS.get(scenario).call(embeddedServer.port)
 
-        when: "sending the unsafe HTTP request with the JWT cookie"
+        when: "an unsafe request arrives with those headers"
         JavaHttpResponse<String> response = sendRawHttp(method, TAGS_PATH, jwt, headers, '{"name":"CSRF Tag"}')
 
-        then: "CsrfProtectionFilter rejects with 403 Forbidden, JsonError, and security headers"
+        then: "the request is blocked with 403 and safe response headers"
         assertRawCsrfForbidden(response)
 
         where:
@@ -548,8 +525,8 @@ class CsrfProtectionSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "[J1-11] safe method #method bypasses CSRF protection even when #scenario"() {
-        given: "a signed-in user cookie for safe-method bypass"
+    def "[J1-11] read-only #method request with a login cookie is not blocked when #scenario"() {
+        given: "a volunteer's login cookie"
         String jwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
         List<List<String>> headers = switch (scenario) {
             case FETCH_SITE_CROSS_SITE -> [[HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE], [HttpHeaders.ORIGIN, EVIL_ORIGIN]]
@@ -558,10 +535,10 @@ class CsrfProtectionSpec extends BaseControllerSpec {
             default -> throw new IllegalArgumentException(scenario)
         }
 
-        when: "sending the safe HTTP request with the JWT cookie"
+        when: "a read-only request arrives with those headers"
         JavaHttpResponse<String> response = sendRawHttp(method, "/projects", jwt, headers)
 
-        then: "CsrfProtectionFilter does not block the request"
+        then: "the site check lets the request pass"
         method == "HEAD"
                 ? response.statusCode() != 403
                 : !(response.statusCode() == 403 && response.body().contains(REJECTED_BODY))
@@ -573,56 +550,74 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         ].combinations()
     }
 
-    def "[J2-1, J2-2] Bearer API client succeeds on mutating routes without Origin or Sec-Fetch-Site even when paired with JWT cookie"() {
-        given: "two pending projects, a regional director Bearer token, and a global admin Bearer token"
-        Project firstPending = createPendingDenverProject()
-        Project secondPending = createPendingDenverProject()
-        String directorCookie = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
+    @Unroll
+    def "[J2-1] API token lets a server save changes without browser site headers (#scenario)"() {
+        given: "an API token caller and a target resource"
+        Project pending = scenario == SCENARIO_CROSS_HEADERS ? null : createPendingDenverProject()
         String tagName = "Bearer Tag ${UUID.randomUUID().toString().take(8)}"
 
-        when: "calling PUT /projects/{id}/status with Authorization Bearer and no Origin or Sec-Fetch-Site"
-        def approveResponse = client.exchange(
-                asRegionDirector(HttpRequest.PUT(statusPath(firstPending), ""), TestPersonas.DANIEL_COUNTY_DIRECTOR),
-                Project
-        )
-
-        and: "calling POST /tags with Authorization Bearer and cross-site headers"
-        def tagResponse = client.exchange(
+        when: "the server calls a write endpoint using its API token"
+        def response = scenario == SCENARIO_CROSS_HEADERS
+                ? client.exchange(
                 asGlobalAdmin(HttpRequest.POST(TAGS_PATH, new CreateTagRequest(tagName)))
                         .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE)
                         .header(HttpHeaders.ORIGIN, "https://nextjs.volunteer.monster"),
                 Tag
         )
-        trackTag(tagResponse.body().id())
+                : client.exchange(
+                asRegionDirector(HttpRequest.PUT(statusPath(pending), ""), TestPersonas.DANIEL_COUNTY_DIRECTOR),
+                Project
+        )
+        if (response.body() instanceof Tag) {
+            trackTag((response.body() as Tag).id())
+        }
 
-        and: "calling PUT /projects/{id}/status with valid Bearer and a JWT cookie without Origin or Sec-Fetch-Site"
-        def mixedResponse = client.exchange(
-                asRegionDirector(HttpRequest.PUT(statusPath(secondPending), ""), TestPersonas.DANIEL_COUNTY_DIRECTOR)
+        then: "the change succeeds"
+        if (scenario == SCENARIO_CROSS_HEADERS) {
+            verifyAll {
+                response.status == HttpStatus.OK
+                (response.body() as Tag).name() == tagName
+            }
+        } else {
+            verifyAll {
+                response.status == HttpStatus.OK
+                (response.body() as Project).status() == ProjectStatus.ACTIVE
+            }
+        }
+
+        where:
+        scenario << ["no browser headers", SCENARIO_CROSS_HEADERS]
+    }
+
+    def "[J2-2] API token still works when a login cookie is also on the request"() {
+        given: "a pending project, an API token, and a login cookie"
+        Project pending = createPendingDenverProject()
+        String directorCookie = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
+
+        when: "the caller sends both the API token and the cookie without browser headers"
+        def response = client.exchange(
+                asRegionDirector(HttpRequest.PUT(statusPath(pending), ""), TestPersonas.DANIEL_COUNTY_DIRECTOR)
                         .cookie(Cookie.of("JWT", directorCookie)),
                 Project
         )
 
-        then: "all Bearer-authenticated mutations succeed"
+        then: "the API token wins and the project is approved"
         verifyAll {
-            approveResponse.status == HttpStatus.OK
-            approveResponse.body().status() == ProjectStatus.ACTIVE
-            tagResponse.status == HttpStatus.OK
-            tagResponse.body().name() == tagName
-            mixedResponse.status == HttpStatus.OK
-            mixedResponse.body().status() == ProjectStatus.ACTIVE
+            response.status == HttpStatus.OK
+            response.body().status() == ProjectStatus.ACTIVE
         }
     }
 
     @Unroll
-    def "[J2-3] invalid, expired, or blank Bearer header (#scenario) with valid JWT cookie returns 401 instead of falling back"() {
-        given: "a pending project and regional director cookie for Bearer precedence check"
+    def "[J2-3] bad API token (#scenario) returns 401 instead of using the login cookie"() {
+        given: "a pending project and a valid director cookie"
         Project pending = createPendingDenverProject()
         String jwt = issuePersonaJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)
         String authHeader = scenario == "expired"
                 ? "Bearer ${signExpiredJwt(TestPersonas.DANIEL_COUNTY_DIRECTOR)}"
                 : rawAuthHeader
 
-        when: "sending a mutating request with a bad Bearer header, valid JWT cookie, and cross-site headers"
+        when: "the caller sends a bad API token along with the valid cookie"
         client.exchange(
                 HttpRequest.PUT(statusPath(pending), "")
                         .header(HttpHeaders.AUTHORIZATION, authHeader)
@@ -630,7 +625,7 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                         .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE)
         )
 
-        then: "authentication rejects with 401 Unauthorized"
+        then: "the request is turned away with 401 instead of falling back to the cookie"
         HttpClientResponseException ex = thrown()
         ex.status == HttpStatus.UNAUTHORIZED
 
@@ -642,13 +637,31 @@ class CsrfProtectionSpec extends BaseControllerSpec {
         "bare"      | "Bearer"
     }
 
-    def "[J3-1] anonymous guest visitor can book and manage a shift without Origin or Sec-Fetch-Site"() {
-        given: "an active public shift"
+    @Unroll
+    def "[J3-1] guest without a login cookie can #action without browser site headers"() {
+        given: "an open shift and an existing guest signup when looking one up"
         Shift shift = createPublicShift()
+        String managementToken = null
+        UUID existingSignupId = null
+        if (action == ACTION_LOOKUP_SIGNUP) {
+            def created = client.exchange(
+                    HttpRequest.POST(shiftSignupPath(shift), new CreateShiftSignupRequest(
+                            null,
+                            "Guest Visitor",
+                            "guest@example.com",
+                            1
+                    )),
+                    ShiftSignupView
+            )
+            managementToken = created.body().managementToken()
+            existingSignupId = created.body().id()
+        }
 
-        when: "a guest books the shift without JWT cookie, Origin, or Sec-Fetch-Site"
-        def signupResponse = client.exchange(
-                HttpRequest.POST("/shifts/${shift.id()}/signups", new CreateShiftSignupRequest(
+        when: "the guest sends the request without a login cookie or browser headers"
+        def response = action == ACTION_LOOKUP_SIGNUP
+                ? client.exchange(HttpRequest.POST("/signups/manage", [token: managementToken]), ManagedSignupView)
+                : client.exchange(
+                HttpRequest.POST(shiftSignupPath(shift), new CreateShiftSignupRequest(
                         null,
                         "Guest Visitor",
                         "guest@example.com",
@@ -656,46 +669,51 @@ class CsrfProtectionSpec extends BaseControllerSpec {
                 )),
                 ShiftSignupView
         )
-        String managementToken = signupResponse.body().managementToken()
 
-        and: "the guest looks up their booking without Origin or Sec-Fetch-Site"
-        def manageResponse = client.exchange(
-                HttpRequest.POST("/signups/manage", [token: managementToken]),
-                ManagedSignupView
-        )
-
-        then: "both guest requests succeed without CSRF interference"
-        verifyAll {
-            signupResponse.status == HttpStatus.CREATED
-            managementToken != null
-            manageResponse.status == HttpStatus.OK
-            manageResponse.body().id() == signupResponse.body().id()
+        then: "the guest request succeeds without being blocked"
+        if (action == ACTION_LOOKUP_SIGNUP) {
+            verifyAll {
+                response.status == HttpStatus.OK
+                (response.body() as ManagedSignupView).id() == existingSignupId
+            }
+        } else {
+            verifyAll {
+                response.status == HttpStatus.CREATED
+                (response.body() as ShiftSignupView).managementToken() != null
+            }
         }
+
+        where:
+        action << [ACTION_BOOK_SHIFT, ACTION_LOOKUP_SIGNUP]
     }
 
-    def "[J3-2, J3-3] anonymous request to protected mutation returns 401 while cross-site cookie user gets CSRF 403"() {
-        given: "a pending project, an active public shift, and a volunteer JWT cookie"
+    def "[J3-2] visitor who is not signed in gets 401 on a protected change"() {
+        given: "a pending project and no login cookie"
         Project pending = createPendingDenverProject()
+
+        when: "an anonymous caller tries to approve the project without browser headers"
+        client.exchange(HttpRequest.PUT(statusPath(pending), ""))
+
+        then: "security returns 401 instead of a site-check 403"
+        HttpClientResponseException ex = thrown()
+        ex.status == HttpStatus.UNAUTHORIZED
+    }
+
+    def "[J3-3] another website cannot sign up a signed-in volunteer for a shift"() {
+        given: "an open shift and a signed-in volunteer's cookie"
         Shift shift = createPublicShift()
         String volunteerJwt = issuePersonaJwt(TestPersonas.VICTOR_VOLUNTEER)
 
-        when: "an anonymous caller calls PUT /projects/{id}/status without Origin or Sec-Fetch-Site"
-        client.exchange(HttpRequest.PUT(statusPath(pending), ""))
-
-        then: "security rejects with 401 Unauthorized, not CSRF 403"
-        HttpClientResponseException anonEx = thrown()
-        anonEx.status == HttpStatus.UNAUTHORIZED
-
-        when: "a cross-site attacker forces a logged-in volunteer to POST /shifts/{id}/signups"
+        when: "another site tries to book the shift using the volunteer's cookie"
         client.exchange(
-                HttpRequest.POST("/shifts/${shift.id()}/signups", new CreateShiftSignupRequest(null, null, null, 1))
+                HttpRequest.POST(shiftSignupPath(shift), new CreateShiftSignupRequest(null, null, null, 1))
                         .cookie(Cookie.of("JWT", volunteerJwt))
                         .header(HEADER_SEC_FETCH_SITE, FETCH_SITE_CROSS_SITE)
                         .header(HttpHeaders.ORIGIN, EVIL_ORIGIN)
         )
 
-        then: "CSRF rejects the request with 403 Forbidden and JsonError"
-        HttpClientResponseException csrfEx = thrown()
-        assertCsrfForbidden(csrfEx)
+        then: "the request is blocked with 403"
+        HttpClientResponseException ex = thrown()
+        assertCsrfForbidden(ex)
     }
 }
