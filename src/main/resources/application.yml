@@ -21,6 +21,15 @@ micronaut:
       logout:
         get-allowed: false
     token:
+      cookie:
+        cookie-http-only: true
+        cookie-same-site: ${KAIJU_SECURITY_COOKIE_SAME_SITE:Lax}
+        cookie-secure: ${KAIJU_SECURITY_COOKIE_SECURE:true}
+      refresh:
+        cookie:
+          cookie-http-only: true
+          cookie-same-site: ${KAIJU_SECURITY_COOKIE_SAME_SITE:Lax}
+          cookie-secure: ${KAIJU_SECURITY_COOKIE_SECURE:true}
       jwt:
         enabled: true
         nimbus:
@@ -29,6 +38,16 @@ micronaut:
           issuer: ${OAUTH_ISSUER:`http://localhost:9000/application/o/kaiju/`}
           openid-idtoken: false
     oauth2:
+      state:
+        cookie:
+          cookie-secure: ${KAIJU_SECURITY_COOKIE_SECURE:true}
+      pkce:
+        cookie:
+          cookie-secure: ${KAIJU_SECURITY_COOKIE_SECURE:true}
+      openid:
+        nonce:
+          cookie:
+            cookie-secure: ${KAIJU_SECURITY_COOKIE_SECURE:true}
       clients:
         authentik:
           client-id: ${OAUTH_CLIENT_ID:kaiju-client}
@@ -69,6 +88,9 @@ kaiju:
   security:
     api-audience: ${OAUTH_API_AUDIENCE:}
     allow-idp-elevated-roles: ${KAIJU_ALLOW_IDP_ELEVATED_ROLES:false}
+    csrf:
+      enabled: ${KAIJU_SECURITY_CSRF_ENABLED:true}
+      trusted-origins: ${KAIJU_SECURITY_CSRF_TRUSTED_ORIGINS:}
   notifications:
     enabled: ${KAIJU_NOTIFICATIONS_ENABLED:false}
     from-address: ${KAIJU_NOTIFICATIONS_FROM_ADDRESS:`noreply@volunteer.monster`}
