@@ -16,6 +16,9 @@ import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 @JdbcRepository(dialect = POSTGRES)
 public interface AdministrativeRegionRepository extends PageableRepository<AdministrativeRegion, UUID> {
 
+    @Query("SELECT id FROM administrative_regions WHERE id = :id FOR UPDATE")
+    Optional<UUID> lockByIdForUpdate(@NonNull UUID id);
+
     @NonNull
     CursoredPage<AdministrativeRegion> findAll(@NonNull CursoredPageable pageable);
 

@@ -225,7 +225,7 @@ public class DefaultOrganizationService implements OrganizationService {
     @Transactional(readOnly = true)
     @NonNull
     public List<OrganizationUser> getOrganizationMembers(@NonNull UUID organizationId, @NonNull UUID actorUserId) {
-        authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId, true);
+        authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId);
         if (!organizationRepository.existsById(organizationId)) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
         }
@@ -237,10 +237,11 @@ public class DefaultOrganizationService implements OrganizationService {
     @NonNull
     public OrganizationUser addOrganizationUser(@NonNull CreateOrganizationUserRequest request, @NonNull UUID actorUserId) {
         UUID organizationId = request.organizationId();
-        authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId, true);
-        if (!organizationRepository.existsById(organizationId)) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
-        }
+        authorizeAndLockOrganizationAdmin(
+                actorUserId,
+                organizationId,
+                request.role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        );
         authorizationService.requireActiveUser(request.userId());
 
         OrganizationUserId id = new OrganizationUserId(request.userId(), organizationId);
@@ -248,18 +249,7 @@ public class DefaultOrganizationService implements OrganizationService {
             throw new HttpStatusException(HttpStatus.CONFLICT, "User is already a member of this organization");
         }
 
-        OrganizationUserRole roleToAssign = request.role();
-        if (roleToAssign == OrganizationUserRole.ORG_ADMIN || roleToAssign == OrganizationUserRole.LEAD_ORG_ADMIN) {
-            boolean hasLeadAdmin = organizationUserRepository.existsByIdOrganizationIdAndRole(
-                    organizationId,
-                    OrganizationUserRole.LEAD_ORG_ADMIN
-            );
-            if (!hasLeadAdmin) {
-                roleToAssign = OrganizationUserRole.LEAD_ORG_ADMIN;
-            } else if (roleToAssign == OrganizationUserRole.LEAD_ORG_ADMIN) {
-                throw new HttpStatusException(HttpStatus.CONFLICT, LEAD_ORG_ADMIN_EXISTS);
-            }
-        }
+        OrganizationUserRole roleToAssign = resolveRoleForNewMember(organizationId, request.role(), actorUserId);
         OrganizationUser membership = new OrganizationUser(id, roleToAssign);
         return saveOrConflict(
                 () -> organizationUserRepository.save(membership),
@@ -276,30 +266,20 @@ public class DefaultOrganizationService implements OrganizationService {
             @NonNull UpdateOrganizationUserRequest request,
             @NonNull UUID actorUserId
     ) {
-        authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId, true);
+        OrganizationUserRole newRole = request.role();
+        authorizeAndLockOrganizationAdmin(
+                actorUserId,
+                organizationId,
+                newRole == OrganizationUserRole.LEAD_ORG_ADMIN
+        );
         authorizationService.requireActiveUser(userId);
 
         OrganizationUserId id = new OrganizationUserId(userId, organizationId);
         OrganizationUser existing = organizationUserRepository.findById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_USER_NOT_FOUND));
 
-        OrganizationUserRole newRole = request.role();
-        if (existing.role() == OrganizationUserRole.LEAD_ORG_ADMIN && newRole != OrganizationUserRole.LEAD_ORG_ADMIN) {
-            throw new HttpStatusException(
-                    HttpStatus.CONFLICT,
-                    "Cannot demote the lead org admin. Transfer lead org admin role first"
-            );
-        }
-
-        if (newRole == OrganizationUserRole.LEAD_ORG_ADMIN && existing.role() != OrganizationUserRole.LEAD_ORG_ADMIN) {
-            Optional<OrganizationUser> currentLead = organizationUserRepository.findFirstByIdOrganizationIdAndRole(
-                    organizationId,
-                    OrganizationUserRole.LEAD_ORG_ADMIN
-            );
-            if (currentLead.isPresent() && !currentLead.get().id().userId().equals(userId)) {
-                throw new HttpStatusException(HttpStatus.CONFLICT, LEAD_ORG_ADMIN_EXISTS);
-            }
-        }
+        authorizePeerAdminChange(existing, actorUserId, userId, organizationId);
+        validateAdminRoleUpdate(organizationId, userId, existing, newRole);
 
         long updated = saveOrConflict(
                 () -> organizationUserRepository.updateRole(userId, organizationId, newRole),
@@ -314,11 +294,13 @@ public class DefaultOrganizationService implements OrganizationService {
     @Override
     @Transactional
     public void deleteOrganizationUser(@NonNull UUID userId, @NonNull UUID organizationId, @NonNull UUID actorUserId) {
-        authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId, true);
+        authorizeAndLockOrganizationAdmin(actorUserId, organizationId, false);
 
         OrganizationUserId id = new OrganizationUserId(userId, organizationId);
         OrganizationUser existing = organizationUserRepository.findById(id)
                 .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_USER_NOT_FOUND));
+
+        authorizePeerAdminChange(existing, actorUserId, userId, organizationId);
 
         if (existing.role() == OrganizationUserRole.LEAD_ORG_ADMIN) {
             throw new HttpStatusException(
@@ -326,8 +308,18 @@ public class DefaultOrganizationService implements OrganizationService {
                     "Cannot remove the lead org admin. Transfer lead org admin role first"
             );
         }
+        if (existing.role() == OrganizationUserRole.ORG_ADMIN
+                && organizationUserRepository.isSoleActiveAdmin(organizationId, userId)) {
+            throw new HttpStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot remove the last remaining organization admin"
+            );
+        }
 
-        organizationUserRepository.removeById(id);
+        long deletedCount = organizationUserRepository.removeById(id);
+        if (deletedCount == 0) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_USER_NOT_FOUND);
+        }
     }
 
     @Override
@@ -338,10 +330,7 @@ public class DefaultOrganizationService implements OrganizationService {
             @NonNull UUID newLeadUserId,
             @NonNull UUID actorUserId
     ) {
-        authorizationService.authorizeLeadOrgAdmin(actorUserId, organizationId);
-        if (!organizationRepository.existsById(organizationId)) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
-        }
+        authorizeAndLockLeadOrgAdmin(actorUserId, organizationId);
         authorizationService.requireActiveUser(newLeadUserId);
 
         OrganizationUserId targetId = new OrganizationUserId(newLeadUserId, organizationId);
@@ -509,6 +498,107 @@ public class DefaultOrganizationService implements OrganizationService {
             );
         }
         throw new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND);
+    }
+
+    private void authorizeAndLockOrganizationAdmin(
+            UUID actorUserId,
+            UUID organizationId,
+            boolean requireLeadOrgAdmin
+    ) {
+        authorizeOrganizationUserMutation(actorUserId, organizationId, requireLeadOrgAdmin);
+        lockOrganizationOrThrow(organizationId);
+        // Re-check under the row lock so concurrent role changes cannot outlive the pre-lock check.
+        authorizeOrganizationUserMutation(actorUserId, organizationId, requireLeadOrgAdmin);
+    }
+
+    private void authorizeOrganizationUserMutation(
+            UUID actorUserId,
+            UUID organizationId,
+            boolean requireLeadOrgAdmin
+    ) {
+        if (requireLeadOrgAdmin) {
+            authorizationService.authorizeLeadOrgAdmin(actorUserId, organizationId);
+        } else {
+            authorizationService.authorizeOrganizationAdmin(actorUserId, organizationId);
+        }
+    }
+
+    private void authorizeAndLockLeadOrgAdmin(UUID actorUserId, UUID organizationId) {
+        authorizationService.authorizeLeadOrgAdmin(actorUserId, organizationId);
+        lockOrganizationOrThrow(organizationId);
+        // Re-check under the row lock so concurrent ownership transfers fail once the actor loses lead role.
+        authorizationService.authorizeLeadOrgAdmin(actorUserId, organizationId);
+    }
+
+    private void lockOrganizationOrThrow(UUID organizationId) {
+        organizationRepository.lockByIdForUpdate(organizationId)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, ORGANIZATION_NOT_FOUND));
+    }
+
+    private OrganizationUserRole resolveRoleForNewMember(
+            UUID organizationId,
+            OrganizationUserRole requestedRole,
+            UUID actorUserId
+    ) {
+        if (!requestedRole.isAdmin()) {
+            return requestedRole;
+        }
+        boolean hasLeadAdmin = organizationUserRepository.existsByIdOrganizationIdAndRole(
+                organizationId,
+                OrganizationUserRole.LEAD_ORG_ADMIN
+        );
+        if (requestedRole == OrganizationUserRole.LEAD_ORG_ADMIN) {
+            if (hasLeadAdmin) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, LEAD_ORG_ADMIN_EXISTS);
+            }
+            return OrganizationUserRole.LEAD_ORG_ADMIN;
+        }
+        if (!hasLeadAdmin && authorizationService.isSystemAdmin(actorUserId)) {
+            return OrganizationUserRole.LEAD_ORG_ADMIN;
+        }
+        return OrganizationUserRole.ORG_ADMIN;
+    }
+
+    private void authorizePeerAdminChange(
+            OrganizationUser existing,
+            UUID actorUserId,
+            UUID targetUserId,
+            UUID organizationId
+    ) {
+        if (existing.role().isAdmin() && !actorUserId.equals(targetUserId)) {
+            authorizationService.authorizeLeadOrgAdmin(actorUserId, organizationId);
+        }
+    }
+
+    private void validateAdminRoleUpdate(
+            UUID organizationId,
+            UUID userId,
+            OrganizationUser existing,
+            OrganizationUserRole newRole
+    ) {
+        if (existing.role() == OrganizationUserRole.LEAD_ORG_ADMIN && newRole != OrganizationUserRole.LEAD_ORG_ADMIN) {
+            throw new HttpStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot demote the lead org admin. Transfer lead org admin role first"
+            );
+        }
+        if (existing.role() == OrganizationUserRole.ORG_ADMIN
+                && !newRole.isAdmin()
+                && organizationUserRepository.isSoleActiveAdmin(organizationId, userId)) {
+            throw new HttpStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot demote the last remaining organization admin"
+            );
+        }
+        if (newRole == OrganizationUserRole.LEAD_ORG_ADMIN && existing.role() != OrganizationUserRole.LEAD_ORG_ADMIN) {
+            Optional<OrganizationUser> currentLead = organizationUserRepository.findFirstByIdOrganizationIdAndRole(
+                    organizationId,
+                    OrganizationUserRole.LEAD_ORG_ADMIN
+            );
+            if (currentLead.isPresent() && !currentLead.get().id().userId().equals(userId)) {
+                throw new HttpStatusException(HttpStatus.CONFLICT, LEAD_ORG_ADMIN_EXISTS);
+            }
+        }
     }
 
     private void validateParentChange(

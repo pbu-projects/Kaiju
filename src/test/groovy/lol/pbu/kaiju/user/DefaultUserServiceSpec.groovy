@@ -33,7 +33,7 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
     @Inject
     UserService userService
 
-    private Map createMockUserHarness() {
+    private Map createMockUserHarness(UserRole actorRole = UserRole.GLOBAL_ADMIN, boolean stubSave = true) {
         UserRepository mockUserRepo = Mock(UserRepository)
         AuthorizationService unitAuth = new AuthorizationService(
                 Mock(PermissionQueryRepository),
@@ -46,12 +46,14 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
 
         UUID actorId = UUID.randomUUID()
         UUID targetId = UUID.randomUUID()
-        User admin = new User(actorId, "admin@example.com", UserRole.GLOBAL_ADMIN, OffsetDateTime.now(ZoneOffset.UTC))
+        User actor = new User(actorId, "actor@example.com", actorRole, OffsetDateTime.now(ZoneOffset.UTC))
         User existing = new User(targetId, "old@example.com", UserRole.STANDARD_USER, OffsetDateTime.now(ZoneOffset.UTC))
 
         User currentTarget = existing
-        mockUserRepo.findById(actorId) >> Optional.of(admin)
-        mockUserRepo.save(_ as User) >> { User u -> u.withId(targetId) }
+        mockUserRepo.findById(actorId) >> Optional.of(actor)
+        if (stubSave) {
+            mockUserRepo.save(_ as User) >> { User u -> u.withId(targetId) }
+        }
         mockUserRepo.findById(targetId) >> { Optional.of(currentTarget) }
         mockUserRepo.updateUnboundEmailIfActive(targetId, _) >> { UUID id, String email ->
             currentTarget = currentTarget.withEmail(email)
@@ -186,6 +188,50 @@ class DefaultUserServiceSpec extends BaseControllerSpec {
         scenario                   | inputEmail                 || expectedEmail
         "null"                     | null                       || null
         "padded mixed-case"        | "  Created@Example.COM "   || "created@example.com"
+    }
+
+    @Unroll
+    def "createUser sets #expectedRole when authorizeUserCreation allows #requestedRole"() {
+        given: "a mocked DefaultUserService with a GLOBAL_ADMIN actor"
+        def h = createMockUserHarness(UserRole.GLOBAL_ADMIN, false)
+
+        when: "creating a user with role #requestedRole"
+        User created = h.unitService.createUser(new User(null, "new@example.com", requestedRole, null), h.actorId)
+
+        then: "save persists the resolved role and returns it"
+        1 * h.mockUserRepo.save({ User u -> u.role() == expectedRole }) >> { User u -> u.withId(h.targetId) }
+        verifyAll(created) {
+            id() == h.targetId
+            role() == expectedRole
+        }
+
+        where:
+        requestedRole            || expectedRole
+        null                     || UserRole.STANDARD_USER
+        UserRole.STANDARD_USER   || UserRole.STANDARD_USER
+        UserRole.REGION_AGENT    || UserRole.REGION_AGENT
+        UserRole.REGION_DIRECTOR || UserRole.REGION_DIRECTOR
+        UserRole.GLOBAL_ADMIN    || UserRole.GLOBAL_ADMIN
+    }
+
+    @Unroll
+    def "createUser rejects elevated role #targetRole for #actorRole with 403 without saving"() {
+        given: "a unit-tested DefaultUserService with non-admin actor #actorRole"
+        def h = createMockUserHarness(actorRole, false)
+
+        when: "creating a user with elevated role #targetRole"
+        h.unitService.createUser(new User(null, "blocked@example.com", targetRole, null), h.actorId)
+
+        then: "403 FORBIDDEN is thrown and save is never called"
+        0 * h.mockUserRepo.save(_)
+        HttpStatusException ex = thrown()
+        ex.status == HttpStatus.FORBIDDEN
+
+        where:
+        [actorRole, targetRole] << [
+                [UserRole.STANDARD_USER, UserRole.REGION_AGENT, UserRole.REGION_DIRECTOR],
+                [UserRole.REGION_AGENT, UserRole.REGION_DIRECTOR, UserRole.GLOBAL_ADMIN]
+        ].combinations()
     }
 
     @Unroll

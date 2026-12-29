@@ -6,6 +6,8 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.fixtures.TestPersonas
+import spock.lang.Unroll
 
 import java.util.UUID
 
@@ -15,22 +17,33 @@ class AdminUserControllerSpec extends BaseControllerSpec {
     @Inject
     UserRepository userRepository
 
-    def "updateUserRole updates the role of an existing user"() {
-        given: "a user saved with STANDARD_USER role"
-        User user = dataBuilder.user().asVolunteer().persist()
+    @Unroll
+    def "updateUserRole allows global admin to set user role to #targetRole"() {
+        given: "an existing user starting in a different role"
+        UserRole initialRole = targetRole == UserRole.STANDARD_USER ? UserRole.REGION_AGENT : UserRole.STANDARD_USER
+        User user = dataBuilder.user().withRole(initialRole).persist()
 
-        when: "an admin promotes them to REGION_AGENT via HTTP PUT"
-        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/admin/users/${user.id()}/role", new UpdateUserRoleRequest(UserRole.REGION_AGENT))), User)
+        when: "Sarah Admin updates the user's role via HTTP PUT"
+        def response = client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.PUT("/admin/users/${user.id()}/role", new UpdateUserRoleRequest(targetRole)),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                User
+        )
         User result = response.body()
 
-        then: "the returned user has the updated role"
+        then: "200 OK is returned and the persisted role matches"
+        def persisted = userRepository.findById(user.id()).orElse(null)
         verifyAll {
             response.status == HttpStatus.OK
-            result.role() == UserRole.REGION_AGENT
+            result.role() == targetRole
+            persisted != null
+            persisted.role() == targetRole
         }
 
-        and: "the database reflects the change"
-        userRepository.findById(user.id()).get().role() == UserRole.REGION_AGENT
+        where:
+        targetRole << UserRole.values().toList()
     }
 
     def "updateUserRole throws 404 when user does not exist"() {
@@ -45,16 +58,34 @@ class AdminUserControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.NOT_FOUND
     }
 
-    def "updateUserRole throws 403 FORBIDDEN for standard user without SYSTEM_ADMIN_CLAIM"() {
-        given: "a user saved with STANDARD_USER role"
-        User user = dataBuilder.user().asVolunteer().persist()
+    @Unroll
+    def "updateUserRole returns 403 FORBIDDEN when #callerRole attempts to assign #targetRole"() {
+        given: "a non-admin caller and an existing target user"
+        User caller = dataBuilder.user().withRole(callerRole).persist()
+        User target = dataBuilder.user().asStandardUser().persist()
 
-        when: "a standard user attempts to update role"
-        client.exchange(asVolunteer(HttpRequest.PUT("/admin/users/${user.id()}/role", new UpdateUserRoleRequest(UserRole.REGION_AGENT))), User)
+        when: "the non-admin caller calls PUT /admin/users/{id}/role"
+        client.exchange(
+                authenticated(
+                        HttpRequest.PUT("/admin/users/${target.id()}/role", new UpdateUserRoleRequest(targetRole)),
+                        caller.id().toString(),
+                        [callerRole.name()]
+                ),
+                User
+        )
 
-        then: "a 403 Forbidden is thrown"
+        then: "403 Forbidden is thrown and the target role stays unchanged"
         def e = thrown(HttpClientResponseException)
-        e.status == HttpStatus.FORBIDDEN
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            userRepository.findById(target.id()).orElseThrow().role() == UserRole.STANDARD_USER
+        }
+
+        where:
+        [callerRole, targetRole] << [
+                [UserRole.STANDARD_USER, UserRole.REGION_AGENT, UserRole.REGION_DIRECTOR],
+                UserRole.values().toList()
+        ].combinations()
     }
 
     def "updateUserRole throws 401 UNAUTHORIZED for unauthenticated caller"() {

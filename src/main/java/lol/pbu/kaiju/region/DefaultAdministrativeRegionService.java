@@ -501,15 +501,13 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     @Transactional
     @NonNull
     public RegionUser addRegionUser(@NonNull CreateRegionUserRequest request, @NonNull UUID actorUserId) {
-        authorizationService.authorizeRegionDirector(actorUserId, request.regionId());
-        if (!regionRepository.existsById(request.regionId())) {
-            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND);
-        }
-        authorizationService.requireActiveUser(request.userId());
+        authorizeAndLockRegionDirector(actorUserId, request.regionId());
+        User targetUser = authorizationService.requireActiveUser(request.userId());
         RegionUserId id = new RegionUserId(request.userId(), request.regionId());
         if (regionUserRepository.existsById(id)) {
             throw new HttpStatusException(HttpStatus.CONFLICT, REGION_USER_ALREADY_EXISTS);
         }
+        validateRegionRoleEligibility(targetUser, request.role());
         try {
             return regionUserRepository.save(new RegionUser(id, request.role()));
         } catch (DataAccessException ex) {
@@ -529,22 +527,67 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             @NonNull UpdateRegionUserRequest request,
             @NonNull UUID actorUserId
     ) {
-        authorizationService.authorizeRegionDirector(actorUserId, regionId);
-        authorizationService.requireActiveUser(userId);
+        authorizeAndLockRegionDirector(actorUserId, regionId);
+        User targetUser = authorizationService.requireActiveUser(userId);
+        RegionUserId id = new RegionUserId(userId, regionId);
+        RegionUser existing = regionUserRepository.findById(id)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND));
+        authorizePeerDirectorChange(existing, actorUserId, userId);
+        validateRegionRoleEligibility(targetUser, request.role());
+        if (existing.role() == RegionUserRole.REGION_DIRECTOR
+                && request.role() != RegionUserRole.REGION_DIRECTOR
+                && regionUserRepository.isSoleActiveDirector(regionId, userId)) {
+            throw new HttpStatusException(HttpStatus.CONFLICT, "Cannot demote the last remaining region director");
+        }
         long updatedCount = regionUserRepository.updateRole(userId, regionId, request.role());
         if (updatedCount == 0) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND);
         }
-        return new RegionUser(new RegionUserId(userId, regionId), request.role());
+        return new RegionUser(id, request.role());
     }
 
     @Override
     @Transactional
     public void deleteRegionUser(@NonNull UUID userId, @NonNull UUID regionId, @NonNull UUID actorUserId) {
-        authorizationService.authorizeRegionDirector(actorUserId, regionId);
-        long deletedCount = regionUserRepository.removeById(new RegionUserId(userId, regionId));
+        authorizeAndLockRegionDirector(actorUserId, regionId);
+        RegionUserId id = new RegionUserId(userId, regionId);
+        RegionUser existing = regionUserRepository.findById(id)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND));
+        authorizePeerDirectorChange(existing, actorUserId, userId);
+        if (existing.role() == RegionUserRole.REGION_DIRECTOR
+                && regionUserRepository.isSoleActiveDirector(regionId, userId)) {
+            throw new HttpStatusException(HttpStatus.CONFLICT, "Cannot remove the last remaining region director");
+        }
+        long deletedCount = regionUserRepository.removeById(id);
         if (deletedCount == 0) {
             throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_USER_NOT_FOUND);
+        }
+    }
+
+    private void authorizeAndLockRegionDirector(UUID actorUserId, UUID regionId) {
+        authorizationService.authorizeRegionDirector(actorUserId, regionId);
+        lockRegionOrThrow(regionId);
+        // Re-check under the row lock so concurrent director changes cannot outlive the pre-lock check.
+        authorizationService.authorizeRegionDirector(actorUserId, regionId);
+    }
+
+    private void lockRegionOrThrow(UUID regionId) {
+        regionRepository.lockByIdForUpdate(regionId)
+                .orElseThrow(() -> new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND));
+    }
+
+    private void authorizePeerDirectorChange(RegionUser existing, UUID actorUserId, UUID targetUserId) {
+        if (existing.role() == RegionUserRole.REGION_DIRECTOR && !actorUserId.equals(targetUserId)) {
+            authorizationService.authorizeSystemAdmin(actorUserId);
+        }
+    }
+
+    private void validateRegionRoleEligibility(User targetUser, RegionUserRole targetRole) {
+        if (targetRole == RegionUserRole.REGION_DIRECTOR && !targetUser.role().canBeRegionDirector()) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "User must have system role REGION_DIRECTOR or GLOBAL_ADMIN to be assigned as a region director"
+            );
         }
     }
 

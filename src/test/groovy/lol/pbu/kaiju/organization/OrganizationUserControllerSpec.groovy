@@ -13,6 +13,8 @@ import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
 import spock.lang.Unroll
 
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @MicronautTest(transactional = false)
@@ -59,16 +61,16 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "CREATE | auto-assigns LEAD_ORG_ADMIN when adding #requestedRole to an organization without a lead admin"() {
+    def "CREATE | global admin auto-assigns LEAD_ORG_ADMIN when adding #requestedRole to a leadless organization"() {
         given: "an organization with no lead org admin yet"
         def org = dataBuilder.organization().withName("No Lead Org ${requestedRole}").asPublic().persist()
         dataBuilder.organizationUser().asOrgAdmin(TestPersonas.LEO_LOCAL_ADMIN, org).persist()
         def targetUser = dataBuilder.user().asStandardUser().persist()
         def request = new CreateOrganizationUserRequest(targetUser.id(), org.id(), requestedRole)
 
-        when: "adding the user via HTTP POST"
+        when: "global admin adds the user via HTTP POST"
         def response = client.exchange(
-                asOrgAdmin(HttpRequest.POST("/organization-users", request), TestPersonas.LEO_LOCAL_ADMIN),
+                asGlobalAdmin(HttpRequest.POST("/organization-users", request), TestPersonas.SARAH_ADMIN),
                 OrganizationUser
         )
         OrganizationUser saved = track(response.body())
@@ -695,5 +697,539 @@ class OrganizationUserControllerSpec extends BaseControllerSpec {
             response.body().role() == OrganizationUserRole.LEAD_ORG_ADMIN
             persisted.role() == OrganizationUserRole.LEAD_ORG_ADMIN
         }
+    }
+
+    /********** Journey 2 & 3 RBAC Hardening Tests **********/
+
+    @Unroll
+    def "J2-2 | cross-org admin Ursula gets 403 and Sarah gets 200 for #operation on #orgSpec.label"() {
+        given: "an ephemeral target user in #orgSpec.label"
+        UUID orgId = orgSpec.id
+        def targetUser = dataBuilder.user().asStandardUser().persist()
+        if (operation != "POST add") {
+            dataBuilder.organizationUser().asOrgMember(targetUser, orgId).persist()
+        }
+
+        def buildRequest = {
+            switch (operation) {
+                case "GET members" -> HttpRequest.GET("/organizations/${orgId}/members")
+                case "GET another member" -> HttpRequest.GET("/organization-users/${targetUser.id()}/${orgId}")
+                case "POST add" -> HttpRequest.POST(
+                        "/organization-users",
+                        new CreateOrganizationUserRequest(targetUser.id(), orgId, OrganizationUserRole.ORG_MEMBER)
+                )
+                case "PUT update" -> HttpRequest.PUT(
+                        "/organization-users/${targetUser.id()}/${orgId}",
+                        new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_MANAGER)
+                )
+                case "DELETE remove" -> HttpRequest.DELETE("/organization-users/${targetUser.id()}/${orgId}")
+            }
+        }
+
+        when: "Ursula Utah Admin attempts the operation on another organization"
+        client.exchange(asOrgAdmin(buildRequest(), TestPersonas.URSULA_UTAH_ADMIN))
+
+        then: "403 FORBIDDEN is returned"
+        def forbidden = thrown(HttpClientResponseException)
+        forbidden.status == HttpStatus.FORBIDDEN
+
+        when: "Sarah Admin performs the same operation"
+        def adminResponse = client.exchange(asGlobalAdmin(buildRequest(), TestPersonas.SARAH_ADMIN))
+        if (operation == "POST add") {
+            trackOrganizationUser(targetUser.id(), orgId)
+        }
+
+        then: "200 OK is returned"
+        adminResponse.status == HttpStatus.OK
+
+        where:
+        [operation, orgSpec] << [
+                ["GET members", "GET another member", "POST add", "PUT update", "DELETE remove"],
+                [
+                        [label: "Colorado State Chapter", id: TestPersonas.COLORADO_STATE_CHAPTER_ID],
+                        [label: "Denver Metro Branch", id: TestPersonas.DENVER_METRO_BRANCH_ID]
+                ]
+        ].combinations()
+    }
+
+    @Unroll
+    def "J3-1 | peer org admin Leo gets 403 when changing peer admin Lisa to #targetRole"() {
+        given: "seeded peer org admins Leo and Lisa in Denver Metro Branch"
+        UUID orgId = TestPersonas.DENVER_METRO_BRANCH_ID
+        UUID peerId = TestPersonas.LISA_LOCAL_ADMIN.id
+
+        when: "Leo attempts to demote Lisa"
+        client.exchange(
+                asOrgAdmin(
+                        HttpRequest.PUT(
+                                "/organization-users/${peerId}/${orgId}",
+                                new UpdateOrganizationUserRequest(targetRole)
+                        ),
+                        TestPersonas.LEO_LOCAL_ADMIN
+                ),
+                OrganizationUser
+        )
+
+        then: "403 FORBIDDEN is returned and Lisa stays ORG_ADMIN"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            organizationUserRepository.findById(new OrganizationUserId(peerId, orgId)).orElseThrow().role() == OrganizationUserRole.ORG_ADMIN
+        }
+
+        where:
+        targetRole << [
+                OrganizationUserRole.ORG_ADMIN,
+                OrganizationUserRole.ORG_MANAGER,
+                OrganizationUserRole.ORG_SPONSOR,
+                OrganizationUserRole.ORG_MEMBER
+        ]
+    }
+
+    def "J3-1 | peer org admin Leo gets 403 when deleting peer admin Lisa"() {
+        given: "seeded peer org admins Leo and Lisa in Denver Metro Branch"
+        UUID orgId = TestPersonas.DENVER_METRO_BRANCH_ID
+        UUID peerId = TestPersonas.LISA_LOCAL_ADMIN.id
+
+        when: "Leo attempts to remove Lisa"
+        client.exchange(
+                asOrgAdmin(HttpRequest.DELETE("/organization-users/${peerId}/${orgId}"), TestPersonas.LEO_LOCAL_ADMIN)
+        )
+
+        then: "403 FORBIDDEN is returned and Lisa remains an ORG_ADMIN"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            organizationUserRepository.findById(new OrganizationUserId(peerId, orgId))
+                    .map { it.role() == OrganizationUserRole.ORG_ADMIN }
+                    .orElse(false)
+        }
+    }
+
+    @Unroll
+    def "J3-1 | regular org admin gets 403 when trying to #action on LEAD_ORG_ADMIN"() {
+        given: "an org with a LEAD_ORG_ADMIN and a regular ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Peer Lead Guard ${action}").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def regularAdmin = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
+
+        def request = action == "DELETE"
+                ? HttpRequest.DELETE("/organization-users/${lead.id()}/${org.id()}")
+                : HttpRequest.PUT(
+                        "/organization-users/${lead.id()}/${org.id()}",
+                        new UpdateOrganizationUserRequest(OrganizationUserRole.valueOf(action))
+                )
+
+        when: "the regular ORG_ADMIN attempts to modify or delete the LEAD_ORG_ADMIN"
+        client.exchange(asStandardUser(request, regularAdmin.id().toString()))
+
+        then: "403 FORBIDDEN is returned and LEAD_ORG_ADMIN remains unchanged"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            organizationUserRepository.findById(new OrganizationUserId(lead.id(), org.id())).orElseThrow().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+
+        where:
+        action << ["ORG_ADMIN", "ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER", "DELETE"]
+    }
+
+    @Unroll
+    def "J3-1 | regular org admin gets 403 when escalating #targetLabel to LEAD_ORG_ADMIN via PUT"() {
+        given: "an org with a regular ORG_ADMIN and a member"
+        def org = dataBuilder.organization().withName("Put Escalation ${targetLabel}").asPublic().persist()
+        def regularAdmin = dataBuilder.user().asStandardUser().persist()
+        def member = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
+        dataBuilder.organizationUser().asOrgMember(member, org).persist()
+
+        UUID targetUserId = switch (targetLabel) {
+            case "self" -> regularAdmin.id()
+            case "member" -> member.id()
+            default -> UUID.randomUUID()
+        }
+
+        when: "the regular ORG_ADMIN attempts to promote #targetLabel to LEAD_ORG_ADMIN"
+        client.exchange(
+                asStandardUser(
+                        HttpRequest.PUT(
+                                "/organization-users/${targetUserId}/${org.id()}",
+                                new UpdateOrganizationUserRequest(OrganizationUserRole.LEAD_ORG_ADMIN)
+                        ),
+                        regularAdmin.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "403 FORBIDDEN is returned before existence checks and roles stay unchanged"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            organizationUserRepository.findById(new OrganizationUserId(regularAdmin.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_ADMIN
+            organizationUserRepository.findById(new OrganizationUserId(member.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_MEMBER
+        }
+
+        where:
+        targetLabel << ["self", "member", "missing user"]
+    }
+
+    @Unroll
+    def "J3-1 | regular org admin gets 403 when adding LEAD_ORG_ADMIN via POST (#orgState)"() {
+        given: "an org #orgState with a regular ORG_ADMIN and a candidate user"
+        def org = dataBuilder.organization().withName("Post Lead ${orgState}").asPublic().persist()
+        def regularAdmin = dataBuilder.user().asStandardUser().persist()
+        def candidate = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
+        if (withExistingLead) {
+            def lead = dataBuilder.user().asStandardUser().persist()
+            dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        }
+
+        when: "the regular ORG_ADMIN tries to add candidate as LEAD_ORG_ADMIN"
+        client.exchange(
+                asStandardUser(
+                        HttpRequest.POST(
+                                "/organization-users",
+                                new CreateOrganizationUserRequest(candidate.id(), org.id(), OrganizationUserRole.LEAD_ORG_ADMIN)
+                        ),
+                        regularAdmin.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "403 FORBIDDEN is returned and candidate is not added"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.FORBIDDEN
+            !organizationUserRepository.existsById(new OrganizationUserId(candidate.id(), org.id()))
+        }
+
+        where:
+        orgState               | withExistingLead
+        "with existing lead"   | true
+        "without existing lead"| false
+    }
+
+    def "J3-1 | regular org admin adding ORG_ADMIN to leadless org keeps ORG_ADMIN and cannot remove peer"() {
+        given: "a leadless org with one regular ORG_ADMIN and a new candidate"
+        def org = dataBuilder.organization().withName("Leadless Regular Admin Org").asPublic().persist()
+        def regularAdmin = dataBuilder.user().asStandardUser().persist()
+        def candidate = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
+
+        when: "the regular ORG_ADMIN adds candidate as ORG_ADMIN"
+        def response = client.exchange(
+                asStandardUser(
+                        HttpRequest.POST(
+                                "/organization-users",
+                                new CreateOrganizationUserRequest(candidate.id(), org.id(), OrganizationUserRole.ORG_ADMIN)
+                        ),
+                        regularAdmin.id().toString()
+                ),
+                OrganizationUser
+        )
+        OrganizationUser created = track(response.body())
+
+        then: "candidate stays ORG_ADMIN instead of being promoted to LEAD_ORG_ADMIN"
+        def persisted = organizationUserRepository.findById(new OrganizationUserId(candidate.id(), org.id())).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            created.role() == OrganizationUserRole.ORG_ADMIN
+            persisted.role() == OrganizationUserRole.ORG_ADMIN
+        }
+
+        when: "the regular ORG_ADMIN tries to remove the new peer ORG_ADMIN"
+        client.exchange(
+                asStandardUser(
+                        HttpRequest.DELETE("/organization-users/${candidate.id()}/${org.id()}"),
+                        regularAdmin.id().toString()
+                )
+        )
+
+        then: "403 FORBIDDEN is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "J3-2 | #actorType can promote member to ORG_ADMIN and remove peer ORG_ADMIN"() {
+        given: "an org with a lead admin, a member, and a peer ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Chain Manage ${actorType}").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def member = dataBuilder.user().asStandardUser().persist()
+        def peerAdmin = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgMember(member, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(peerAdmin, org).persist()
+
+        def callerRequest = { req ->
+            actorType == "LEAD_ORG_ADMIN"
+                    ? asStandardUser(req, lead.id().toString())
+                    : asGlobalAdmin(req, TestPersonas.SARAH_ADMIN)
+        }
+
+        when: "#actorType promotes member to ORG_ADMIN and removes peer ORG_ADMIN"
+        def promoteResp = client.exchange(
+                callerRequest(HttpRequest.PUT(
+                        "/organization-users/${member.id()}/${org.id()}",
+                        new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_ADMIN)
+                )),
+                OrganizationUser
+        )
+        def deleteResp = client.exchange(
+                callerRequest(HttpRequest.DELETE("/organization-users/${peerAdmin.id()}/${org.id()}"))
+        )
+
+        then: "both calls return 200 OK and DB reflects both changes"
+        verifyAll {
+            promoteResp.status == HttpStatus.OK
+            promoteResp.body().role() == OrganizationUserRole.ORG_ADMIN
+            deleteResp.status == HttpStatus.OK
+            organizationUserRepository.findById(new OrganizationUserId(member.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_ADMIN
+            !organizationUserRepository.existsById(new OrganizationUserId(peerAdmin.id(), org.id()))
+        }
+
+        where:
+        actorType << ["LEAD_ORG_ADMIN", "GLOBAL_ADMIN"]
+    }
+
+    @Unroll
+    def "J3-2 | #actorType can demote regular ORG_ADMIN to #targetRole"() {
+        given: "an org with a lead admin and a regular ORG_ADMIN"
+        def org = dataBuilder.organization().withName("Chain Demote ${actorType} ${targetRole}").asPublic().persist()
+        def lead = dataBuilder.user().asStandardUser().persist()
+        def peerAdmin = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(lead, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(peerAdmin, org).persist()
+
+        def req = HttpRequest.PUT(
+                "/organization-users/${peerAdmin.id()}/${org.id()}",
+                new UpdateOrganizationUserRequest(targetRole)
+        )
+        def authReq = actorType == "LEAD_ORG_ADMIN"
+                ? asStandardUser(req, lead.id().toString())
+                : asGlobalAdmin(req, TestPersonas.SARAH_ADMIN)
+
+        when: "#actorType demotes the regular ORG_ADMIN"
+        def response = client.exchange(authReq, OrganizationUser)
+
+        then: "200 OK is returned and persisted role is updated"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().role() == targetRole
+            organizationUserRepository.findById(new OrganizationUserId(peerAdmin.id(), org.id())).orElseThrow().role() == targetRole
+        }
+
+        where:
+        [actorType, targetRole] << [
+                ["LEAD_ORG_ADMIN", "GLOBAL_ADMIN"],
+                [OrganizationUserRole.ORG_MANAGER, OrganizationUserRole.ORG_SPONSOR, OrganizationUserRole.ORG_MEMBER]
+        ].combinations()
+    }
+
+    @Unroll
+    def "J3-2 | regular ORG_ADMIN can add, update, and remove non-admin role #role"() {
+        given: "an org with a regular ORG_ADMIN and a candidate user"
+        def org = dataBuilder.organization().withName("NonAdmin Lifecycle ${role}").asPublic().persist()
+        def regularAdmin = dataBuilder.user().asStandardUser().persist()
+        def target = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asOrgAdmin(regularAdmin, org).persist()
+        OrganizationUserRole nextRole = role == OrganizationUserRole.ORG_MEMBER
+                ? OrganizationUserRole.ORG_MANAGER
+                : OrganizationUserRole.ORG_MEMBER
+
+        when: "regular ORG_ADMIN adds target with role #role"
+        def addResp = client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organization-users", new CreateOrganizationUserRequest(target.id(), org.id(), role)),
+                        regularAdmin.id().toString()
+                ),
+                OrganizationUser
+        )
+        track(addResp.body())
+
+        and: "updates target to #nextRole"
+        def updateResp = client.exchange(
+                asStandardUser(
+                        HttpRequest.PUT("/organization-users/${target.id()}/${org.id()}", new UpdateOrganizationUserRequest(nextRole)),
+                        regularAdmin.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        and: "removes target"
+        def deleteResp = client.exchange(
+                asStandardUser(
+                        HttpRequest.DELETE("/organization-users/${target.id()}/${org.id()}"),
+                        regularAdmin.id().toString()
+                )
+        )
+
+        then: "all three calls return 200 OK and target is removed"
+        verifyAll {
+            addResp.status == HttpStatus.OK
+            addResp.body().role() == role
+            updateResp.status == HttpStatus.OK
+            updateResp.body().role() == nextRole
+            deleteResp.status == HttpStatus.OK
+            !organizationUserRepository.existsById(new OrganizationUserId(target.id(), org.id()))
+        }
+
+        where:
+        role << [OrganizationUserRole.ORG_MANAGER, OrganizationUserRole.ORG_SPONSOR, OrganizationUserRole.ORG_MEMBER]
+    }
+
+    @Unroll
+    def "J3-3 | #actorType gets 409 CONFLICT when trying to #actionLabel the sole #adminType"() {
+        given: "an org with one active admin of type #adminType"
+        def org = dataBuilder.organization().withName("Sole Admin ${actorType} ${adminType} ${actionLabel}").asPublic().persist()
+        def adminUser = dataBuilder.user().asStandardUser().persist()
+        OrganizationUserRole initialRole = OrganizationUserRole.valueOf(adminType)
+        dataBuilder.organizationUser().withUser(adminUser).withOrganization(org).withRole(initialRole).persist()
+
+        def rawRequest = actionLabel == "DELETE"
+                ? HttpRequest.DELETE("/organization-users/${adminUser.id()}/${org.id()}")
+                : HttpRequest.PUT(
+                        "/organization-users/${adminUser.id()}/${org.id()}",
+                        new UpdateOrganizationUserRequest(OrganizationUserRole.valueOf(actionLabel))
+                )
+        def authRequest = actorType == "self"
+                ? asStandardUser(rawRequest, adminUser.id().toString())
+                : asGlobalAdmin(rawRequest, TestPersonas.SARAH_ADMIN)
+
+        when: "attempting to demote or remove the last remaining admin"
+        client.exchange(authRequest)
+
+        then: "409 CONFLICT is returned and the admin remains intact"
+        def e = thrown(HttpClientResponseException)
+        verifyAll {
+            e.status == HttpStatus.CONFLICT
+            organizationUserRepository.findById(new OrganizationUserId(adminUser.id(), org.id())).orElseThrow().role() == initialRole
+        }
+
+        where:
+        [actorType, adminType, actionLabel] << [
+                ["self", "GLOBAL_ADMIN"],
+                ["LEAD_ORG_ADMIN", "ORG_ADMIN"],
+                ["ORG_MANAGER", "ORG_SPONSOR", "ORG_MEMBER", "DELETE"]
+        ].combinations()
+    }
+
+    def "J3-3 | soft-deleted ORG_ADMIN row does not allow active sole ORG_ADMIN removal, but global admin can clean it up"() {
+        given: "an org with 1 active ORG_ADMIN and 1 soft-deleted user holding an ORG_ADMIN row"
+        def org = dataBuilder.organization().withName("Soft Deleted Admin Guard Org").asPublic().persist()
+        def activeAdmin = dataBuilder.user().asStandardUser().persist()
+        def deletedAdmin = dataBuilder.user().asStandardUser().withDeletedAt(OffsetDateTime.now(ZoneOffset.UTC)).persist()
+        dataBuilder.organizationUser().asOrgAdmin(activeAdmin, org).persist()
+        dataBuilder.organizationUser().asOrgAdmin(deletedAdmin, org).persist()
+
+        when: "attempting to demote the active ORG_ADMIN"
+        client.exchange(
+                asGlobalAdmin(
+                        HttpRequest.PUT(
+                                "/organization-users/${activeAdmin.id()}/${org.id()}",
+                                new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_MEMBER)
+                        ),
+                        TestPersonas.SARAH_ADMIN
+                ),
+                OrganizationUser
+        )
+
+        then: "409 CONFLICT is returned"
+        def demoteEx = thrown(HttpClientResponseException)
+        demoteEx.status == HttpStatus.CONFLICT
+
+        when: "attempting to delete the active ORG_ADMIN"
+        client.exchange(
+                asGlobalAdmin(HttpRequest.DELETE("/organization-users/${activeAdmin.id()}/${org.id()}"), TestPersonas.SARAH_ADMIN)
+        )
+
+        then: "409 CONFLICT is returned"
+        def deleteEx = thrown(HttpClientResponseException)
+        deleteEx.status == HttpStatus.CONFLICT
+
+        when: "Sarah Admin cleans up the leftover soft-deleted ORG_ADMIN row"
+        def cleanupResp = client.exchange(
+                asGlobalAdmin(HttpRequest.DELETE("/organization-users/${deletedAdmin.id()}/${org.id()}"), TestPersonas.SARAH_ADMIN)
+        )
+
+        then: "200 OK is returned and only the active ORG_ADMIN remains"
+        verifyAll {
+            cleanupResp.status == HttpStatus.OK
+            !organizationUserRepository.existsById(new OrganizationUserId(deletedAdmin.id(), org.id()))
+            organizationUserRepository.findById(new OrganizationUserId(activeAdmin.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_ADMIN
+        }
+    }
+
+    @Unroll
+    def "J3-4 | after lead transfer, #departureCase succeeds with 200 OK"() {
+        given: "an org with a LEAD_ORG_ADMIN and another member"
+        def org = dataBuilder.organization().withName("Transfer Depart ${departureCase}").asPublic().persist()
+        def formerLead = dataBuilder.user().asStandardUser().persist()
+        def newLead = dataBuilder.user().asStandardUser().persist()
+        dataBuilder.organizationUser().asLeadOrgAdmin(formerLead, org).persist()
+        dataBuilder.organizationUser().asOrgMember(newLead, org).persist()
+
+        when: "former lead transfers leadership to the member"
+        def transferResp = client.exchange(
+                asStandardUser(
+                        HttpRequest.POST("/organizations/${org.id()}/lead-admin/transfer", new TransferLeadOrgAdminRequest(newLead.id())),
+                        formerLead.id().toString()
+                ),
+                OrganizationUser
+        )
+
+        then: "former lead is ORG_ADMIN and new lead is LEAD_ORG_ADMIN"
+        verifyAll {
+            transferResp.status == HttpStatus.OK
+            organizationUserRepository.findById(new OrganizationUserId(formerLead.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_ADMIN
+            organizationUserRepository.findById(new OrganizationUserId(newLead.id(), org.id())).orElseThrow().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+        }
+
+        when: "executing departure action (#departureCase)"
+        def departResp = switch (departureCase) {
+            case "former lead self-demotes" -> client.exchange(
+                    asStandardUser(
+                            HttpRequest.PUT(
+                                    "/organization-users/${formerLead.id()}/${org.id()}",
+                                    new UpdateOrganizationUserRequest(OrganizationUserRole.ORG_MEMBER)
+                            ),
+                            formerLead.id().toString()
+                    ),
+                    OrganizationUser
+            )
+            case "former lead deletes self" -> client.exchange(
+                    asStandardUser(
+                            HttpRequest.DELETE("/organization-users/${formerLead.id()}/${org.id()}"),
+                            formerLead.id().toString()
+                    )
+            )
+            default -> client.exchange(
+                    asStandardUser(
+                            HttpRequest.DELETE("/organization-users/${formerLead.id()}/${org.id()}"),
+                            newLead.id().toString()
+                    )
+            )
+        }
+
+        then: "200 OK is returned and the new lead remains LEAD_ORG_ADMIN"
+        verifyAll {
+            departResp.status == HttpStatus.OK
+            organizationUserRepository.findById(new OrganizationUserId(newLead.id(), org.id())).orElseThrow().role() == OrganizationUserRole.LEAD_ORG_ADMIN
+            if (departureCase == "former lead self-demotes") {
+                organizationUserRepository.findById(new OrganizationUserId(formerLead.id(), org.id())).orElseThrow().role() == OrganizationUserRole.ORG_MEMBER
+            } else {
+                !organizationUserRepository.existsById(new OrganizationUserId(formerLead.id(), org.id()))
+            }
+        }
+
+        where:
+        departureCase << [
+                "former lead self-demotes",
+                "former lead deletes self",
+                "new lead removes former lead"
+        ]
     }
 }

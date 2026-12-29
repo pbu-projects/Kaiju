@@ -1157,9 +1157,11 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
     /********** Region User Membership & Specialist Lookups **********/
 
     def "MEMBERS | global admin can add, list, get, update, and delete region members"() {
-        given: "an administrative region and an active user"
+        given: "an administrative region with a backup director and an eligible member"
         AdministrativeRegion region = dataBuilder.region().withName("Membership Region").persist()
-        User member = dataBuilder.user().asAgent().persist()
+        User backupDirector = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(backupDirector, region).persist()
+        User member = dataBuilder.user().asDirector().persist()
 
         when: "adding the member via AdministrativeRegionService"
         RegionUser created = regionService.addRegionUser(
@@ -1174,8 +1176,8 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         verifyAll {
             created.id() == new RegionUserId(member.id(), region.id())
             created.role() == RegionUserRole.REGION_AGENT
-            members.size() == 1
-            members[0].id() == created.id()
+            members.size() == 2
+            members.any { it.id() == created.id() }
             fetched.isPresent()
             fetched.get().role() == RegionUserRole.REGION_AGENT
         }
@@ -1194,8 +1196,8 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         when: "deleting the member"
         regionService.deleteRegionUser(member.id(), region.id(), testAdminUser.id())
 
-        then: "the membership is removed"
-        regionService.getRegionMembers(region.id(), testAdminUser.id()).isEmpty()
+        then: "the membership is removed while the backup director remains"
+        regionService.getRegionMembers(region.id(), testAdminUser.id())*.id() == [new RegionUserId(backupDirector.id(), region.id())]
     }
 
     @Unroll
@@ -1593,5 +1595,143 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         (1..10).each { int round ->
             verifyOpposingRegionReparentRound(round)
         }
+    }
+
+    @Unroll
+    def "J4-1 | #actorType #method assigning REGION_DIRECTOR to #targetSystemRole returns #expectedStatus"() {
+        given: "a region, an eligible actor, and a target user with role #targetSystemRole"
+        AdministrativeRegion region = dataBuilder.region().withName("Svc J4-1 ${actorType} ${method} ${targetSystemRole}").persist()
+        User directorActor = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(directorActor, region).persist()
+        User targetUser = dataBuilder.user().withRole(targetSystemRole).persist()
+        if (method == "updateRegionUser") {
+            dataBuilder.regionUser().asRegionAgent(targetUser, region).persist()
+        }
+        UUID actorId = actorType == "GLOBAL_ADMIN" ? testAdminUser.id() : directorActor.id()
+
+        when: "assigning REGION_DIRECTOR via #method"
+        HttpStatus actualStatus
+        RegionUser result = null
+        try {
+            result = method == "addRegionUser"
+                    ? regionService.addRegionUser(new CreateRegionUserRequest(targetUser.id(), region.id(), RegionUserRole.REGION_DIRECTOR), actorId)
+                    : regionService.updateRegionUser(targetUser.id(), region.id(), new UpdateRegionUserRequest(RegionUserRole.REGION_DIRECTOR), actorId)
+            actualStatus = HttpStatus.OK
+            if (method == "addRegionUser") {
+                trackRegionUser(targetUser.id(), region.id())
+            }
+        } catch (HttpStatusException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "eligibility matches #expectedStatus and persisted state is consistent"
+        RegionUser persisted = regionUserRepository.findById(new RegionUserId(targetUser.id(), region.id())).orElse(null)
+        verifyAll {
+            actualStatus == expectedStatus
+            if (expectedStatus == HttpStatus.OK) {
+                result != null
+                result.role() == RegionUserRole.REGION_DIRECTOR
+                persisted != null
+                persisted.role() == RegionUserRole.REGION_DIRECTOR
+            } else if (method == "addRegionUser") {
+                persisted == null
+            } else {
+                persisted != null
+                persisted.role() == RegionUserRole.REGION_AGENT
+            }
+        }
+
+        where:
+        [actorType, method, targetSystemRole] << [
+                ["GLOBAL_ADMIN", "REGION_DIRECTOR"],
+                ["addRegionUser", "updateRegionUser"],
+                UserRole.values().toList()
+        ].combinations()
+        expectedStatus = targetSystemRole.canBeRegionDirector() ? HttpStatus.OK : HttpStatus.BAD_REQUEST
+    }
+
+    @Unroll
+    def "J4-3 | #actorType gets 409 CONFLICT when calling #operation on sole active REGION_DIRECTOR"() {
+        given: "a region with one active REGION_DIRECTOR"
+        AdministrativeRegion region = dataBuilder.region().withName("Svc Sole Dir ${actorType} ${operation}").persist()
+        User director = dataBuilder.user().asDirector().persist()
+        dataBuilder.regionUser().asRegionDirector(director, region).persist()
+        UUID actorId = actorType == "self" ? director.id() : testAdminUser.id()
+
+        when: "attempting to demote or remove the sole active director"
+        if (operation == "deleteRegionUser") {
+            regionService.deleteRegionUser(director.id(), region.id(), actorId)
+        } else {
+            regionService.updateRegionUser(
+                    director.id(),
+                    region.id(),
+                    new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT),
+                    actorId
+            )
+        }
+
+        then: "409 CONFLICT is thrown and the director assignment remains"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.CONFLICT
+            regionUserRepository.findById(new RegionUserId(director.id(), region.id())).orElseThrow().role() == RegionUserRole.REGION_DIRECTOR
+        }
+
+        where:
+        [actorType, operation] << [
+                ["self", "GLOBAL_ADMIN"],
+                ["updateRegionUser", "deleteRegionUser"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "J4-3 | concurrent #operation calls never remove or demote the last active REGION_DIRECTOR"() {
+        expect: "across 10 concurrent rounds, only one director leaves and one remains active"
+        (1..10).each { int round ->
+            AdministrativeRegion region = dataBuilder.region().withName("Svc Sole Dir Race ${operation} ${round}").persist()
+            User directorA = dataBuilder.user().asDirector().persist()
+            User directorB = dataBuilder.user().asDirector().persist()
+            dataBuilder.regionUser().asRegionDirector(directorA, region).persist()
+            dataBuilder.regionUser().asRegionDirector(directorB, region).persist()
+
+            List<HttpStatus> statuses = runConcurrentStatusPair(
+                    {
+                        if (operation == "deleteRegionUser") {
+                            regionService.deleteRegionUser(directorA.id(), region.id(), directorA.id())
+                        } else {
+                            regionService.updateRegionUser(
+                                    directorA.id(),
+                                    region.id(),
+                                    new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT),
+                                    directorA.id()
+                            )
+                        }
+                        return HttpStatus.OK
+                    },
+                    {
+                        if (operation == "deleteRegionUser") {
+                            regionService.deleteRegionUser(directorB.id(), region.id(), directorB.id())
+                        } else {
+                            regionService.updateRegionUser(
+                                    directorB.id(),
+                                    region.id(),
+                                    new UpdateRegionUserRequest(RegionUserRole.REGION_AGENT),
+                                    directorB.id()
+                            )
+                        }
+                        return HttpStatus.OK
+                    }
+            )
+            int remainingDirectors = regionUserRepository.findByIdRegionId(region.id())
+                    .count { it.role() == RegionUserRole.REGION_DIRECTOR }
+            verifyAll {
+                statuses.count { it == HttpStatus.OK } == 1
+                statuses.count { it == HttpStatus.CONFLICT } == 1
+                remainingDirectors == 1
+            }
+        }
+
+        where:
+        operation << ["deleteRegionUser", "updateRegionUser"]
     }
 }

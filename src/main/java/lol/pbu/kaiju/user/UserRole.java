@@ -61,4 +61,8 @@ public enum UserRole {
     public boolean hasPermission(Permission permission) {
         return permissions.contains(permission);
     }
+
+    public boolean canBeRegionDirector() {
+        return this == REGION_DIRECTOR || this == GLOBAL_ADMIN;
+    }
 }

@@ -31,6 +31,7 @@ import spock.lang.Unroll
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.function.Predicate
 import javax.sql.DataSource
 
 @MicronautTest(transactional = false)
@@ -1811,27 +1812,156 @@ class AuthorizationServiceSpec extends BaseControllerSpec {
         ex.status == HttpStatus.UNAUTHORIZED
     }
 
-    def "org admin passes user management check when org user management is allowed"() {
+    def "org admin passes user management check"() {
         given: "a private organization and an org admin"
         def fixtures = persistEdgeCaseFixtures()
 
         when:
-        service.authorizeOrganizationAdmin((fixtures.orgAdmin as User).id(), (fixtures.privateOrg as Organization).id(), true)
+        service.authorizeOrganizationAdmin((fixtures.orgAdmin as User).id(), (fixtures.privateOrg as Organization).id())
 
         then:
         noExceptionThrown()
     }
 
-    def "org manager is denied when org user management is allowed"() {
+    def "org manager is denied from organization admin check"() {
         given: "a private organization and an org manager"
         def fixtures = persistEdgeCaseFixtures()
 
         when:
-        service.authorizeOrganizationAdmin((fixtures.orgManager as User).id(), (fixtures.privateOrg as Organization).id(), true)
+        service.authorizeOrganizationAdmin((fixtures.orgManager as User).id(), (fixtures.privateOrg as Organization).id())
 
         then:
         HttpStatusException ex = thrown()
         ex.status == HttpStatus.FORBIDDEN
+    }
+
+    @Unroll
+    def "authorizeUserCreation permission check for #permLabel targeting #targetRole"() {
+        given: "a permission predicate for #permLabel"
+        Predicate<Permission> hasPermission = { Permission p -> p in grantedPermissions }
+
+        when: "checking user creation permission"
+        HttpStatusException thrownEx = null
+        try {
+            service.authorizeUserCreation(hasPermission, targetRole)
+        } catch (HttpStatusException ex) {
+            thrownEx = ex
+        }
+
+        then: "only SYSTEM_ADMIN can create elevated roles and SYSTEM_USER_MANAGE can create STANDARD_USER"
+        verifyAll {
+            if (shouldAllow) {
+                thrownEx == null
+            } else {
+                thrownEx != null
+                thrownEx?.status == HttpStatus.FORBIDDEN
+            }
+        }
+
+        where:
+        [permSpec, targetRole] << [
+                [
+                        [label: "none", perms: [] as Set],
+                        [label: "SYSTEM_USER_MANAGE only", perms: [Permission.SYSTEM_USER_MANAGE] as Set],
+                        [label: "SYSTEM_ADMIN only", perms: [Permission.SYSTEM_ADMIN] as Set],
+                        [label: "both", perms: [Permission.SYSTEM_USER_MANAGE, Permission.SYSTEM_ADMIN] as Set]
+                ],
+                UserRole.values().toList()
+        ].combinations()
+        permLabel = permSpec.label
+        grantedPermissions = permSpec.perms as Set<Permission>
+        shouldAllow = grantedPermissions.contains(Permission.SYSTEM_ADMIN) ||
+                (targetRole == UserRole.STANDARD_USER && grantedPermissions.contains(Permission.SYSTEM_USER_MANAGE))
+    }
+
+    @Unroll
+    def "authorizeUserCreation DB check for #callerRole creating #targetRole"() {
+        given: "a persisted caller with role #callerRole"
+        User caller = saveUser(callerRole)
+
+        when: "checking user creation authority against the database"
+        HttpStatusException thrownEx = null
+        try {
+            service.authorizeUserCreation(caller.id(), targetRole)
+        } catch (HttpStatusException ex) {
+            thrownEx = ex
+        }
+
+        then: "only GLOBAL_ADMIN is allowed"
+        verifyAll {
+            if (callerRole == UserRole.GLOBAL_ADMIN) {
+                thrownEx == null
+            } else {
+                thrownEx != null
+                thrownEx?.status == HttpStatus.FORBIDDEN
+            }
+        }
+
+        where:
+        [callerRole, targetRole] << [
+                UserRole.values().toList(),
+                UserRole.values().toList()
+        ].combinations()
+    }
+
+    @Unroll
+    def "authorizeOrganizationAdmin scopes #permLabel for #membershipState on target org"() {
+        given: "two organizations and an actor in #membershipState"
+        Organization targetOrg = dataBuilder.organization().withName("Scope Target Org").asPublic().persist()
+        Organization otherOrg = dataBuilder.organization().withName("Scope Other Org").asPublic().persist()
+        User actor = saveUser(UserRole.STANDARD_USER)
+
+        switch (membershipState) {
+            case "admin_other_org" -> dataBuilder.organizationUser().asOrgAdmin(actor, otherOrg).persist()
+            case "ORG_MEMBER" -> dataBuilder.organizationUser().asOrgMember(actor, targetOrg).persist()
+            case "ORG_SPONSOR" -> dataBuilder.organizationUser().asOrgSponsor(actor, targetOrg).persist()
+            case "ORG_MANAGER" -> dataBuilder.organizationUser().asOrgManager(actor, targetOrg).persist()
+            case "ORG_ADMIN" -> dataBuilder.organizationUser().asOrgAdmin(actor, targetOrg).persist()
+            case "LEAD_ORG_ADMIN" -> dataBuilder.organizationUser().asLeadOrgAdmin(actor, targetOrg).persist()
+        }
+
+        Predicate<Permission> hasPermission = { Permission p -> p in grantedPermissions }
+
+        when: "authorizing org admin access on targetOrg"
+        HttpStatusException thrownEx = null
+        try {
+            service.authorizeOrganizationAdmin(actor.id(), hasPermission, targetOrg.id())
+        } catch (HttpStatusException ex) {
+            thrownEx = ex
+        }
+
+        then: "ORG_MANAGE_USERS without SYSTEM_ADMIN never bypasses org membership checks"
+        verifyAll {
+            if (shouldAllow) {
+                thrownEx == null
+            } else {
+                thrownEx != null
+                thrownEx?.status == HttpStatus.FORBIDDEN
+            }
+        }
+
+        where:
+        [permSpec, membershipState] << [
+                [
+                        [label: "none", perms: [] as Set],
+                        [label: "ORG_MANAGE_USERS only", perms: [Permission.ORG_MANAGE_USERS] as Set],
+                        [label: "SYSTEM_ADMIN only", perms: [Permission.SYSTEM_ADMIN] as Set],
+                        [label: "both", perms: [Permission.ORG_MANAGE_USERS, Permission.SYSTEM_ADMIN] as Set]
+                ],
+                [
+                        "outsider",
+                        "admin_other_org",
+                        "ORG_MEMBER",
+                        "ORG_SPONSOR",
+                        "ORG_MANAGER",
+                        "ORG_ADMIN",
+                        "LEAD_ORG_ADMIN"
+                ]
+        ].combinations()
+        permLabel = permSpec.label
+        grantedPermissions = permSpec.perms as Set<Permission>
+        shouldAllow = grantedPermissions.contains(Permission.SYSTEM_ADMIN) ||
+                membershipState in ["ORG_ADMIN", "LEAD_ORG_ADMIN"]
     }
 
     @Unroll

@@ -105,19 +105,37 @@ public AdministrativeRegion addAdministrativeRegion(...) {
 * If **Rachel Regional Director** or **Victor Volunteer** tries to send this request, neither has that permission. The app stops them and returns **403 Forbidden**.
 
 === Viewing the Full User List
-Looking at all user accounts across the entire platform requires the `system:user:manage` permission:
+Looking at all user accounts across the entire platform requires the `system:user:manage` or `system:admin` permission:
 
 [source,java]
 ----
 @Get
-@Secured(SYSTEM_USER_MANAGE_CLAIM)
+@Secured({SYSTEM_USER_MANAGE_CLAIM, SYSTEM_ADMIN_CLAIM})
 public CursoredPage<User> getUsers(...) {
     return userService.getUsers(pageable);
 }
 ----
 
-* When **Sarah Platform Admin** calls this, she has `system:user:manage`. The app returns the list with **200 OK**.
-* If **Rachel Regional Director** or **Victor Volunteer** tries to call this, neither has that permission. The app stops them with **403 Forbidden**.
+* When **Sarah Platform Admin** calls this, she has both permissions. The app returns the list with **200 OK**.
+* If **Rachel Regional Director** or **Victor Volunteer** tries to call this, neither has those permissions. The app stops them with **403 Forbidden**.
+
+=== Creating Users and Assigning Higher Roles
+User managers (`system:user:manage`) can create standard volunteer accounts (`STANDARD_USER`). Assigning a higher role (`REGION_AGENT`, `REGION_DIRECTOR`, or `GLOBAL_ADMIN`) when creating a user requires `system:admin`, matching the rule for changing a user's role later.
+
+=== Scoping Organization User Management
+Organization admin access is tied to the specific organization being managed:
+
+* An organization admin (`ORG_ADMIN` or `LEAD_ORG_ADMIN`) can only view, add, update, or remove members in their own organization.
+* Having `org:manage_users` by itself does not grant access to other organizations. Only a platform admin with `system:admin` can manage members across any organization.
+
+=== Protecting Organization Leaders
+* A regular `ORG_ADMIN` cannot change or remove another `ORG_ADMIN` or a `LEAD_ORG_ADMIN`, and cannot promote anyone to `LEAD_ORG_ADMIN`. Only a `LEAD_ORG_ADMIN` or a platform admin (`system:admin`) can make those changes.
+* The last active admin of an organization cannot be demoted or removed (**409 Conflict**). If the `LEAD_ORG_ADMIN` wants to step down, they must transfer the lead role to another active member first.
+
+=== Protecting Region Directors and Checking Role Eligibility
+* A user can only be given the `REGION_DIRECTOR` assignment inside a region if their system role is already `REGION_DIRECTOR` or `GLOBAL_ADMIN` (**400 Bad Request** otherwise).
+* A regional director cannot demote or remove another regional director in the same region (**403 Forbidden**). Only a platform admin (`system:admin`) can change or remove another director.
+* The last active regional director for a region cannot be demoted or removed (**409 Conflict**). Another eligible director (with system role `REGION_DIRECTOR` or `GLOBAL_ADMIN`) must be assigned first before the old one can step down. Only a platform admin can grant that system role.
 
 == Instant Updates Without Logging Out
 
