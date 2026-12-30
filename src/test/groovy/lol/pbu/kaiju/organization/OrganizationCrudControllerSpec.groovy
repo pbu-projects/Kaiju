@@ -10,15 +10,29 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.exceptions.HttpStatusException
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AuditAction
+import lol.pbu.kaiju.audit.AuditService
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.location.Location
+import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.project.CreateProjectRequest
+import lol.pbu.kaiju.project.ProjectBoundaryRequest
 import lol.pbu.kaiju.project.ProjectStatus
+import lol.pbu.kaiju.project.ProjectType
+import lol.pbu.kaiju.project.RejectProjectRequest
+import lol.pbu.kaiju.project.UpdateProjectRequest
+import lol.pbu.kaiju.shared.Coordinates
+import lol.pbu.kaiju.shift.CreateShiftRequest
+import lol.pbu.kaiju.shift.UpdateShiftRequest
 import lol.pbu.kaiju.user.User
 import lol.pbu.kaiju.user.UserRole
 import net.datafaker.Faker
 import spock.lang.Shared
 import spock.lang.Unroll
 
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -36,6 +50,15 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
     @Inject
     OrganizationController organizationController
+
+    @Inject
+    OrganizationService organizationService
+
+    @Inject
+    LocationRepository locationRepository
+
+    @Inject
+    AuditService auditService
 
     @Shared
     Faker faker = new Faker()
@@ -1580,5 +1603,478 @@ class OrganizationCrudControllerSpec extends BaseControllerSpec {
 
         where:
         orgScenario << ["public", "private", "missing"]
+    }
+
+    private Location persistOrgLocation(String label, double lon = -104.9903d, double lat = 39.7392d) {
+        return dataBuilder.location()
+                .withName("${label} Site")
+                .withAddress("100 ${label} St", "Denver", "CO", "80202", "US")
+                .atPoint(lon, lat)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("${label} accessible")
+                .persist()
+    }
+
+    private long countOrganizationLocationsByOrg(UUID organizationId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM organization_locations WHERE organization_id = ?")) {
+            ps.setObject(1, organizationId)
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L
+            }
+        }
+    }
+
+    private UUID findAuditLogIdForOrg(UUID organizationId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT id FROM organization_audit_logs WHERE organization_id = ? ORDER BY created_at DESC LIMIT 1"
+             )) {
+            ps.setObject(1, organizationId)
+            try (ResultSet rs = ps.executeQuery()) {
+                assert rs.next() : "Expected audit log row for org ${organizationId}"
+                return rs.getObject(1, UUID)
+            }
+        }
+    }
+
+    @Unroll
+    def "READ | GET /organizations/{id} returns hydrated locations for #locationCount linked locations"() {
+        given: "an organization with #locationCount persisted locations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        List<Location> expectedLocations = locationCount > 0
+                ? (1..locationCount).collect { int idx ->
+                    persistOrgLocation("ReadLoc${idx}", -104.99d + idx * 0.01d, 39.73d + idx * 0.01d)
+                }
+                : []
+        Organization org = track(organizationService.createOrganization(
+                Organization.forCreation("Read Locations Org ${locationCount}", "https://example.org", null, null, true)
+                        .withLocations(expectedLocations),
+                admin.id()
+        ))
+
+        when: "requesting GET /organizations/{id}"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.GET("/organizations/${org.id()}")), Organization)
+        Organization body = response.body()
+
+        then: "returned organization includes all linked locations with full fields"
+        verifyAll {
+            response.status == HttpStatus.OK
+            body.locations() != null
+            body.locations().size() == locationCount
+            body.locations()*.id() as Set == expectedLocations*.id() as Set
+            expectedLocations.every { Location expected ->
+                Location actual = body.locations().find { it.id() == expected.id() }
+                actual != null &&
+                        actual.name() == expected.name() &&
+                        actual.addressLine() == expected.addressLine() &&
+                        actual.city() == expected.city() &&
+                        actual.accessibilityNotes() == expected.accessibilityNotes() &&
+                        actual.timezone() == expected.timezone() &&
+                        actual.geom() != null &&
+                        Math.abs(actual.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(actual.geom().y - expected.geom().y) < 1e-6
+            }
+        }
+
+        where:
+        locationCount << [0, 1, 2]
+    }
+
+    def "LIST | cursor drain with size 2 across orgs with 0, 1, and 3 locations keeps all orgs and locations"() {
+        given: "three public verified organizations with 0, 1, and 3 locations"
+        def loc1 = persistOrgLocation("Drain1", -104.991d, 39.731d)
+        def loc2 = persistOrgLocation("Drain2", -104.992d, 39.732d)
+        def loc3 = persistOrgLocation("Drain3", -104.993d, 39.733d)
+        def orgZero = dataBuilder.organization().withName("AAA Drain Zero ${UUID.randomUUID().toString().take(6)}").asPublic().verified().persist()
+        def orgOne = dataBuilder.organization().withName("AAA Drain One ${UUID.randomUUID().toString().take(6)}").asPublic().verified()
+                .withLocation(loc1).persist()
+        def orgThree = dataBuilder.organization().withName("AAA Drain Three ${UUID.randomUUID().toString().take(6)}").asPublic().verified()
+                .withLocation(loc1).withLocation(loc2).withLocation(loc3).persist()
+
+        List<Organization> collected = []
+        List<Long> pageTotals = []
+        def pageable = CursoredPageable.from(2, Sort.of(Sort.Order.asc("name")))
+
+        when: "draining all pages via nextPageable()"
+        while (pageable != null) {
+            CursoredPage<Organization> page = organizationController.getOrganizations(pageable)
+            collected.addAll(page.content)
+            pageTotals.add(page.totalSize)
+            pageable = page.hasNext() ? page.nextPageable() : null
+        }
+
+        then: "no orgs are duplicated or dropped, totalSize is accurate, and every org has hydrated locations"
+        long expectedTotal = organizationRepository.count()
+        Organization fetchedZero = collected.find { it.id() == orgZero.id() }
+        Organization fetchedOne = collected.find { it.id() == orgOne.id() }
+        Organization fetchedThree = collected.find { it.id() == orgThree.id() }
+        verifyAll {
+            collected.size() == expectedTotal
+            collected*.id().toSet().size() == expectedTotal
+            pageTotals.every { it == expectedTotal }
+            fetchedZero != null && fetchedZero.locations() == []
+            fetchedOne != null && fetchedOne.locations()*.id() == [loc1.id()]
+            fetchedThree != null && (fetchedThree.locations()*.id() as Set) == ([loc1.id(), loc2.id(), loc3.id()] as Set)
+            fetchedThree.locations().every { it.name() != null && it.addressLine() != null && it.accessibilityNotes() != null }
+        }
+    }
+
+    def "UPDATE | PUT /organizations/{id} via HTTP keeps existing organization_locations intact"() {
+        given: "an organization with two linked locations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def loc1 = persistOrgLocation("HttpPut1", -104.991d, 39.731d)
+        def loc2 = persistOrgLocation("HttpPut2", -104.992d, 39.732d)
+        Organization org = track(organizationService.createOrganization(
+                Organization.forCreation("Http Put Loc Org", "https://example.org", null, null, true)
+                        .withLocations([loc1, loc2]),
+                admin.id()
+        ))
+        def updateRequest = new UpdateOrganizationRequest("Http Put Loc Org Renamed", "https://updated.example.org", null, null, true)
+
+        when: "updating the organization via HTTP PUT"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.PUT("/organizations/${org.id()}", updateRequest)), Organization)
+
+        then: "existing locations remain linked and are returned"
+        Organization fetched = organizationRepository.findById(org.id()).orElseThrow()
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().name() == "Http Put Loc Org Renamed"
+            response.body().locations()*.id() as Set == [loc1.id(), loc2.id()] as Set
+            fetched.locations()*.id() as Set == [loc1.id(), loc2.id()] as Set
+        }
+    }
+
+    def "DELETE | DELETE /organizations/{id} removes join rows while keeping shared locations"() {
+        given: "an organization linked to two locations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def loc1 = persistOrgLocation("DelKeep1", -104.991d, 39.731d)
+        def loc2 = persistOrgLocation("DelKeep2", -104.992d, 39.732d)
+        Organization org = track(organizationService.createOrganization(
+                Organization.forCreation("Delete Cascade Loc Org", "https://example.org", null, null, true)
+                        .withLocations([loc1, loc2]),
+                admin.id()
+        ))
+
+        when: "deleting the organization via HTTP DELETE"
+        def response = client.exchange(asGlobalAdmin(HttpRequest.DELETE("/organizations/${org.id()}")))
+
+        then: "join rows cascade out while the shared location rows stay in the database"
+        verifyAll {
+            response.status == HttpStatus.OK
+            !organizationRepository.existsById(org.id())
+            countOrganizationLocationsByOrg(org.id()) == 0L
+            locationRepository.existsById(loc1.id())
+            locationRepository.existsById(loc2.id())
+        }
+    }
+
+    @Unroll
+    def "READ | visibility matrix for #callerPersona viewing #orgState returns expected access and locations"() {
+        given: "a Denver location and an organization in state #orgState linked to that location"
+        def denverLoc = persistOrgLocation("VisMatrix", -104.9903d, 39.7392d)
+        def orgBuilder = dataBuilder.organization()
+                .withName("Vis Matrix ${orgState} ${callerPersona} ${UUID.randomUUID().toString().take(6)}")
+                .withLocation(denverLoc)
+        switch (orgState) {
+            case "public_verified" -> orgBuilder.asPublic().verified()
+            case "private_verified" -> orgBuilder.asPrivate().verified()
+            case "public_unverified" -> orgBuilder.asPublic().unverified()
+            case "personal_workspace" -> orgBuilder.asPersonalWorkspace()
+            default -> throw new IllegalArgumentException(orgState)
+        }
+        Organization org = orgBuilder.persist()
+
+        MutableHttpRequest<?> baseReq = HttpRequest.GET("/organizations/${org.id()}")
+        MutableHttpRequest<?> request
+        switch (callerPersona) {
+            case "globalAdmin" -> request = asGlobalAdmin(baseReq)
+            case "orgAdmin" -> {
+                User user = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgAdmin(user, org).persist()
+                request = asStandardUser(baseReq, user.id().toString())
+            }
+            case "orgMember" -> {
+                User user = dataBuilder.user().asStandardUser().persist()
+                dataBuilder.organizationUser().asOrgMember(user, org).persist()
+                request = asStandardUser(baseReq, user.id().toString())
+            }
+            case "outsiderStandardUser" -> request = asVolunteer(baseReq, TestPersonas.VICTOR_VOLUNTEER)
+            case "regionDirectorInJurisdiction" -> request = asRegionDirector(baseReq, TestPersonas.DANIEL_COUNTY_DIRECTOR)
+            case "regionDirectorOutsideJurisdiction" -> request = asRegionDirector(baseReq, TestPersonas.ETHAN_SIBLING_DIRECTOR)
+            default -> throw new IllegalArgumentException(callerPersona)
+        }
+        boolean shouldSee = orgState == "public_verified" || callerPersona in ["globalAdmin", "orgAdmin", "orgMember"]
+
+        when: "requesting GET /organizations/{id}"
+        HttpStatus actualStatus
+        Organization body = null
+        try {
+            def resp = client.exchange(request, Organization)
+            actualStatus = resp.status
+            body = resp.body()
+        } catch (HttpClientResponseException ex) {
+            actualStatus = ex.status
+        }
+
+        then: "authorized viewers receive 200 with hydrated locations and unauthorized viewers receive 404"
+        verifyAll {
+            actualStatus == (shouldSee ? HttpStatus.OK : HttpStatus.NOT_FOUND)
+            !shouldSee || (body?.locations()*.id() == [denverLoc.id()])
+        }
+
+        where:
+        [callerPersona, orgState] << [
+                [
+                        "globalAdmin",
+                        "orgAdmin",
+                        "orgMember",
+                        "outsiderStandardUser",
+                        "regionDirectorInJurisdiction",
+                        "regionDirectorOutsideJurisdiction"
+                ],
+                ["public_verified", "private_verified", "public_unverified", "personal_workspace"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "VERIFICATION | #reviewerPersona verifying #orgPrivacy sees locations only when allowed to view org"() {
+        given: "an unverified partner organization in Denver with a linked location"
+        def denverLoc = persistOrgLocation("VerifyPrivacy", -104.9903d, 39.7392d)
+        def org = dataBuilder.organization()
+                .withName("Verify Privacy ${reviewerPersona} ${orgPrivacy} ${UUID.randomUUID().toString().take(6)}")
+                .withPublic(orgPrivacy == "public_partner")
+                .unverified()
+                .withLocation(denverLoc)
+                .persist()
+        def payload = new UpdateOrganizationVerificationRequest(VerificationStatus.VERIFIED, "Jurisdiction review")
+        def baseReq = HttpRequest.PUT("/organizations/${org.id()}/verification", payload)
+        def request = switch (reviewerPersona) {
+            case "globalAdmin" -> asGlobalAdmin(baseReq)
+            case "regionDirectorInJurisdiction" -> asRegionDirector(baseReq, TestPersonas.DANIEL_COUNTY_DIRECTOR)
+            case "regionAgentInJurisdiction" -> asRegionAgent(baseReq, TestPersonas.CONNIE_COUNTY_AGENT)
+            default -> throw new IllegalArgumentException(reviewerPersona)
+        }
+        boolean expectLocationsVisible = orgPrivacy == "public_partner" || reviewerPersona == "globalAdmin"
+
+        when: "verifying the organization via HTTP PUT"
+        def response = client.exchange(request, Map)
+        Map body = response.body()
+
+        then: "locations are included when the reviewer can view the org and omitted on private orgs for regional reviewers"
+        verifyAll {
+            response.status == HttpStatus.OK
+            body.verificationStatus == "VERIFIED"
+            if (expectLocationsVisible) {
+                body.containsKey("locations")
+                (body.locations as List)*.id == [denverLoc.id().toString()]
+            } else {
+                !body.containsKey("locations")
+            }
+        }
+
+        where:
+        [reviewerPersona, orgPrivacy] << [
+                ["globalAdmin", "regionDirectorInJurisdiction", "regionAgentInJurisdiction"],
+                ["public_partner", "private_partner"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "EMBEDDED ORG | #endpoint omits locations on the embedded organization JSON object"() {
+        given: "a public verified organization with a linked location, a project, a shift, and an audit log"
+        def admin = dataBuilder.user().asAdmin().persist()
+        def orgLoc = persistOrgLocation("EmbeddedOrg", -104.9903d, 39.7392d)
+        Organization org = track(organizationService.createOrganization(
+                Organization.forCreation("Embedded Org ${endpoint} ${UUID.randomUUID().toString().take(6)}", "https://example.org", null, null, true)
+                        .withLocations([orgLoc]),
+                admin.id()
+        ))
+        client.exchange(
+                asGlobalAdmin(HttpRequest.PUT(
+                        "/organizations/${org.id()}/verification",
+                        new UpdateOrganizationVerificationRequest(VerificationStatus.VERIFIED, "Ready for project")
+                )),
+                Organization
+        )
+        UUID auditLogId = findAuditLogIdForOrg(org.id())
+        def boundaryReq = new ProjectBoundaryRequest(
+                "Denver Boundary",
+                [
+                        new Coordinates(-105.0, 39.0),
+                        new Coordinates(-104.0, 39.0),
+                        new Coordinates(-104.0, 40.0),
+                        new Coordinates(-105.0, 39.0)
+                ]
+        )
+
+        def seededProject = null
+        def seededShift = null
+        UUID projectAuditLogId = null
+        if (endpoint in [
+                "GET /projects",
+                "GET /projects (public)",
+                "PUT /projects/{id}",
+                "GET /projects/{id}",
+                "PUT /projects/{id}/status",
+                "POST /projects/{id}/reject",
+                "POST /shifts",
+                "GET /shifts",
+                "GET /shifts (public)",
+                "PUT /shifts/{id}",
+                "GET /shifts/{id}",
+                "GET /project-audit-logs",
+                "GET /project-audit-logs/{id}"
+        ]) {
+            ProjectStatus seededProjectStatus = endpoint in ["PUT /projects/{id}/status", "POST /projects/{id}/reject"]
+                    ? ProjectStatus.PENDING
+                    : ProjectStatus.ACTIVE
+            seededProject = dataBuilder.project()
+                    .forOrg(org)
+                    .withTitle("Embedded Proj ${UUID.randomUUID().toString().take(6)}")
+                    .withDescription("Project description long enough to satisfy validation rules.")
+                    .withStatus(seededProjectStatus)
+                    .atLocation(orgLoc)
+                    .persist()
+            if (endpoint in ["GET /shifts", "GET /shifts (public)", "PUT /shifts/{id}", "GET /shifts/{id}"]) {
+                seededShift = dataBuilder.shift().forProject(seededProject).atLocation(orgLoc).persist()
+            }
+            if (endpoint in ["GET /project-audit-logs", "GET /project-audit-logs/{id}"]) {
+                projectAuditLogId = auditService.recordProjectAudit(seededProject, admin, AuditAction.CREATED).id()
+            }
+        }
+
+        when: "calling #endpoint"
+        Map responseBody = switch (endpoint) {
+            case "POST /projects" -> {
+                def createReq = new CreateProjectRequest(
+                        org.id(),
+                        null,
+                        "Created Embedded Proj ${UUID.randomUUID().toString().take(6)}",
+                        "Project description long enough to satisfy validation rules.",
+                        ProjectType.STANDARD,
+                        ProjectStatus.ACTIVE,
+                        [],
+                        [boundaryReq]
+                )
+                def resp = client.exchange(asGlobalAdmin(HttpRequest.POST("/projects", createReq)), Map)
+                trackProject(UUID.fromString(resp.body().id as String))
+                resp.body()
+            }
+            case "GET /projects", "GET /projects (public)" -> {
+                String encodedTitle = URLEncoder.encode(seededProject.title(), StandardCharsets.UTF_8)
+                def request = HttpRequest.GET("/projects?title=${encodedTitle}")
+                client.exchange(endpoint == "GET /projects" ? asGlobalAdmin(request) : request, Map).body()
+            }
+            case "PUT /projects/{id}" -> {
+                def updateReq = new UpdateProjectRequest(
+                        org.id(),
+                        null,
+                        "Updated Embedded Proj ${UUID.randomUUID().toString().take(6)}",
+                        "Updated project description long enough to satisfy validation rules.",
+                        ProjectType.STANDARD,
+                        [],
+                        [boundaryReq]
+                )
+                client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${seededProject.id()}", updateReq)), Map).body()
+            }
+            case "GET /projects/{id}" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/projects/${seededProject.id()}")), Map).body()
+            case "PUT /projects/{id}/status" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.PUT("/projects/${seededProject.id()}/status", "")), Map).body()
+            case "POST /projects/{id}/reject" ->
+                    client.exchange(
+                            asGlobalAdmin(HttpRequest.POST("/projects/${seededProject.id()}/reject", new RejectProjectRequest("Needs updated safety notes"))),
+                            Map
+                    ).body()
+            case "POST /shifts" -> {
+                OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2)
+                def createShiftReq = new CreateShiftRequest(
+                        seededProject.id(),
+                        false,
+                        orgLoc.id(),
+                        start,
+                        start.plusHours(2),
+                        []
+                )
+                def resp = client.exchange(asGlobalAdmin(HttpRequest.POST("/shifts", createShiftReq)), Map)
+                trackShift(UUID.fromString(resp.body().id as String))
+                resp.body()
+            }
+            case "GET /shifts", "GET /shifts (public)" -> {
+                def request = HttpRequest.GET("/shifts?projectId=${seededProject.id()}")
+                client.exchange(endpoint == "GET /shifts" ? asGlobalAdmin(request) : request, Map).body()
+            }
+            case "PUT /shifts/{id}" -> {
+                OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3)
+                def updateShiftReq = new UpdateShiftRequest(
+                        false,
+                        orgLoc.id(),
+                        start,
+                        start.plusHours(3),
+                        []
+                )
+                client.exchange(asGlobalAdmin(HttpRequest.PUT("/shifts/${seededShift.id()}", updateShiftReq)), Map).body()
+            }
+            case "GET /shifts/{id}" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/shifts/${seededShift.id()}")), Map).body()
+            case "GET /organization-audit-logs" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/organization-audit-logs?sort=createdAt,desc&size=50")), Map).body()
+            case "GET /organization-audit-logs/{id}" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/organization-audit-logs/${auditLogId}")), Map).body()
+            case "GET /project-audit-logs" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs?sort=createdAt,desc&size=50")), Map).body()
+            case "GET /project-audit-logs/{id}" ->
+                    client.exchange(asGlobalAdmin(HttpRequest.GET("/project-audit-logs/${projectAuditLogId}")), Map).body()
+            default -> throw new IllegalArgumentException(endpoint)
+        }
+        Map embeddedOrg = switch (endpoint) {
+            case "GET /projects", "GET /projects (public)" -> {
+                Map entry = (responseBody.content as List<Map>).find { it.id == seededProject.id().toString() }
+                entry?.organization as Map
+            }
+            case "GET /shifts", "GET /shifts (public)" -> {
+                Map entry = (responseBody.content as List<Map>).find { it.id == seededShift.id().toString() }
+                (entry?.project as Map)?.organization as Map
+            }
+            case "POST /shifts", "PUT /shifts/{id}", "GET /shifts/{id}", "GET /project-audit-logs/{id}" ->
+                    (responseBody.project as Map)?.organization as Map
+            case "GET /organization-audit-logs" -> {
+                Map entry = (responseBody.content as List<Map>).find { it.id == auditLogId.toString() }
+                entry?.organization as Map
+            }
+            case "GET /project-audit-logs" -> {
+                Map entry = (responseBody.content as List<Map>).find { it.id == projectAuditLogId.toString() }
+                (entry?.project as Map)?.organization as Map
+            }
+            default -> responseBody.organization as Map
+        }
+
+        then: "embedded organization matches the org ID and omits locations"
+        verifyAll {
+            embeddedOrg != null
+            embeddedOrg.id == org.id().toString()
+            !embeddedOrg.containsKey("locations")
+        }
+
+        where:
+        endpoint << [
+                "POST /projects",
+                "GET /projects",
+                "GET /projects (public)",
+                "PUT /projects/{id}",
+                "GET /projects/{id}",
+                "PUT /projects/{id}/status",
+                "POST /projects/{id}/reject",
+                "POST /shifts",
+                "GET /shifts",
+                "GET /shifts (public)",
+                "PUT /shifts/{id}",
+                "GET /shifts/{id}",
+                "GET /organization-audit-logs",
+                "GET /organization-audit-logs/{id}",
+                "GET /project-audit-logs",
+                "GET /project-audit-logs/{id}"
+        ]
     }
 }

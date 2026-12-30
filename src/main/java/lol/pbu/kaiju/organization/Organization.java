@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.micronaut.core.annotation.Creator;
 import io.micronaut.data.annotation.GeneratedValue;
 import io.micronaut.data.annotation.Id;
@@ -19,7 +20,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
-import static io.micronaut.data.annotation.Relation.Kind.ONE_TO_MANY;
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
+import static io.micronaut.data.annotation.Relation.Kind.MANY_TO_MANY;
 
 @Serdeable
 @MappedEntity("organizations")
@@ -71,12 +73,14 @@ public record Organization(
         @NotNull(message = "Organization type is required.")
         OrganizationType organizationType,
 
-        @Relation(value = ONE_TO_MANY, mappedBy = "id.organizationId")
+        @Relation(MANY_TO_MANY)
         @JoinTable(
                 name = "organization_locations",
                 joinColumns = @JoinColumn(name = "organization_id"),
                 inverseJoinColumns = @JoinColumn(name = "location_id")
         )
+        @Nullable
+        @JsonInclude(NON_NULL)
         List<Location> locations
 ) {
     @Creator
@@ -93,7 +97,7 @@ public record Organization(
             Boolean isPublic,
             VerificationStatus verificationStatus,
             @Nullable OffsetDateTime verificationExpiresAt,
-            List<Location> locations
+            @Nullable List<Location> locations
     ) {
         this(
                 id,
@@ -324,6 +328,25 @@ public record Organization(
                 normalizedProfile != null ? normalizedProfile.contactPhone() : null,
                 this.organizationType(),
                 this.locations()
+        );
+    }
+
+    public Organization withLocations(@Nullable List<Location> newLocations) {
+        return new Organization(
+                this.id(),
+                this.name(),
+                this.websiteUrl(),
+                this.logoUrl(),
+                this.parentId(),
+                this.isPublic(),
+                this.verificationStatus(),
+                this.verificationExpiresAt(),
+                this.slug(),
+                this.description(),
+                this.contactEmail(),
+                this.contactPhone(),
+                this.organizationType(),
+                newLocations
         );
     }
 

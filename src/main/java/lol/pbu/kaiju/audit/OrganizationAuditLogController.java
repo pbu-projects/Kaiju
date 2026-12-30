@@ -45,11 +45,12 @@ public class OrganizationAuditLogController {
     ) {
         return organizationAuditLogRepository.findAll(
                 PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
-        );
+        ).map(OrganizationAuditLog::withoutOrganizationLocations);
     }
 
     @Get("/{id}")
     public Optional<OrganizationAuditLog> getOrganizationAuditLog(@PathVariable UUID id) {
-        return organizationAuditLogRepository.findById(id);
+        return organizationAuditLogRepository.findById(id)
+                .map(OrganizationAuditLog::withoutOrganizationLocations);
     }
 }

@@ -2,6 +2,7 @@ package lol.pbu.kaiju.shared;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.data.model.Sort;
 import io.micronaut.http.HttpStatus;
@@ -145,5 +146,42 @@ public final class PageRequests {
         List<T> hydrated = entries.stream().map(HydratedEntry::item).toList();
         List<Pageable.Cursor> alignedCursors = entries.stream().map(HydratedEntry::cursor).toList();
         return CursoredPage.of(hydrated, page.getPageable(), alignedCursors, totalSize);
+    }
+
+    /**
+     * Batch-hydrates an offset page using a separate ID lookup while keeping the original order.
+     */
+    @NonNull
+    public static <T> Page<T> hydratePage(
+            @NonNull Page<T> page,
+            @NonNull Function<T, UUID> idExtractor,
+            @NonNull Function<Collection<UUID>, List<T>> batchLoader
+    ) {
+        if (page.isEmpty()) {
+            return page;
+        }
+        List<T> rows = page.getContent();
+        List<UUID> ids = rows.stream()
+                .map(idExtractor)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return page;
+        }
+        Map<UUID, T> byId = batchLoader.apply(ids).stream()
+                .collect(Collectors.toMap(
+                        idExtractor,
+                        Function.identity(),
+                        (existing, ignored) -> existing
+                ));
+        List<T> hydrated = rows.stream()
+                .map(idExtractor)
+                .filter(Objects::nonNull)
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .toList();
+        Long totalSize = page.hasTotalSize() ? page.getTotalSize() : null;
+        return Page.of(hydrated, page.getPageable(), totalSize);
     }
 }

@@ -331,7 +331,7 @@ public class DefaultShiftService implements ShiftService {
         Shift toSave = shift.withCreationDetails(project, location, tags);
         Shift saved = shiftRepository.save(toSave);
         syncShiftTags(saved.id(), tags, false);
-        return saved;
+        return saved.withoutProjectOrganizationLocations();
     }
 
     @Override
@@ -366,7 +366,7 @@ public class DefaultShiftService implements ShiftService {
         );
         Shift updated = shiftRepository.update(safeUpdate);
         syncShiftTags(id, tags, true);
-        return updated;
+        return updated.withoutProjectOrganizationLocations();
     }
 
     private void syncShiftTags(UUID shiftId, List<Tag> tags, boolean replaceExisting) {

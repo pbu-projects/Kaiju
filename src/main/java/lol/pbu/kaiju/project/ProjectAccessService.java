@@ -77,7 +77,7 @@ public class ProjectAccessService {
             }
             throw new HttpStatusException(HttpStatus.FORBIDDEN, "User is not authorized to create a project for this organization");
         }
-        return org;
+        return org.withLocations(null);
     }
 
     @Nullable
@@ -145,7 +145,9 @@ public class ProjectAccessService {
             @NonNull Project existing,
             @NonNull Project project
     ) {
-        Organization targetOrg = existing.organization();
+        Organization targetOrg = existing.organization() != null
+                ? existing.organization().withLocations(null)
+                : null;
         UUID existingOrgId = existing.organization() != null ? existing.organization().id() : null;
 
         if (project.organization() == null) {
@@ -171,7 +173,7 @@ public class ProjectAccessService {
         if (!isEligibleReassignmentTargetForGlobalAdmin(resolved)) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, TARGET_ORG_INELIGIBLE);
         }
-        return resolved;
+        return resolved.withLocations(null);
     }
 
     private static boolean isEligibleReassignmentTargetForGlobalAdmin(Organization targetOrg) {

@@ -62,4 +62,23 @@ public record OrganizationAuditLog(
                 this.createdAt()
         );
     }
+
+    public OrganizationAuditLog withOrganization(@NotNull Organization newOrganization) {
+        return new OrganizationAuditLog(
+                this.id(),
+                newOrganization,
+                this.actor(),
+                this.previousStatus(),
+                this.newStatus(),
+                this.reason(),
+                this.createdAt()
+        );
+    }
+
+    public OrganizationAuditLog withoutOrganizationLocations() {
+        if (this.organization() == null || this.organization().locations() == null) {
+            return this;
+        }
+        return withOrganization(this.organization().withLocations(null));
+    }
 }

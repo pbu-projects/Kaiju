@@ -406,6 +406,40 @@ public record Project(
         );
     }
 
+    public Project withOrganization(@Nullable Organization newOrganization) {
+        return new Project(
+                this.id(),
+                newOrganization,
+                this.managingRegion(),
+                this.title(),
+                this.description(),
+                this.projectType(),
+                this.status(),
+                this.createdAt(),
+                this.deletedAt(),
+                this.deletedBy(),
+                this.locations(),
+                this.boundaries(),
+                this.imageUrl(),
+                this.slug(),
+                this.minAge(),
+                this.maxGroupSize(),
+                this.physicalDemand(),
+                this.preparationNotes(),
+                this.contributions(),
+                this.rejectionReason(),
+                this.moderationTier(),
+                this.escalationDeadlineAt(),
+                this.escalatedAt()
+        );
+    }
+
+    public Project withoutOrganizationLocations() {
+        return this.organization() != null && this.organization().locations() != null
+                ? withOrganization(this.organization().withLocations(null))
+                : this;
+    }
+
     public Project withStatus(@NotNull ProjectStatus newStatus) {
         return new Project(
                 this.id(),

@@ -275,6 +275,115 @@ class ApiClientSpec extends BaseControllerSpec {
         }
     }
 
+    def "can deserialize organization locations via getOrganization, getOrganizations, and searchByName"() {
+        given: "a logged in global admin and an organization with two detailed locations"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        def loc1 = dataBuilder.location()
+                .withName("Client Org Loc 1 ${suffix}")
+                .withAddress("101 Civic Way", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Wheelchair ramp")
+                .persist()
+        def loc2 = dataBuilder.location()
+                .withName("Client Org Loc 2 ${suffix}")
+                .withAddress("202 Market St", "Denver", "CO", "80203", "US")
+                .atPoint(-104.9850d, 39.7400d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Elevator")
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("AAA Client Locations Org ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(loc1)
+                .withLocation(loc2)
+                .persist()
+
+        when: "reading via getOrganization, getOrganizations, and searchByName"
+        Organization fetched = defaultApi.getOrganization(org.id())
+        CursoredPageOrganization listedPage = defaultApi.getOrganizations(null, 100, ["name,asc"], null, CursorMode.NEXT, true)
+        Organization listed = listedPage.content.find { it.id == org.id() }
+        PageOrganization searchPage = defaultApi.searchByName(
+                org.name(),
+                new Pageable([], 0, 10, PageableMode.OFFSET, new Sort([])),
+                true
+        )
+        Organization searched = searchPage.content.find { it.id == org.id() }
+
+        then: "all three endpoints deserialize the populated location list"
+        [fetched, listed, searched].each { Organization item ->
+            verifyAll {
+                item != null
+                item.locations != null
+                item.locations.size() == 2
+                item.locations*.id as Set == [loc1.id(), loc2.id()] as Set
+                item.locations.find { it.id == loc1.id() }?.accessibilityNotes == "Wheelchair ramp"
+                item.locations.find { it.id == loc2.id() }?.name == "Client Org Loc 2 ${suffix}"
+                [loc1, loc2].every { expected ->
+                    def actual = item.locations.find { it.id == expected.id() }
+                    actual != null &&
+                            actual.geom != null &&
+                            Math.abs(actual.geom.x - expected.geom().x) < 1e-6 &&
+                            Math.abs(actual.geom.y - expected.geom().y) < 1e-6
+                }
+            }
+        }
+    }
+
+    def "deserializes embedded organization inside project with null locations"() {
+        given: "a logged in global admin and an organization linked to a location"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        def loc = dataBuilder.location()
+                .withName("Client Embedded Loc ${suffix}")
+                .withAddress("300 Pine St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("Client Embedded Org ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(loc)
+                .persist()
+        def createRequest = new CreateProjectRequest(
+                org.id(),
+                "Client Embedded Proj ${suffix}",
+                "Project description long enough for client creation validation.",
+                ProjectType.STANDARD,
+                [
+                        new ProjectBoundaryRequest(
+                                "Denver Boundary",
+                                [
+                                        new Coordinates().longitude(-105.0d).latitude(39.0d),
+                                        new Coordinates().longitude(-104.0d).latitude(39.0d),
+                                        new Coordinates().longitude(-104.0d).latitude(40.0d),
+                                        new Coordinates().longitude(-105.0d).latitude(39.0d)
+                                ]
+                        )
+                ]
+        )
+                .status(ProjectStatus.ACTIVE)
+
+        when: "creating and reading the project via DefaultApi"
+        Project created = defaultApi.addProject(createRequest)
+        if (created?.id != null) {
+            trackProject(created.id)
+        }
+        Project fetched = defaultApi.getProject(created.id)
+
+        then: "both embedded organization objects deserialize cleanly with locations omitted (null)"
+        verifyAll {
+            created.organization != null
+            created.organization.id == org.id()
+            created.organization.locations == null
+            fetched.organization != null
+            fetched.organization.id == org.id()
+            fetched.organization.locations == null
+        }
+    }
+
     def "can list and read users"() {
         given: "a logged in global admin"
         loginAs(TestPersonas.SARAH_ADMIN)

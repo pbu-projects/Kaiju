@@ -25,7 +25,6 @@ import lol.pbu.kaiju.moderation.ModerationService;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
-import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -54,20 +53,17 @@ public class OrganizationController {
     );
 
     private final OrganizationService organizationService;
-    private final OrganizationRepository organizationRepository;
     private final SpatialMappingService spatialMappingService;
     private final AuthorizationService authorizationService;
     private final ModerationService moderationService;
 
     public OrganizationController(
             OrganizationService organizationService,
-            OrganizationRepository organizationRepository,
             SpatialMappingService spatialMappingService,
             AuthorizationService authorizationService,
             ModerationService moderationService
     ) {
         this.organizationService = organizationService;
-        this.organizationRepository = organizationRepository;
         this.spatialMappingService = spatialMappingService;
         this.authorizationService = authorizationService;
         this.moderationService = moderationService;
@@ -101,48 +97,7 @@ public class OrganizationController {
             @QueryValue(defaultValue = "false") boolean exact,
             @Valid Pageable pageable
     ) {
-        String trimmed = name.trim();
-        if (trimmed.isEmpty()) {
-            return Page.empty();
-        }
-
-        boolean isQuoted = (trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length() >= 2)
-                || (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length() >= 2);
-
-        String unquoted = isQuoted ? trimmed.substring(1, trimmed.length() - 1).trim() : trimmed;
-        if (unquoted.isEmpty()) {
-            return Page.empty();
-        }
-
-        // Defend against pure wildcard injection (e.g. "%", "_", "%%")
-        String strippedOfWildcards = unquoted.replace("%", "").replace("_", "").trim();
-        if (strippedOfWildcards.isEmpty()) {
-            return Page.empty();
-        }
-
-        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
-        if (exact || isQuoted) {
-            return organizationRepository.searchByNameExact(unquoted, effectivePageable);
-        } else {
-            String escapedTerm = Text.escapeSqlLike(unquoted);
-            String canonicalTerm = extractCanonicalTerm(unquoted);
-            String escapedCanonical = Text.escapeSqlLike(canonicalTerm);
-            Page<Organization> results = organizationRepository.searchByNameRanked(
-                    unquoted,
-                    escapedTerm,
-                    canonicalTerm,
-                    escapedCanonical,
-                    effectivePageable
-            );
-            if (results.getTotalSize() == 0) {
-                return organizationRepository.searchByNameFuzzy(
-                        unquoted,
-                        canonicalTerm,
-                        effectivePageable
-                );
-            }
-            return results;
-        }
+        return organizationService.searchOrganizationsByName(name, exact, pageable);
     }
 
     /**
@@ -163,9 +118,8 @@ public class OrganizationController {
             @QueryValue @Positive @Max(500000) double radiusMeters,
             @Valid Pageable pageable
     ) {
-        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
         Point point = spatialMappingService.toPoint(longitude, latitude);
-        return organizationRepository.searchByLocation(point, radiusMeters, effectivePageable);
+        return organizationService.searchOrganizationsByLocation(point, radiusMeters, pageable);
     }
 
     /**
@@ -181,12 +135,7 @@ public class OrganizationController {
             @QueryValue @NonNull UUID regionId,
             @Valid Pageable pageable
     ) {
-        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
-        return organizationRepository.searchByRegion(regionId, effectivePageable);
-    }
-
-    private static String extractCanonicalTerm(String term) {
-        return term.replaceFirst("^(?i)(the|a|an)\\s+", "").trim();
+        return organizationService.searchOrganizationsByRegion(regionId, pageable);
     }
 
     @Get("/{id}")
