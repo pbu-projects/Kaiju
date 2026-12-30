@@ -5,6 +5,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 // Gradle's public TestFilter does not expose --tests CLI patterns.
 import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
+import org.gradle.api.tasks.compile.GroovyCompile
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
@@ -260,6 +261,10 @@ tasks.named<ProcessResources>("processTestResources") {
 // https://docs.gradle.org/current/userguide/upgrading_major_version_9.html#test_task_fails_when_no_tests_are_discovered
 tasks.withType<AbstractTestTask>().configureEach {
     failOnNoDiscoveredTests = false
+}
+
+tasks.withType<GroovyCompile>().configureEach {
+    groovyOptions.forkOptions.memoryMaximumSize = "2g"
 }
 
 // Disabled because snakeyaml runtime dependency is removed for AOT convertYamlToJava optimization
