@@ -39,6 +39,7 @@ import lol.pbu.kaiju.client.model.CursoredPageRegionUser
 import lol.pbu.kaiju.client.model.CursoredPageShiftView
 import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
+import lol.pbu.kaiju.client.model.Location
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
 import lol.pbu.kaiju.client.model.PageOrganization
@@ -77,6 +78,7 @@ import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.location.Location as DomainLocation
 import lol.pbu.kaiju.project.AvailabilityUnit as DomainAvailabilityUnit
 import lol.pbu.kaiju.project.ContributionType as DomainContributionType
 import lol.pbu.kaiju.project.PhysicalDemand as DomainPhysicalDemand
@@ -314,21 +316,7 @@ class ApiClientSpec extends BaseControllerSpec {
 
         then: "all three endpoints deserialize the populated location list"
         [fetched, listed, searched].each { Organization item ->
-            verifyAll {
-                item != null
-                item.locations != null
-                item.locations.size() == 2
-                item.locations*.id as Set == [loc1.id(), loc2.id()] as Set
-                item.locations.find { it.id == loc1.id() }?.accessibilityNotes == "Wheelchair ramp"
-                item.locations.find { it.id == loc2.id() }?.name == "Client Org Loc 2 ${suffix}"
-                [loc1, loc2].every { expected ->
-                    def actual = item.locations.find { it.id == expected.id() }
-                    actual != null &&
-                            actual.geom != null &&
-                            Math.abs(actual.geom.x - expected.geom().x) < 1e-6 &&
-                            Math.abs(actual.geom.y - expected.geom().y) < 1e-6
-                }
-            }
+            assertDeserializedLocations(item, [loc1, loc2])
         }
     }
 
@@ -1599,6 +1587,28 @@ class ApiClientSpec extends BaseControllerSpec {
             prevPage.content.size() == 1
             prevPage.content[0].id == page1.content[0].id
             page1.totalSize >= 2L
+        }
+    }
+
+    private void assertDeserializedLocations(Organization org, List<DomainLocation> expectedLocations) {
+        verifyAll {
+            org != null
+            org?.locations != null
+            org?.locations?.size() == expectedLocations.size()
+            org?.locations*.id as Set == expectedLocations*.id() as Set
+        }
+        expectedLocations.each { DomainLocation expected ->
+            Location actual = org.locations.find { it.id == expected.id() }
+            Double actualX = actual?.geom?.x
+            Double actualY = actual?.geom?.y
+            verifyAll {
+                actual != null
+                actual?.name == expected.name()
+                actual?.accessibilityNotes == expected.accessibilityNotes()
+                actual?.geom != null
+                actualX != null && Math.abs(actualX - expected.geom().x) < 1e-6
+                actualY != null && Math.abs(actualY - expected.geom().y) < 1e-6
+            }
         }
     }
 }
