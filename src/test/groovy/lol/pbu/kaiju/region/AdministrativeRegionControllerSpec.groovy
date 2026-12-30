@@ -578,14 +578,55 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
                 RegionCoordinateResolution
         )
 
-        then: "200 OK is returned with state, county, city, and timezone"
+        then: "200 OK is returned with state, county, city, timezone, and country-neutral fields"
         verifyAll(response.body()) {
             response.status == HttpStatus.OK
             state() == "CO"
             county() == "Denver County"
             city() == "Denver"
             timeZone() == "America/Denver"
+            countryCode() == "US"
+            subdivisionName() == "Colorado"
+            subdivisionCode() == "US-CO"
+            level2Name() == "Denver County"
+            localityName() == "Denver"
         }
+    }
+
+    @Unroll
+    def "RESOLVE | resolves #countryName coordinates via GET /administrative-regions/resolve"() {
+        given: "a multi-level non-US region hierarchy"
+        def l1 = saveHttpRegion(l1Name, null, 1, isoCountry, stateCode, tz, minLon, minLat, 2.0d)
+        if (l2Name != null) {
+            saveHttpRegion(l2Name, l1.id(), 2, isoCountry, stateCode, tz, minLon + 0.1d, minLat + 0.1d, 1.0d)
+        }
+        saveHttpRegion(l3Name, l1.id(), 3, isoCountry, stateCode, tz, minLon + 0.2d, minLat + 0.2d, 0.5d)
+
+        when: "resolving coordinates inside that region"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/resolve?lat=${minLat + 0.3d}&lon=${minLon + 0.3d}")),
+                RegionCoordinateResolution
+        )
+
+        then: "200 OK returns country-neutral fields without US suffix stripping"
+        verifyAll(response.body()) {
+            response.status == HttpStatus.OK
+            countryCode() == isoCountry
+            subdivisionName() == l1Name
+            subdivisionCode() == expectedSubCode
+            level2Name() == l2Name
+            localityName() == l3Name
+            timeZone() == tz
+            state() == stateCode
+            county() == l2Name
+            city() == l3Name
+        }
+
+        where:
+        countryName | isoCountry | stateCode | l1Name              | l2Name          | l3Name             | tz                | minLon | minLat || expectedSubCode
+        "Canada"    | "CA"       | "ON"      | "Ontario"           | null            | "Toronto Downtown" | "America/Toronto" | -80.0d | 43.0d  || "CA-ON"
+        "France"    | "FR"       | "IDF"     | "Île-de-France"     | "Paris Region"  | "Paris City Core"  | "Europe/Paris"    | 1.5d   | 48.5d  || "FR-IDF"
+        "Australia" | "AU"       | "WA"      | "Western Australia" | "City of Perth" | "Subiaco Downtown" | "Australia/Perth" | 115.0d | -32.5d || "AU-WA"
     }
 
     def "RESOLVE | returns 404 when coordinates are outside covered regions"() {
@@ -649,18 +690,19 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
                 Map
         )
 
-        then: "all hierarchy endpoints return 200 OK with expected summaries and no geom field"
+        then: "all hierarchy endpoints return 200 OK with expected summaries, subdivisionCode, and no geom field"
         Map statesPage = statesResp.body()
         Map coBody = coResp.body()
         Map countiesPage = countiesResp.body()
         Map citiesPage = citiesResp.body()
         verifyAll {
             statesResp.status == HttpStatus.OK
-            (statesPage.content as List<Map>).any { it.stateCode == "CO" }
+            (statesPage.content as List<Map>).any { it.stateCode == "CO" && it.subdivisionCode == "US-CO" }
             (statesPage.content as List<Map>).every { !it.containsKey("geom") }
             statesPage.totalSize >= 1L
             coResp.status == HttpStatus.OK
             coBody.stateCode == "CO"
+            coBody.subdivisionCode == "US-CO"
             !coBody.containsKey("geom")
             countiesResp.status == HttpStatus.OK
             (countiesPage.content as List<Map>).any { it.name.toString().contains("Denver County") }
@@ -671,6 +713,122 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
             (citiesPage.content as List<Map>).every { !it.containsKey("geom") }
             citiesPage.totalSize >= 1L
         }
+    }
+
+    @Unroll
+    def "HIERARCHY | GET /administrative-regions/summaries filters by #scenario without geom"() {
+        given: "multi-country hierarchies with colliding short codes"
+        def regions = seedHttpInternationalHierarchies()
+        String path = buildSummaryPath(queryTemplate, regions)
+
+        when: "querying /administrative-regions/summaries"
+        def response = client.exchange(asStandardUser(HttpRequest.GET(path)), Map)
+
+        then: "matching summaries are returned without geom"
+        Map body = response.body()
+        List<Map> content = body.content as List<Map>
+        verifyAll {
+            response.status == HttpStatus.OK
+            !content.isEmpty()
+            content.every { !it.containsKey("geom") }
+            content.any { it.name == expectedName && it.subdivisionCode == expectedSubCode }
+            !content.any { it.name == excludedName }
+        }
+
+        where:
+        scenario                     | queryTemplate                             || expectedName        | expectedSubCode | excludedName
+        "country CA and level 1"     | "country=CA&level=1"                      || "Ontario"           | "CA-ON"         | "Toronto"
+        "full code q=CA-ON"          | "q=CA-ON"                                 || "Ontario"           | "CA-ON"         | "Washington"
+        "parentRegionId for Ontario" | "parentRegionId={on}"                     || "Toronto"           | "CA-ON"         | "Ontario"
+        "prefix q=Subi in AU"        | "country=AU&q=Subi"                       || "Subiaco"           | "AU-WA"         | "City of Perth"
+        "AU WA isolated from US WA"  | "country=AU&level=1&q=WA"                 || "Western Australia" | "AU-WA"         | "Washington"
+        "US WA isolated from AU WA"  | "country=US&level=1&q=WA"                 || "Washington"        | "US-WA"         | "Western Australia"
+        "MX CO isolated from US CO"  | "country=MX&level=1&q=CO"                 || "Coahuila"          | "MX-CO"         | "Colorado State Region"
+    }
+
+    def "HIERARCHY | GET /administrative-regions/summaries supports pagination"() {
+        given: "two level-1 regions in France"
+        saveHttpRegion("Bretagne", null, 1, "FR", "BRE", "Europe/Paris", -4.0d, 48.0d, 1.0d)
+        saveHttpRegion("Normandie", null, 1, "FR", "NOR", "Europe/Paris", -1.0d, 49.0d, 1.0d)
+
+        when: "requesting page 0 and page 1 with size=1"
+        Map page0 = client.exchange(asStandardUser(HttpRequest.GET("/administrative-regions/summaries?country=FR&level=1&page=0&size=1")), Map).body()
+        Map page1 = client.exchange(asStandardUser(HttpRequest.GET("/administrative-regions/summaries?country=FR&level=1&page=1&size=1")), Map).body()
+
+        then: "distinct ordered pages are returned without geom"
+        List<Map> content0 = page0.content as List<Map>
+        List<Map> content1 = page1.content as List<Map>
+        verifyAll {
+            content0.size() == 1
+            content1.size() == 1
+            content0[0].id != content1[0].id
+            content0[0].name == "Bretagne"
+            content1[0].name == "Normandie"
+            page0.totalSize == 2L
+            !content0[0].containsKey("geom")
+            !content1[0].containsKey("geom")
+        }
+    }
+
+    @Unroll
+    def "HIERARCHY | GET /administrative-regions/{id}/children lists children for #scenario"() {
+        given: "Australia hierarchy with level 2 council and level 3 suburb"
+        def regions = seedHttpInternationalHierarchies()
+        UUID parentId = parentKey == "waAu" ? regions.waAu.id() : regions.perth.id()
+        String levelQuery = level != null ? "?level=${level}" : ""
+
+        when: "calling /administrative-regions/{id}/children"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/${parentId}/children${levelQuery}")),
+                Map
+        )
+
+        then: "expected child summaries are returned without geom"
+        List<Map> content = response.body().content as List<Map>
+        verifyAll {
+            response.status == HttpStatus.OK
+            content.size() == 1
+            content[0].name == expectedChildName
+            content[0].subdivisionCode == "AU-WA"
+            !content[0].containsKey("geom")
+        }
+
+        where:
+        scenario           | parentKey | level || expectedChildName
+        "level 2 filter"   | "waAu"    | 2     || "City of Perth"
+        "no level filter"  | "perth"   | null  || "Subiaco"
+    }
+
+    def "HIERARCHY | GET /administrative-regions/{id}/children supports pagination"() {
+        given: "a province with two child cities"
+        def on = saveHttpRegion("Ontario", null, 1, "CA", "ON", "America/Toronto", -80.0d, 43.0d, 2.0d)
+        saveHttpRegion("Ottawa", on.id(), 3, "CA", "ON", "America/Toronto", -75.8d, 45.3d, 0.3d)
+        saveHttpRegion("Toronto", on.id(), 3, "CA", "ON", "America/Toronto", -79.5d, 43.6d, 0.4d)
+
+        when: "requesting page 0 and page 1 with size=1"
+        Map page0 = client.exchange(asStandardUser(HttpRequest.GET("/administrative-regions/${on.id()}/children?page=0&size=1")), Map).body()
+        Map page1 = client.exchange(asStandardUser(HttpRequest.GET("/administrative-regions/${on.id()}/children?page=1&size=1")), Map).body()
+
+        then: "distinct child pages are returned"
+        verifyAll {
+            (page0.content as List<Map>).size() == 1
+            (page1.content as List<Map>).size() == 1
+            page0.content[0].name == "Ottawa"
+            page1.content[0].name == "Toronto"
+            page0.totalSize == 2L
+        }
+    }
+
+    def "HIERARCHY | GET /administrative-regions/{id}/children returns 404 for unknown parent"() {
+        when: "requesting children for an unknown region ID"
+        client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/${UUID.randomUUID()}/children")),
+                Map
+        )
+
+        then: "404 NOT_FOUND is returned"
+        HttpClientResponseException e = thrown()
+        e.status == HttpStatus.NOT_FOUND
     }
 
     @Unroll
@@ -757,6 +915,61 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         "/administrative-regions/cities"   | "only null byte"         | "/administrative-regions/cities?county=%00"
         "/administrative-regions/cities"   | "county over 255"        | "/administrative-regions/cities?county=${'A' * 256}"
         "/administrative-regions/cities"   | "blank county over 255"  | "/administrative-regions/cities?county=${'%20' * 256}"
+        "/administrative-regions/summaries"| "level=0"                | "/administrative-regions/summaries?level=0"
+        "/administrative-regions/summaries"| "null byte country"      | "/administrative-regions/summaries?country=CA%00"
+        "/administrative-regions/summaries"| "country over 255"       | "/administrative-regions/summaries?country=${'A' * 256}"
+        "/administrative-regions/summaries"| "null byte q"            | "/administrative-regions/summaries?q=ON%00"
+        "/administrative-regions/summaries"| "q over 255"             | "/administrative-regions/summaries?q=${'A' * 256}"
+        "/administrative-regions/{id}/children" | "level=0"           | "/administrative-regions/${TestPersonas.COLORADO_STATE_REGION_ID}/children?level=0"
+    }
+
+    private AdministrativeRegion saveHttpRegion(
+            String name,
+            UUID parentId,
+            int level,
+            String countryCode,
+            String stateCode,
+            String timeZone,
+            double minLon,
+            double minLat,
+            double size = 0.5d
+    ) {
+        Coordinate[] coords = [
+                new Coordinate(minLon, minLat),
+                new Coordinate(minLon + size, minLat),
+                new Coordinate(minLon + size, minLat + size),
+                new Coordinate(minLon, minLat + size),
+                new Coordinate(minLon, minLat)
+        ]
+        AdministrativeRegion saved = administrativeRegionRepository.save(new AdministrativeRegion(
+                null,
+                name,
+                parentId,
+                geometryFactory.createPolygon(coords),
+                level,
+                countryCode,
+                stateCode,
+                timeZone,
+                null
+        ))
+        return track(saved)
+    }
+
+    private Map<String, AdministrativeRegion> seedHttpInternationalHierarchies() {
+        def on = saveHttpRegion("Ontario", null, 1, "CA", "ON", "America/Toronto", -80.0d, 43.0d, 2.0d)
+        def toronto = saveHttpRegion("Toronto", on.id(), 3, "CA", "ON", "America/Toronto", -79.5d, 43.6d, 0.4d)
+        def idf = saveHttpRegion("Île-de-France", null, 1, "FR", "IDF", "Europe/Paris", 1.5d, 48.5d, 2.0d)
+        def waAu = saveHttpRegion("Western Australia", null, 1, "AU", "WA", "Australia/Perth", 115.0d, -32.5d, 2.0d)
+        def perth = saveHttpRegion("City of Perth", waAu.id(), 2, "AU", "WA", "Australia/Perth", 115.7d, -32.1d, 0.6d)
+        def subiaco = saveHttpRegion("Subiaco", perth.id(), 3, "AU", "WA", "Australia/Perth", 115.8d, -32.0d, 0.2d)
+        def waUs = saveHttpRegion("Washington", null, 1, "US", "WA", "America/Los_Angeles", -123.0d, 46.0d, 2.0d)
+        def coMx = saveHttpRegion("Coahuila", null, 1, "MX", "CO", "America/Monterrey", -102.0d, 25.0d, 2.0d)
+        return [on: on, toronto: toronto, idf: idf, waAu: waAu, perth: perth, subiaco: subiaco, waUs: waUs, coMx: coMx]
+    }
+
+    private static String buildSummaryPath(String template, Map<String, AdministrativeRegion> regions) {
+        String resolved = template.replace("{on}", regions.on.id().toString())
+        return "/administrative-regions/summaries?${resolved}"
     }
 
     private void regionRepositoryUpdate(UUID id, int level, String stateCode) {
@@ -793,6 +1006,8 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         where:
         path << [
                 "/administrative-regions/resolve?lat=39.7&lon=-104.9",
+                "/administrative-regions/summaries",
+                "/administrative-regions/${TestPersonas.COLORADO_STATE_REGION_ID}/children",
                 "/administrative-regions/states",
                 "/administrative-regions/states/CO",
                 "/administrative-regions/counties?state=CO",

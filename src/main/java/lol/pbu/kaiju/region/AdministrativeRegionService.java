@@ -40,6 +40,22 @@ public interface AdministrativeRegionService {
     Optional<RegionCoordinateResolution> resolveCoordinates(double lat, double lon);
 
     @NonNull
+    Page<RegionSummary> searchRegionSummaries(
+            @Nullable String country,
+            @Nullable Integer level,
+            @Nullable UUID parentRegionId,
+            @Nullable String query,
+            @Nullable Pageable pageable
+    );
+
+    @NonNull
+    Page<RegionSummary> getChildRegions(
+            @NonNull UUID parentRegionId,
+            @Nullable Integer level,
+            @Nullable Pageable pageable
+    );
+
+    @NonNull
     Page<RegionSummary> getStates(@Nullable Pageable pageable);
 
     @NonNull

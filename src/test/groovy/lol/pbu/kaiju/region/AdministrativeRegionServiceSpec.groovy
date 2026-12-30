@@ -1820,4 +1820,297 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         where:
         operation << ["deleteRegionUser", "updateRegionUser"]
     }
+
+    /********** Country-Neutral Region Summaries & Resolution **********/
+
+    private AdministrativeRegion saveCountryRegion(
+            String name,
+            UUID parentId,
+            int level,
+            String countryCode,
+            String stateCode,
+            String timeZone,
+            double baseLon,
+            double baseLat,
+            double size = 0.5d
+    ) {
+        Polygon poly = spatialMappingService.toPolygon([
+                new Coordinates(baseLon, baseLat),
+                new Coordinates(baseLon + size, baseLat),
+                new Coordinates(baseLon + size, baseLat + size),
+                new Coordinates(baseLon, baseLat + size),
+                new Coordinates(baseLon, baseLat)
+        ])
+        AdministrativeRegion saved = regionRepository.save(new AdministrativeRegion(
+                null, name, parentId, poly, level, countryCode, stateCode, timeZone, null
+        ))
+        return track(saved)
+    }
+
+    private Map<String, AdministrativeRegion> seedInternationalHierarchies() {
+        def on = saveCountryRegion("Ontario", null, 1, "CA", "ON", "America/Toronto", -80.0d, 43.0d, 2.0d)
+        def toronto = saveCountryRegion("Toronto", on.id(), 3, "CA", "ON", "America/Toronto", -79.5d, 43.6d, 0.4d)
+
+        def idf = saveCountryRegion("Île-de-France", null, 1, "FR", "IDF", "Europe/Paris", 1.5d, 48.5d, 2.0d)
+        def paris = saveCountryRegion("Paris", idf.id(), 3, "FR", "IDF", "Europe/Paris", 2.2d, 48.8d, 0.3d)
+
+        def waAu = saveCountryRegion("Western Australia", null, 1, "AU", "WA", "Australia/Perth", 115.0d, -32.5d, 2.0d)
+        def perth = saveCountryRegion("City of Perth", waAu.id(), 2, "AU", "WA", "Australia/Perth", 115.7d, -32.1d, 0.6d)
+        def subiaco = saveCountryRegion("Subiaco", perth.id(), 3, "AU", "WA", "Australia/Perth", 115.8d, -32.0d, 0.2d)
+
+        def waUs = saveCountryRegion("Washington", null, 1, "US", "WA", "America/Los_Angeles", -123.0d, 46.0d, 2.0d)
+        def coMx = saveCountryRegion("Coahuila", null, 1, "MX", "CO", "America/Monterrey", -102.0d, 25.0d, 2.0d)
+
+        return [
+                on: on, toronto: toronto,
+                idf: idf, paris: paris,
+                waAu: waAu, perth: perth, subiaco: subiaco,
+                waUs: waUs, coMx: coMx
+        ]
+    }
+
+    @Unroll
+    def "SUMMARY | formats subdivision code for #scenario"() {
+        expect: "formatted subdivision code matches expected output"
+        RegionSummary.formatSubdivisionCode(countryCode, stateCode) == expectedCode
+
+        where:
+        scenario                     | countryCode | stateCode   || expectedCode
+        "null state code"            | "US"        | null        || null
+        "blank state code"           | "CA"        | "   "       || null
+        "null country code"          | null        | "on"        || "ON"
+        "US Colorado"                | "us"        | "co"        || "US-CO"
+        "Canada Ontario"             | "ca"        | " on "      || "CA-ON"
+        "already prefixed code"      | "CA"        | "ca-on"     || "CA-ON"
+        "trimmed prefixed code"      | "us"        | " us-wa "   || "US-WA"
+    }
+
+    @Unroll
+    def "SUMMARY | finds #expectedName when searching summaries by #scenario"() {
+        given: "multi-country region hierarchies"
+        def regions = seedInternationalHierarchies()
+        UUID parentId = useOntarioParent ? regions.on.id() : null
+
+        when: "searching region summaries"
+        Page<RegionSummary> page = regionService.searchRegionSummaries(
+                country, level, parentId, query, Pageable.from(0, 20)
+        )
+
+        then: "only matching regions are returned with formatted subdivisionCode"
+        verifyAll {
+            !page.content.isEmpty()
+            page.content.any { it.name() == expectedName && it.subdivisionCode() == expectedSubdivisionCode }
+            !page.content.any { it.name() == unexpectedName }
+        }
+
+        where:
+        scenario                       | country | level | useOntarioParent | query    || expectedName        | expectedSubdivisionCode | unexpectedName
+        "Canada level 1"               | "ca"    | 1     | false            | null     || "Ontario"           | "CA-ON"                 | "Toronto"
+        "Ontario prefix query"         | "CA"    | null  | false            | "Ont"    || "Ontario"           | "CA-ON"                 | "Toronto"
+        "full subdivision code CA-ON"  | null    | 1     | false            | "ca-on"  || "Ontario"           | "CA-ON"                 | "Toronto"
+        "short code FR-IDF"            | "FR"    | 1     | false            | "idf"    || "Île-de-France"     | "FR-IDF"                | "Paris"
+        "parent region child filter"   | null    | null  | true             | null     || "Toronto"           | "CA-ON"                 | "Ontario"
+        "AU WA separated from US WA"   | "AU"    | 1     | false            | "WA"     || "Western Australia" | "AU-WA"                 | "Washington"
+        "US WA separated from AU WA"   | "US"    | 1     | false            | "WA"     || "Washington"        | "US-WA"                 | "Western Australia"
+        "MX CO separated from US CO"   | "MX"    | 1     | false            | "CO"     || "Coahuila"          | "MX-CO"                 | "Colorado State Region"
+    }
+
+    @Unroll
+    def "SUMMARY | handles #scenario without false subdivision code matches"() {
+        given: "a region whose name does not start with the state or subdivision code"
+        AdministrativeRegion region = saveCountryRegion(
+                "Lower Canada", null, 1, countryCode, stateCode, "America/Toronto", -79.0d, 43.0d, 0.5d
+        )
+
+        when: "searching by expected query and non-matching double-prefixed query"
+        Page<RegionSummary> matched = regionService.searchRegionSummaries(
+                countryCode, 1, null, matchingQuery, Pageable.from(0, 20)
+        )
+        Page<RegionSummary> unmatched = regionService.searchRegionSummaries(
+                countryCode, 1, null, nonMatchingQuery, Pageable.from(0, 20)
+        )
+
+        then: "expected query matches with normalized subdivisionCode and bogus query does not"
+        verifyAll {
+            matched.content.any { it.id() == region.id() && it.subdivisionCode() == expectedSubdivisionCode }
+            !unmatched.content.any { it.id() == region.id() }
+        }
+
+        where:
+        scenario                               | countryCode | stateCode  | matchingQuery | nonMatchingQuery || expectedSubdivisionCode
+        "already prefixed and padded CA-ON"    | "CA"        | " CA-ON "  | "CA-ON"       | "CA-CA-ON"       || "CA-ON"
+        "lowercase padded on matched by ON"    | "CA"        | " on "     | "ON"          | "CA-CA-ON"       || "CA-ON"
+        "lowercase padded on matched by CA-ON" | "CA"        | " on "     | "CA-ON"       | "CA-CA-ON"       || "CA-ON"
+    }
+
+    @Unroll
+    def "SUMMARY | keeps SQL and Java subdivisionCode parity when country_code has LIKE wildcard #scenario"() {
+        given: "a region whose country_code contains a SQL LIKE wildcard character"
+        AdministrativeRegion region = saveCountryRegion(
+                "Wildcard Region", null, 1, countryCode, stateCode, "UTC", 10.0d, 10.0d, 0.5d
+        )
+        String expectedSubdivisionCode = RegionSummary.formatSubdivisionCode(countryCode, stateCode)
+
+        when: "fetching the region summary via SQL search"
+        Page<RegionSummary> page = regionService.searchRegionSummaries(
+                countryCode, 1, null, expectedSubdivisionCode, Pageable.from(0, 20)
+        )
+
+        then: "SQL subdivisionCode matches RegionSummary.formatSubdivisionCode"
+        RegionSummary summary = page.content.find { it.id() == region.id() }
+        verifyAll {
+            summary != null
+            summary?.subdivisionCode() == expectedSubdivisionCode
+        }
+
+        where:
+        scenario              | countryCode | stateCode
+        "percent wildcard"    | "C%"        | "CA-ON"
+        "underscore wildcard" | "C_"        | "CA-ON"
+        "prefixed percent"    | "C%"        | "C%-ON"
+    }
+
+    def "SUMMARY | pages region summaries deterministically"() {
+        given: "two level-1 regions in Australia"
+        saveCountryRegion("New South Wales", null, 1, "AU", "NSW", "Australia/Sydney", 145.0d, -34.0d, 1.0d)
+        saveCountryRegion("Queensland", null, 1, "AU", "QLD", "Australia/Brisbane", 145.0d, -26.0d, 1.0d)
+
+        when: "requesting page 0 and page 1 with size 1"
+        Page<RegionSummary> page0 = regionService.searchRegionSummaries("AU", 1, null, null, Pageable.from(0, 1))
+        Page<RegionSummary> page1 = regionService.searchRegionSummaries("AU", 1, null, null, Pageable.from(1, 1))
+
+        then: "pages return distinct ordered summaries"
+        verifyAll {
+            page0.content.size() == 1
+            page1.content.size() == 1
+            page0.content[0].id() != page1.content[0].id()
+            page0.content[0].name() == "New South Wales"
+            page1.content[0].name() == "Queensland"
+            page0.totalSize == 2L
+        }
+    }
+
+    @Unroll
+    def "SUMMARY | lists direct child regions for #scenario"() {
+        given: "Australia region hierarchy with level 2 council and level 3 suburb"
+        def regions = seedInternationalHierarchies()
+        UUID parentId = parentKey == "waAu" ? regions.waAu.id() : regions.perth.id()
+
+        when: "fetching direct children of the parent region"
+        Page<RegionSummary> children = regionService.getChildRegions(parentId, level, Pageable.from(0, 20))
+
+        then: "expected direct children are returned"
+        verifyAll {
+            children.content*.name() == [expectedChildName]
+            children.content[0].subdivisionCode() == "AU-WA"
+        }
+
+        where:
+        scenario                   | parentKey | level || expectedChildName
+        "Western Australia"        | "waAu"    | 2     || "City of Perth"
+        "City of Perth without lvl"| "perth"   | null  || "Subiaco"
+    }
+
+    def "SUMMARY | throws 404 when getting children of unknown parent region"() {
+        when: "requesting children for a missing parent UUID"
+        regionService.getChildRegions(UUID.randomUUID(), null, Pageable.from(0, 20))
+
+        then: "404 Not Found is thrown"
+        HttpStatusException e = thrown()
+        e.status == HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "SUMMARY | rejects invalid #scenario with 400 BAD_REQUEST"() {
+        when: "calling summary search or child lookup with invalid filter"
+        if (target == "children") {
+            regionService.getChildRegions(UUID.randomUUID(), level, Pageable.from(0, 20))
+        } else {
+            regionService.searchRegionSummaries(country, level, null, query, Pageable.from(0, 20))
+        }
+
+        then: "400 Bad Request is thrown"
+        HttpStatusException e = thrown()
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        scenario            | target      | country     | level | query
+        "level below 1"     | "summaries" | null        | 0     | null
+        "country null byte" | "summaries" | "CA\0"      | null  | null
+        "country too long"  | "summaries" | "A" * 256   | null  | null
+        "query null byte"   | "summaries" | null        | null  | "ON\0"
+        "query too long"    | "summaries" | null        | null  | "A" * 256
+        "child level 0"     | "children"  | null        | 0     | null
+    }
+
+    @Unroll
+    def "RESOLVE | resolves #countryName coordinates with country-neutral fields and no US suffix stripping"() {
+        given: "non-US regions whose names include US-like suffix words"
+        def level1 = saveCountryRegion(l1Name, null, 1, isoCountry, stateCode, tz, minLon, minLat, 2.0d)
+        if (l2Name != null) {
+            saveCountryRegion(l2Name, level1.id(), 2, isoCountry, stateCode, tz, minLon + 0.1d, minLat + 0.1d, 1.0d)
+        }
+        saveCountryRegion(l3Name, level1.id(), 3, isoCountry, stateCode, tz, minLon + 0.2d, minLat + 0.2d, 0.5d)
+
+        when: "resolving coordinates inside the non-US hierarchy"
+        Optional<RegionCoordinateResolution> result = regionService.resolveCoordinates(minLat + 0.3d, minLon + 0.3d)
+
+        then: "country-neutral and legacy fields match without US suffix stripping"
+        verifyAll(result.orElseThrow()) {
+            countryCode() == isoCountry.toUpperCase(Locale.ROOT)
+            subdivisionName() == l1Name
+            subdivisionCode() == expectedSubCode
+            level2Name() == l2Name
+            localityName() == l3Name
+            timeZone() == tz
+            state() == stateCode
+            county() == l2Name
+            city() == l3Name
+        }
+
+        where:
+        countryName | isoCountry | stateCode | l1Name              | l2Name          | l3Name                | tz                | minLon | minLat || expectedSubCode
+        "Canada"    | "CA"       | "ON"      | "Ontario"           | null            | "Toronto Downtown"    | "America/Toronto" | -80.0d | 43.0d  || "CA-ON"
+        "France"    | "FR"       | "IDF"     | "Île-de-France"     | "Paris Region"  | "Paris City Core"     | "Europe/Paris"    | 1.5d   | 48.5d  || "FR-IDF"
+        "Australia" | "AU"       | "WA"      | "Western Australia" | "City of Perth" | "Subiaco Downtown"    | "Australia/Perth" | 115.0d | -32.5d || "AU-WA"
+    }
+
+    def "CONSTRUCTOR | creates coordinate resolution with four legacy fields and null country fields"() {
+        when: "constructing a coordinate resolution with the legacy 4-argument constructor"
+        RegionCoordinateResolution resolved = new RegionCoordinateResolution("CO", "Denver County", "Denver", "America/Denver")
+
+        then: "legacy fields match and country-neutral fields default to null"
+        verifyAll(resolved) {
+            state() == "CO"
+            county() == "Denver County"
+            city() == "Denver"
+            timeZone() == "America/Denver"
+            countryCode() == null
+            subdivisionName() == null
+            subdivisionCode() == null
+            level2Name() == null
+            localityName() == null
+        }
+    }
+
+    def "UNIT | keeps non-US level 1 name intact when stateCode is missing"() {
+        given: "a non-US covering region without a state code"
+        AdministrativeRegionRepository mockRegionRepo = Mock(AdministrativeRegionRepository)
+        DefaultAdministrativeRegionService unitService = buildUnitService(mockRegionRepo, Mock(UserRepository), Mock(ObjectMapper))
+        mockRegionRepo.findCoveringRegions(48.1d, 11.5d) >> [
+                new CoveringRegion(UUID.randomUUID(), "Bavaria State", 1, "DE", null, "Europe/Berlin")
+        ]
+
+        when: "resolving coordinates"
+        RegionCoordinateResolution resolved = unitService.resolveCoordinates(48.1d, 11.5d).orElseThrow()
+
+        then: "US suffix stripping and state map lookup do not run"
+        verifyAll(resolved) {
+            countryCode() == "DE"
+            subdivisionName() == "Bavaria State"
+            subdivisionCode() == null
+            state() == "Bavaria State"
+            timeZone() == "Europe/Berlin"
+        }
+    }
 }

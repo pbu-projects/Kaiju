@@ -31,6 +31,11 @@ import jakarta.annotation.Generated;
     RegionCoordinateResolution.JSON_PROPERTY_COUNTY,
     RegionCoordinateResolution.JSON_PROPERTY_CITY,
     RegionCoordinateResolution.JSON_PROPERTY_TIME_ZONE,
+    RegionCoordinateResolution.JSON_PROPERTY_COUNTRY_CODE,
+    RegionCoordinateResolution.JSON_PROPERTY_SUBDIVISION_NAME,
+    RegionCoordinateResolution.JSON_PROPERTY_SUBDIVISION_CODE,
+    RegionCoordinateResolution.JSON_PROPERTY_LEVEL2_NAME,
+    RegionCoordinateResolution.JSON_PROPERTY_LOCALITY_NAME,
 })
 @Serdeable
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
@@ -40,6 +45,11 @@ public class RegionCoordinateResolution {
     public static final String JSON_PROPERTY_COUNTY = "county";
     public static final String JSON_PROPERTY_CITY = "city";
     public static final String JSON_PROPERTY_TIME_ZONE = "timeZone";
+    public static final String JSON_PROPERTY_COUNTRY_CODE = "countryCode";
+    public static final String JSON_PROPERTY_SUBDIVISION_NAME = "subdivisionName";
+    public static final String JSON_PROPERTY_SUBDIVISION_CODE = "subdivisionCode";
+    public static final String JSON_PROPERTY_LEVEL2_NAME = "level2Name";
+    public static final String JSON_PROPERTY_LOCALITY_NAME = "localityName";
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_STATE)
@@ -60,6 +70,31 @@ public class RegionCoordinateResolution {
     @JsonProperty(JSON_PROPERTY_TIME_ZONE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String timeZone;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_COUNTRY_CODE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String countryCode;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_SUBDIVISION_NAME)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String subdivisionName;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_SUBDIVISION_CODE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String subdivisionCode;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_LEVEL2_NAME)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String level2Name;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_LOCALITY_NAME)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String localityName;
 
     /**
      * @return the state property value
@@ -165,6 +200,136 @@ public class RegionCoordinateResolution {
         return this;
     }
 
+    /**
+     * @return the countryCode property value
+     */
+    public String getCountryCode() {
+        return countryCode;
+    }
+
+    /**
+     * Set the countryCode property value
+     *
+     * @param countryCode property value to set
+     */
+    public void setCountryCode(String countryCode) {
+        this.countryCode = countryCode;
+    }
+
+    /**
+     * Set countryCode in a chainable fashion.
+     *
+     * @return The same instance of RegionCoordinateResolution for chaining.
+     */
+    public RegionCoordinateResolution countryCode(String countryCode) {
+        this.countryCode = countryCode;
+        return this;
+    }
+
+    /**
+     * @return the subdivisionName property value
+     */
+    public String getSubdivisionName() {
+        return subdivisionName;
+    }
+
+    /**
+     * Set the subdivisionName property value
+     *
+     * @param subdivisionName property value to set
+     */
+    public void setSubdivisionName(String subdivisionName) {
+        this.subdivisionName = subdivisionName;
+    }
+
+    /**
+     * Set subdivisionName in a chainable fashion.
+     *
+     * @return The same instance of RegionCoordinateResolution for chaining.
+     */
+    public RegionCoordinateResolution subdivisionName(String subdivisionName) {
+        this.subdivisionName = subdivisionName;
+        return this;
+    }
+
+    /**
+     * @return the subdivisionCode property value
+     */
+    public String getSubdivisionCode() {
+        return subdivisionCode;
+    }
+
+    /**
+     * Set the subdivisionCode property value
+     *
+     * @param subdivisionCode property value to set
+     */
+    public void setSubdivisionCode(String subdivisionCode) {
+        this.subdivisionCode = subdivisionCode;
+    }
+
+    /**
+     * Set subdivisionCode in a chainable fashion.
+     *
+     * @return The same instance of RegionCoordinateResolution for chaining.
+     */
+    public RegionCoordinateResolution subdivisionCode(String subdivisionCode) {
+        this.subdivisionCode = subdivisionCode;
+        return this;
+    }
+
+    /**
+     * @return the level2Name property value
+     */
+    public String getLevel2Name() {
+        return level2Name;
+    }
+
+    /**
+     * Set the level2Name property value
+     *
+     * @param level2Name property value to set
+     */
+    public void setLevel2Name(String level2Name) {
+        this.level2Name = level2Name;
+    }
+
+    /**
+     * Set level2Name in a chainable fashion.
+     *
+     * @return The same instance of RegionCoordinateResolution for chaining.
+     */
+    public RegionCoordinateResolution level2Name(String level2Name) {
+        this.level2Name = level2Name;
+        return this;
+    }
+
+    /**
+     * @return the localityName property value
+     */
+    public String getLocalityName() {
+        return localityName;
+    }
+
+    /**
+     * Set the localityName property value
+     *
+     * @param localityName property value to set
+     */
+    public void setLocalityName(String localityName) {
+        this.localityName = localityName;
+    }
+
+    /**
+     * Set localityName in a chainable fashion.
+     *
+     * @return The same instance of RegionCoordinateResolution for chaining.
+     */
+    public RegionCoordinateResolution localityName(String localityName) {
+        this.localityName = localityName;
+        return this;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -177,12 +342,17 @@ public class RegionCoordinateResolution {
         return Objects.equals(this.state, regionCoordinateResolution.state)
             && Objects.equals(this.county, regionCoordinateResolution.county)
             && Objects.equals(this.city, regionCoordinateResolution.city)
-            && Objects.equals(this.timeZone, regionCoordinateResolution.timeZone);
+            && Objects.equals(this.timeZone, regionCoordinateResolution.timeZone)
+            && Objects.equals(this.countryCode, regionCoordinateResolution.countryCode)
+            && Objects.equals(this.subdivisionName, regionCoordinateResolution.subdivisionName)
+            && Objects.equals(this.subdivisionCode, regionCoordinateResolution.subdivisionCode)
+            && Objects.equals(this.level2Name, regionCoordinateResolution.level2Name)
+            && Objects.equals(this.localityName, regionCoordinateResolution.localityName);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(state, county, city, timeZone);
+        return Objects.hash(state, county, city, timeZone, countryCode, subdivisionName, subdivisionCode, level2Name, localityName);
     }
 
     @Override
@@ -191,7 +361,12 @@ public class RegionCoordinateResolution {
             + "state: " + getState() + ", "
             + "county: " + getCounty() + ", "
             + "city: " + getCity() + ", "
-            + "timeZone: " + getTimeZone()
+            + "timeZone: " + getTimeZone() + ", "
+            + "countryCode: " + getCountryCode() + ", "
+            + "subdivisionName: " + getSubdivisionName() + ", "
+            + "subdivisionCode: " + getSubdivisionCode() + ", "
+            + "level2Name: " + getLevel2Name() + ", "
+            + "localityName: " + getLocalityName()
             + ")";
     }
 

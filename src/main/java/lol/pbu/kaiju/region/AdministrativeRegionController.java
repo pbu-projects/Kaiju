@@ -15,6 +15,7 @@ import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
@@ -85,7 +86,7 @@ public class AdministrativeRegionController {
     }
 
     /**
-     * Resolves latitude and longitude coordinates to state, county, city, and timezone names.
+     * Resolves latitude and longitude coordinates to covering region names, codes, and timezone.
      *
      * @param lat latitude in degrees (-90 to 90)
      * @param lon longitude in degrees (-180 to 180)
@@ -100,11 +101,41 @@ public class AdministrativeRegionController {
     }
 
     /**
+     * Searches administrative region summaries across countries by country, level, parent region, or text query.
+     *
+     * @param country        optional ISO country code filter (such as US, CA, FR, AU)
+     * @param level          optional hierarchy level filter (1 or higher)
+     * @param parentRegionId optional parent administrative region UUID filter
+     * @param q              optional name prefix, short code, or subdivision code (such as CA-ON) filter
+     * @param pageable       pagination parameters
+     * @return page of matching region summaries without boundary geometry
+     */
+    @Get("/summaries")
+    public Page<RegionSummary> searchRegionSummaries(
+            @Nullable @QueryValue String country,
+            @Nullable @QueryValue @Min(1) Integer level,
+            @Nullable @QueryValue UUID parentRegionId,
+            @Nullable @QueryValue String q,
+            @Nullable @Valid Pageable pageable
+    ) {
+        return administrativeRegionService.searchRegionSummaries(
+                country,
+                level,
+                parentRegionId,
+                q,
+                PageRequests.normalizePageable(pageable)
+        );
+    }
+
+    /**
      * Lists state and territory region summaries sorted by name.
+     * Prefer {@code GET /administrative-regions/summaries} or
+     * {@code GET /administrative-regions/{id}/children} for multi-country lookups.
      *
      * @param pageable pagination parameters
      * @return page of level-1 region summaries
      */
+    @Operation(deprecated = true)
     @Get("/states")
     public Page<RegionSummary> getStates(@Nullable @Valid Pageable pageable) {
         return administrativeRegionService.getStates(PageRequests.normalizePageable(pageable));
@@ -112,10 +143,13 @@ public class AdministrativeRegionController {
 
     /**
      * Finds a state or territory region summary by two-letter code or name.
+     * Prefer {@code GET /administrative-regions/summaries} or
+     * {@code GET /administrative-regions/{id}/children} for multi-country lookups.
      *
      * @param state two-letter code, full name, or prefix
      * @return the matching state region summary, or empty if not found
      */
+    @Operation(deprecated = true)
     @Get("/states/{state}")
     public Optional<RegionSummary> findState(@PathVariable String state) {
         return administrativeRegionService.findState(state);
@@ -123,11 +157,14 @@ public class AdministrativeRegionController {
 
     /**
      * Lists county region summaries, optionally filtered by state code or name.
+     * Prefer {@code GET /administrative-regions/summaries} or
+     * {@code GET /administrative-regions/{id}/children} for multi-country lookups.
      *
      * @param state    optional two-letter code or state name filter
      * @param pageable pagination parameters
      * @return page of matching county region summaries
      */
+    @Operation(deprecated = true)
     @Get("/counties")
     public Page<RegionSummary> getCounties(
             @Nullable @QueryValue String state,
@@ -138,12 +175,15 @@ public class AdministrativeRegionController {
 
     /**
      * Lists city region summaries, optionally filtered by state and county.
+     * Prefer {@code GET /administrative-regions/summaries} or
+     * {@code GET /administrative-regions/{id}/children} for multi-country lookups.
      *
      * @param state    optional state code or name filter
      * @param county   optional county name filter
      * @param pageable pagination parameters
      * @return page of matching city region summaries
      */
+    @Operation(deprecated = true)
     @Get("/cities")
     public Page<RegionSummary> getCities(
             @Nullable @QueryValue String state,
@@ -182,6 +222,23 @@ public class AdministrativeRegionController {
     @Get("/{id}")
     public Optional<AdministrativeRegion> getAdministrativeRegion(@PathVariable UUID id) {
         return administrativeRegionService.getAdministrativeRegionById(id);
+    }
+
+    /**
+     * Lists direct child region summaries for a parent administrative region, optionally filtered by level.
+     *
+     * @param id       the unique UUID of the parent administrative region
+     * @param level    optional hierarchy level filter (1 or higher)
+     * @param pageable pagination parameters
+     * @return page of child region summaries without boundary geometry
+     */
+    @Get("/{id}/children")
+    public Page<RegionSummary> getChildRegions(
+            @PathVariable UUID id,
+            @Nullable @QueryValue @Min(1) Integer level,
+            @Nullable @Valid Pageable pageable
+    ) {
+        return administrativeRegionService.getChildRegions(id, level, PageRequests.normalizePageable(pageable));
     }
 
     /**

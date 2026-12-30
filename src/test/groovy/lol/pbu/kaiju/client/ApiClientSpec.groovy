@@ -191,13 +191,39 @@ class ApiClientSpec extends BaseControllerSpec {
         then: "paginated region summaries are returned"
         verifyAll {
             statesPage != null
-            statesPage.content.any { it.stateCode == "CO" }
+            statesPage.content.any { it.stateCode == "CO" && it.subdivisionCode == "US-CO" }
             coSummary != null
             coSummary.stateCode == "CO"
+            coSummary.subdivisionCode == "US-CO"
             countiesPage != null
             countiesPage.content.any { it.name.contains("Denver County") }
             citiesPage != null
             citiesPage.content.any { it.name.contains("Denver") }
+        }
+    }
+
+    def "can search country-neutral region summaries, children, and coordinate resolution"() {
+        given: "a logged in global admin and a page request"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        Pageable regionPageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
+
+        when: "calling searchRegionSummaries, getChildRegions, and resolveCoordinates via DefaultApi"
+        PageRegionSummary summariesPage = defaultApi.searchRegionSummaries("US", 1, null, "US-CO", regionPageable)
+        PageRegionSummary childrenPage = defaultApi.getChildRegions(TestPersonas.COLORADO_STATE_REGION_ID, 2, regionPageable)
+        def resolved = defaultApi.resolveCoordinates(39.7450d, -104.9920d)
+
+        then: "country-neutral summaries, children, and resolution fields are returned"
+        verifyAll {
+            summariesPage != null
+            summariesPage.content.any { it.subdivisionCode == "US-CO" }
+            childrenPage != null
+            childrenPage.content.any { it.name.contains("Denver County") && it.subdivisionCode == "US-CO" }
+            resolved != null
+            resolved.countryCode == "US"
+            resolved.subdivisionName == "Colorado"
+            resolved.subdivisionCode == "US-CO"
+            resolved.level2Name == "Denver County"
+            resolved.localityName == "Denver"
         }
     }
 

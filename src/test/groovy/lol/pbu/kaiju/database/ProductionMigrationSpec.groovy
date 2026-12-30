@@ -131,6 +131,7 @@ class ProductionMigrationSpec extends Specification {
             idx_shifts_location_id                 : ["on public.shifts", "(location_id)", "where (location_id is not null)"],
             idx_organization_users_org_user        : ["on public.organization_users", "(organization_id, user_id)"],
             idx_project_users_project_user         : ["on public.project_users", "(project_id, user_id)"],
+            idx_admin_regions_country_level        : ["on public.administrative_regions", "lower((country_code)::text), level"],
             (ORG_USERS_PKEY)                       : ["on public.organization_users", "(user_id, organization_id)"]
         ]
 
