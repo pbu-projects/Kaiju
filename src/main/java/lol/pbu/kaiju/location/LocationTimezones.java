@@ -105,7 +105,8 @@ public final class LocationTimezones {
     ) {
         Double[] longitudes = coordinates.stream().map(CoordinateKey::lon).toArray(Double[]::new);
         Double[] latitudes = coordinates.stream().map(CoordinateKey::lat).toArray(Double[]::new);
-        Map<CoordinateKey, String> result = jdbcOperations.execute(connection -> {
+        Map<CoordinateKey, String> matches = new HashMap<>();
+        jdbcOperations.execute(connection -> {
             Array lonArray = connection.createArrayOf("float8", longitudes);
             Array latArray = null;
             try {
@@ -113,13 +114,14 @@ public final class LocationTimezones {
                 try (PreparedStatement stmt = connection.prepareStatement(BATCH_TIMEZONE_SQL)) {
                     stmt.setArray(1, lonArray);
                     stmt.setArray(2, latArray);
-                    return readTimezoneMatches(stmt, coordinates);
+                    matches.putAll(readTimezoneMatches(stmt, coordinates));
+                    return matches;
                 }
             } finally {
                 freeArrays(latArray, lonArray);
             }
         });
-        return result != null ? result : Map.of();
+        return matches;
     }
 
     private static Map<CoordinateKey, String> readTimezoneMatches(
