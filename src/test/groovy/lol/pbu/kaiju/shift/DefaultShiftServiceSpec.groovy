@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.shift
 
+import io.micronaut.data.jdbc.runtime.JdbcOperations
 import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Pageable.Cursor
@@ -146,7 +147,8 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
                 mockProjectRepo,
                 mockLocationRepo,
                 mockTagRepo,
-                unitAuth
+                unitAuth,
+                Mock(JdbcOperations)
         )
 
         UUID actorId = UUID.randomUUID()
@@ -1248,6 +1250,54 @@ class DefaultShiftServiceSpec extends BaseControllerSpec {
         verifyAll {
             singleView.timezone() == "America/Denver"
             batchViews*.timezone() == ["America/Denver", "UTC", ctx.allowedLoc.timezone()]
+        }
+    }
+
+    def "batch-inserts multiple shift tags while ignoring duplicates on create"() {
+        given: "an active project and two persisted tags"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def tagA = dataBuilder.tag().withName("BatchTagA-${UUID.randomUUID().toString().take(6)}").persist()
+        def tagB = dataBuilder.tag().withName("BatchTagB-${UUID.randomUUID().toString().take(6)}").persist()
+
+        when: "creating a shift with multiple tags and a duplicate tag entry"
+        Shift created = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.activeProject, false, ctx.allowedLoc, start, end, 5, null, [tagB, tagA, tagB]),
+                ctx.admin.id()
+        ))
+
+        then: "all unique tags are persisted in shift_tags"
+        def createdReloaded = shiftService.getShiftById(created.id()).orElseThrow()
+        verifyAll {
+            createdReloaded.tags()*.id() as Set == [tagA.id(), tagB.id()] as Set
+        }
+    }
+
+    def "replaces shift tags with deduplicated tag set on update"() {
+        given: "an existing shift with two tags and a third persisted tag"
+        def ctx = createShiftTestContext()
+        def start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        def end = start.plusHours(2)
+        def tagA = dataBuilder.tag().withName("BatchTagA-${UUID.randomUUID().toString().take(6)}").persist()
+        def tagB = dataBuilder.tag().withName("BatchTagB-${UUID.randomUUID().toString().take(6)}").persist()
+        def tagC = dataBuilder.tag().withName("BatchTagC-${UUID.randomUUID().toString().take(6)}").persist()
+        Shift created = track(shiftService.createShift(
+                Shift.forSubmission(null, ctx.activeProject, false, ctx.allowedLoc, start, end, 5, null, [tagA, tagB]),
+                ctx.admin.id()
+        ))
+
+        when: "updating the shift to replace tags with tagA and tagC (with duplicates)"
+        shiftService.updateShift(
+                created.id(),
+                Shift.forSubmission(created.id(), null, false, ctx.allowedLoc, start, end, 5, null, [tagC, tagA, tagC]),
+                ctx.admin.id()
+        )
+
+        then: "shift_tags contains only the updated unique tag set"
+        def updatedReloaded = shiftService.getShiftById(created.id()).orElseThrow()
+        verifyAll {
+            updatedReloaded.tags()*.id() as Set == [tagA.id(), tagC.id()] as Set
         }
     }
 }

@@ -2,6 +2,8 @@ package lol.pbu.kaiju.region
 
 import io.micronaut.data.jdbc.runtime.JdbcOperations
 import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Page
+import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
@@ -647,13 +649,13 @@ class UsBoundarySyncServiceSpec extends Specification {
         syncService.syncStatePlaces("MT", false, null)
 
         when: "querying cities for each county"
-        def eastCities = administrativeRegionService.getCities("MT", "East County")
-        def westCities = administrativeRegionService.getCities("MT", "West County")
+        Page<RegionSummary> eastCities = administrativeRegionService.getCities("MT", "East County", Pageable.from(0, 20))
+        Page<RegionSummary> westCities = administrativeRegionService.getCities("MT", "West County", Pageable.from(0, 20))
 
         then: "Border City is returned for East County but excluded from neighboring West County"
         verifyAll {
-            eastCities*.name == ["Border City"]
-            westCities.isEmpty()
+            eastCities.content*.name() == ["Border City"]
+            westCities.content.isEmpty()
         }
     }
 

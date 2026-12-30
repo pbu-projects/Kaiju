@@ -4,6 +4,8 @@ import io.micronaut.data.annotation.Query;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import io.micronaut.data.repository.PageableRepository;
 import org.jspecify.annotations.NonNull;
 
@@ -53,22 +55,95 @@ public interface AdministrativeRegionRepository extends PageableRepository<Admin
     """, nativeQuery = true)
     List<CoveringRegion> findCoveringRegions(double lat, double lon);
 
-    List<AdministrativeRegion> findByLevelOrderByNameAsc(int level);
+    String SUMMARY_COLUMNS =
+            "id, name, parent_region_id, level, country_code, state_code, time_zone, geoid";
+    String SELECT_SUMMARY_FROM =
+            "SELECT " + SUMMARY_COLUMNS + " FROM administrative_regions WHERE ";
+    String TRIMMED_LOWER_NAME = "LOWER(BTRIM(name))";
+    String COUNTY_STRIPPED_NAME = "LOWER(REGEXP_REPLACE(BTRIM(name), '\\s+Region$', '', 'i'))";
+    String COUNTY_MATCH_TAIL = "AND name IS NOT NULL AND ("
+            + TRIMMED_LOWER_NAME + " = LOWER(:countyTerm) OR "
+            + COUNTY_STRIPPED_NAME + " = LOWER(:countyTerm) OR "
+            + TRIMMED_LOWER_NAME + " LIKE LOWER(:prefixPattern) ESCAPE '\\' OR "
+            + COUNTY_STRIPPED_NAME + " LIKE LOWER(:prefixPattern) ESCAPE '\\') ORDER BY CASE WHEN "
+            + TRIMMED_LOWER_NAME + " = LOWER(:countyTerm) THEN 0 WHEN "
+            + COUNTY_STRIPPED_NAME + " = LOWER(:countyTerm) THEN 1 ELSE 2 END, BTRIM(name) ASC, state_code ASC NULLS LAST, id ASC LIMIT 1";
+    String CITY_IN_COUNTY_FROM =
+            "FROM administrative_regions r "
+                    + "JOIN administrative_regions c ON c.id = :countyId "
+                    + "WHERE r.level = 3 "
+                    + "AND ST_Intersects(c.geom, r.geom) "
+                    + "AND NOT ST_Touches(c.geom::geometry, r.geom::geometry)";
 
-    List<AdministrativeRegion> findByLevelAndParentRegionIdOrderByNameAsc(Integer level, UUID parentRegionId);
+    @Query(
+            value = SELECT_SUMMARY_FROM + "level = :level ORDER BY name ASC, id ASC",
+            countQuery = "SELECT COUNT(*) FROM administrative_regions WHERE level = :level",
+            nativeQuery = true
+    )
+    Page<RegionSummary> findSummariesByLevel(int level, @NonNull Pageable pageable);
 
-    List<AdministrativeRegion> findByLevelAndStateCodeIgnoreCaseOrderByNameAsc(int level, String stateCode);
+    @Query(
+            value = SELECT_SUMMARY_FROM + "level = :level AND parent_region_id = :parentRegionId ORDER BY name ASC, id ASC",
+            countQuery = "SELECT COUNT(*) FROM administrative_regions WHERE level = :level AND parent_region_id = :parentRegionId",
+            nativeQuery = true
+    )
+    Page<RegionSummary> findSummariesByLevelAndParentRegionId(
+            int level,
+            @NonNull UUID parentRegionId,
+            @NonNull Pageable pageable
+    );
 
-    Optional<AdministrativeRegion> findFirstByLevelAndStateCodeIgnoreCase(int level, String stateCode);
+    @Query(
+            value = SELECT_SUMMARY_FROM + "level = :level AND LOWER(state_code) = LOWER(:stateCode) ORDER BY name ASC, id ASC",
+            countQuery = "SELECT COUNT(*) FROM administrative_regions WHERE level = :level AND LOWER(state_code) = LOWER(:stateCode)",
+            nativeQuery = true
+    )
+    Page<RegionSummary> findSummariesByLevelAndStateCode(
+            int level,
+            @NonNull String stateCode,
+            @NonNull Pageable pageable
+    );
+
+    @Query(
+            value = SELECT_SUMMARY_FROM + "level = :level AND LOWER(state_code) = LOWER(:stateCode) ORDER BY name ASC, id ASC LIMIT 1",
+            nativeQuery = true
+    )
+    Optional<RegionSummary> findFirstSummaryByLevelAndStateCode(int level, @NonNull String stateCode);
+
+    @Query(
+            value = SELECT_SUMMARY_FROM + "level = 1 "
+                    + "AND (LOWER(state_code) = LOWER(:term) OR " + TRIMMED_LOWER_NAME + " = LOWER(:term) OR "
+                    + TRIMMED_LOWER_NAME + " LIKE LOWER(:prefixPattern) ESCAPE '\\') "
+                    + "ORDER BY CASE WHEN LOWER(state_code) = LOWER(:term) THEN 0 WHEN "
+                    + TRIMMED_LOWER_NAME + " = LOWER(:term) THEN 1 ELSE 2 END, BTRIM(name) ASC, id ASC LIMIT 1",
+            nativeQuery = true
+    )
+    Optional<RegionSummary> findStateByTerm(@NonNull String term, @NonNull String prefixPattern);
+
+    @Query(
+            value = "SELECT id FROM administrative_regions WHERE level = 2 AND parent_region_id = :parentRegionId "
+                    + COUNTY_MATCH_TAIL,
+            nativeQuery = true
+    )
+    Optional<UUID> findMatchingCountyIdInState(
+            @NonNull UUID parentRegionId,
+            @NonNull String countyTerm,
+            @NonNull String prefixPattern
+    );
+
+    @Query(
+            value = "SELECT id FROM administrative_regions WHERE level = 2 " + COUNTY_MATCH_TAIL,
+            nativeQuery = true
+    )
+    Optional<UUID> findMatchingCountyIdAnyState(@NonNull String countyTerm, @NonNull String prefixPattern);
 
     Optional<AdministrativeRegion> findByGeoid(String geoid);
 
-    @Query(value = """
-        SELECT r.id, r.name, r.parent_region_id, r.geom, r.level, r.country_code, r.state_code, r.time_zone, r.geoid
-        FROM administrative_regions r
-        JOIN administrative_regions c ON c.id = :countyId
-        WHERE r.level = 3 AND ST_Intersects(c.geom, r.geom) AND NOT ST_Touches(c.geom::geometry, r.geom::geometry)
-        ORDER BY r.name ASC
-    """, nativeQuery = true)
-    List<AdministrativeRegion> findCitiesInCounty(UUID countyId);
+    @Query(
+            value = "SELECT r.id, r.name, r.parent_region_id, r.level, r.country_code, r.state_code, r.time_zone, r.geoid "
+                    + CITY_IN_COUNTY_FROM + " ORDER BY r.name ASC, r.id ASC",
+            countQuery = "SELECT COUNT(*) " + CITY_IN_COUNTY_FROM,
+            nativeQuery = true
+    )
+    Page<RegionSummary> findCitySummariesInCounty(@NonNull UUID countyId, @NonNull Pageable pageable);
 }

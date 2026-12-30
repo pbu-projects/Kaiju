@@ -2,6 +2,8 @@ package lol.pbu.kaiju.region
 
 import io.micronaut.data.jdbc.runtime.JdbcOperations
 import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Page
+import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
@@ -525,40 +527,40 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     def "HIERARCHY | lists all states including Colorado"() {
         when: "querying all states"
-        List<AdministrativeRegion> states = regionService.getStates()
+        Page<RegionSummary> states = regionService.getStates(Pageable.from(0, 100))
 
         then: "Colorado is present"
         verifyAll {
-            !states.isEmpty()
-            states.any { it.stateCode() == "CO" || it.name().contains("Colorado") }
+            !states.content.isEmpty()
+            states.content.any { it.stateCode() == "CO" || it.name().contains("Colorado") }
         }
     }
 
     def "HIERARCHY | lists counties in Colorado including Denver County"() {
         when: "querying counties for Colorado"
-        List<AdministrativeRegion> counties = regionService.getCounties("CO")
+        Page<RegionSummary> counties = regionService.getCounties("CO", Pageable.from(0, 100))
 
         then: "Denver County is present"
         verifyAll {
-            !counties.isEmpty()
-            counties.any { it.name().contains("Denver County") }
+            !counties.content.isEmpty()
+            counties.content.any { it.name().contains("Denver County") }
         }
     }
 
     def "HIERARCHY | lists cities in Denver County"() {
         when: "querying cities for Denver County"
-        List<AdministrativeRegion> cities = regionService.getCities("CO", "Denver County")
+        Page<RegionSummary> cities = regionService.getCities("CO", "Denver County", Pageable.from(0, 100))
 
         then: "Denver cities are returned"
         verifyAll {
-            !cities.isEmpty()
-            cities.any { it.name().contains("Denver") }
+            !cities.content.isEmpty()
+            cities.content.any { it.name().contains("Denver") }
         }
     }
 
     def "UPDATE | should preserve hierarchy level, country, state, and timezone metadata"() {
         given: "an existing state region with metadata"
-        AdministrativeRegion state = regionService.findState("CO").orElseThrow()
+        RegionSummary state = regionService.findState("CO").orElseThrow()
 
         and: "a county created under that state"
         def createRequest = new CreateAdministrativeRegionRequest("Preserved County", state.id(), validCoordinates())
@@ -650,7 +652,7 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
     @Unroll
     def "HIERARCHY | finds Colorado when searching by #scenario"() {
         when: "searching for the state"
-        Optional<AdministrativeRegion> found = regionService.findState(query)
+        Optional<RegionSummary> found = regionService.findState(query)
 
         then: "Colorado is returned"
         verifyAll {
@@ -669,7 +671,7 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
     @Unroll
     def "HIERARCHY | returns no state when searching with #scenario"() {
         when: "searching for an invalid or missing state"
-        Optional<AdministrativeRegion> found = regionService.findState(query)
+        Optional<RegionSummary> found = regionService.findState(query)
 
         then: "empty optional is returned"
         found.isEmpty()
@@ -684,12 +686,12 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
     @Unroll
     def "HIERARCHY | lists all counties when state filter is #scenario"() {
         when: "querying counties with no state filter"
-        List<AdministrativeRegion> counties = regionService.getCounties(stateFilter)
+        Page<RegionSummary> counties = regionService.getCounties(stateFilter, Pageable.from(0, 100))
 
         then: "all level 2 counties are returned"
         verifyAll {
-            !counties.isEmpty()
-            counties.every { it.level() == 2 }
+            !counties.content.isEmpty()
+            counties.content.every { it.level() == 2 }
         }
 
         where:
@@ -700,57 +702,64 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     def "HIERARCHY | returns no counties for an unknown state"() {
         when: "querying counties with a non-existent state"
-        List<AdministrativeRegion> noCounties = regionService.getCounties("ZZ")
+        Page<RegionSummary> noCounties = regionService.getCounties("ZZ", Pageable.from(0, 20))
 
-        then: "empty list is returned"
-        noCounties.isEmpty()
+        then: "empty page is returned"
+        verifyAll {
+            noCounties.content.isEmpty()
+            noCounties.totalSize == 0L
+        }
     }
 
     def "HIERARCHY | lists all cities in a state when no county is given"() {
         when: "querying cities for state CO directly"
-        List<AdministrativeRegion> cities = regionService.getCities("CO", null)
+        Page<RegionSummary> cities = regionService.getCities("CO", null, Pageable.from(0, 100))
 
         then: "cities for Colorado are returned"
         verifyAll {
-            !cities.isEmpty()
-            cities.every { it.level() == 3 && it.stateCode() == "CO" }
+            !cities.content.isEmpty()
+            cities.content.every { it.level() == 3 && it.stateCode() == "CO" }
         }
     }
 
     @Unroll
     def "HIERARCHY | returns no cities when #scenario"() {
         when: "querying cities with an unknown state or county"
-        List<AdministrativeRegion> cities = regionService.getCities(stateCode, countyName)
+        Page<RegionSummary> cities = regionService.getCities(stateCode, countyName, Pageable.from(0, 20))
 
-        then: "empty list is returned"
-        cities.isEmpty()
+        then: "empty page is returned"
+        verifyAll {
+            cities.content.isEmpty()
+            cities.totalSize == 0L
+        }
 
         where:
-        scenario             | stateCode | countyName
-        "state is unknown"   | "ZZ"      | null
-        "county is unknown"  | "CO"      | "Nonexistent County"
+        scenario                          | stateCode | countyName
+        "state is unknown"                | "ZZ"      | null
+        "state is unknown with county"    | "ZZ"      | "Denver"
+        "county is unknown"               | "CO"      | "Nonexistent County"
     }
 
     def "HIERARCHY | lists all cities when neither state nor county is given"() {
         when: "querying cities with null state and null county"
-        List<AdministrativeRegion> allCities = regionService.getCities(null, null)
+        Page<RegionSummary> allCities = regionService.getCities(null, null, Pageable.from(0, 100))
 
         then: "all level 3 cities are returned"
         verifyAll {
-            !allCities.isEmpty()
-            allCities.every { it.level() == 3 }
+            !allCities.content.isEmpty()
+            allCities.content.every { it.level() == 3 }
         }
     }
 
     @Unroll
     def "HIERARCHY | finds Denver cities when querying by #scenario"() {
         when: "querying cities"
-        List<AdministrativeRegion> cities = regionService.getCities(stateCode, countyName)
+        Page<RegionSummary> cities = regionService.getCities(stateCode, countyName, Pageable.from(0, 100))
 
         then: "Denver cities are returned"
         verifyAll {
-            !cities.isEmpty()
-            cities.any { it.name().contains("Denver") }
+            !cities.content.isEmpty()
+            cities.content.any { it.name().contains("Denver") }
         }
 
         where:
@@ -761,12 +770,12 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     def "HIERARCHY | handles county names ending with Region without error"() {
         given: "an existing state and a county ending with Region"
-        AdministrativeRegion co = regionService.findState("CO").orElseThrow()
+        RegionSummary co = regionService.findState("CO").orElseThrow()
         AdministrativeRegion adamsCounty = dataBuilder.region().withName("Adams Region").withParent(co.id()).persist()
         track(adamsCounty)
 
         when: "querying cities with the stripped county name"
-        List<AdministrativeRegion> normalizedMatchCities = regionService.getCities("CO", "Adams")
+        Page<RegionSummary> normalizedMatchCities = regionService.getCities("CO", "Adams", Pageable.from(0, 20))
 
         then: "cities query returns successfully"
         normalizedMatchCities != null
@@ -774,10 +783,13 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     def "HIERARCHY | returns no cities when county name does not match"() {
         when: "querying cities with a non-existent county"
-        List<AdministrativeRegion> noCities = regionService.getCities("CO", "NonExistent")
+        Page<RegionSummary> noCities = regionService.getCities("CO", "NonExistent", Pageable.from(0, 20))
 
-        then: "empty list is returned"
-        noCities.isEmpty()
+        then: "empty page is returned"
+        verifyAll {
+            noCities.content.isEmpty()
+            noCities.totalSize == 0L
+        }
     }
 
     def "GEOID | should find backfilled Colorado seed regions by geoid and leave downtown cores null"() {
@@ -834,14 +846,14 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         track(independentCity)
 
         when: "querying counties for the state"
-        List<AdministrativeRegion> counties = regionService.getCounties("VA")
+        Page<RegionSummary> counties = regionService.getCounties("VA", Pageable.from(0, 100))
 
         then: "only the level 2 county is returned and the level 3 independent city is excluded"
         verifyAll {
-            counties.size() == 1
-            counties[0].id() == realCounty.id()
-            counties.every { it.level() == 2 }
-            !counties.any { it.id() == independentCity.id() }
+            counties.content.size() == 1
+            counties.content[0].id() == realCounty.id()
+            counties.content.every { it.level() == 2 }
+            !counties.content.any { it.id() == independentCity.id() }
         }
     }
 
@@ -886,13 +898,13 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         track(sharedCity)
 
         when: "querying cities in Alpha County and Beta County"
-        List<AdministrativeRegion> alphaCities = regionService.getCities("MC", "Alpha County")
-        List<AdministrativeRegion> betaCities = regionService.getCities("MC", "Beta County")
+        Page<RegionSummary> alphaCities = regionService.getCities("MC", "Alpha County", Pageable.from(0, 100))
+        Page<RegionSummary> betaCities = regionService.getCities("MC", "Beta County", Pageable.from(0, 100))
 
         then: "Splitville City is returned for both counties"
         verifyAll {
-            alphaCities.any { it.id() == sharedCity.id() }
-            betaCities.any { it.id() == sharedCity.id() }
+            alphaCities.content.any { it.id() == sharedCity.id() }
+            betaCities.content.any { it.id() == sharedCity.id() }
         }
     }
 
@@ -980,7 +992,7 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
 
     def "HIERARCHY | should find a state by single-letter prefix"() {
         when: "finding a state using a single-letter query"
-        Optional<AdministrativeRegion> bySingleChar = regionService.findState("C")
+        Optional<RegionSummary> bySingleChar = regionService.findState("C")
 
         then: "a matching state is returned"
         bySingleChar.isPresent()
@@ -1006,10 +1018,78 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         track(cityInSpaced)
 
         when: "querying cities with a blank state and a normalized county prefix"
-        List<AdministrativeRegion> cities = regionService.getCities("   ", "Spaced")
+        Page<RegionSummary> cities = regionService.getCities("   ", "Spaced", Pageable.from(0, 100))
 
         then: "the city inside the matching county is returned"
-        cities.any { it.id() == cityInSpaced.id() }
+        cities.content.any { it.id() == cityInSpaced.id() }
+    }
+
+    @Unroll
+    def "HIERARCHY | ranks #scenario county match first"() {
+        given: "a state with exact, stripped-Region, and prefix counties and one city inside each"
+        AdministrativeRegion state = createRegionWithMetadata("Priority State", 1, "QY", "America/New_York", -79.0, 35.0, -76.0, 38.0)
+        Polygon polyA = spatialMappingService.toPolygon([
+                new Coordinates(-78.8, 36.0), new Coordinates(-78.4, 36.0),
+                new Coordinates(-78.4, 36.4), new Coordinates(-78.8, 36.4), new Coordinates(-78.8, 36.0)
+        ])
+        Polygon polyB = spatialMappingService.toPolygon([
+                new Coordinates(-78.2, 36.0), new Coordinates(-77.8, 36.0),
+                new Coordinates(-77.8, 36.4), new Coordinates(-78.2, 36.4), new Coordinates(-78.2, 36.0)
+        ])
+        Polygon polyC = spatialMappingService.toPolygon([
+                new Coordinates(-77.6, 36.0), new Coordinates(-77.2, 36.0),
+                new Coordinates(-77.2, 36.4), new Coordinates(-77.6, 36.4), new Coordinates(-77.6, 36.0)
+        ])
+        Polygon polyD = spatialMappingService.toPolygon([
+                new Coordinates(-77.0, 36.0), new Coordinates(-76.6, 36.0),
+                new Coordinates(-76.6, 36.4), new Coordinates(-77.0, 36.4), new Coordinates(-77.0, 36.0)
+        ])
+        Polygon polyE = spatialMappingService.toPolygon([
+                new Coordinates(-76.5, 36.0), new Coordinates(-76.1, 36.0),
+                new Coordinates(-76.1, 36.4), new Coordinates(-76.5, 36.4), new Coordinates(-76.5, 36.0)
+        ])
+        def adaExtended = track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada Extended", state.id(), polyA, 2, "US", "QY", "America/New_York", "97001"
+        )))
+        def adaRegion = track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada Region", state.id(), polyB, 2, "US", "QY", "America/New_York", "97002"
+        )))
+        def adaExact = track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada", state.id(), polyC, 2, "US", "QY", "America/New_York", "97003"
+        )))
+        def betaExtended = track(regionRepository.save(new AdministrativeRegion(
+                null, "Beta Extended", state.id(), polyD, 2, "US", "QY", "America/New_York", "97004"
+        )))
+        def betaRegion = track(regionRepository.save(new AdministrativeRegion(
+                null, "Beta Region", state.id(), polyE, 2, "US", "QY", "America/New_York", "97005"
+        )))
+        track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada Prefix Town", adaExtended.id(), polyA, 3, "US", "QY", "America/New_York", "9750001"
+        )))
+        track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada Stripped Town", adaRegion.id(), polyB, 3, "US", "QY", "America/New_York", "9750002"
+        )))
+        track(regionRepository.save(new AdministrativeRegion(
+                null, "Ada Exact Town", adaExact.id(), polyC, 3, "US", "QY", "America/New_York", "9750003"
+        )))
+        track(regionRepository.save(new AdministrativeRegion(
+                null, "Beta Prefix Town", betaExtended.id(), polyD, 3, "US", "QY", "America/New_York", "9750004"
+        )))
+        track(regionRepository.save(new AdministrativeRegion(
+                null, "Beta Stripped Town", betaRegion.id(), polyE, 3, "US", "QY", "America/New_York", "9750005"
+        )))
+
+        when: "querying cities by county term"
+        Page<RegionSummary> cities = regionService.getCities("QY", queryTerm, Pageable.from(0, 20))
+
+        then: "the expected ranked county's city is returned"
+        cities.content*.name() == [expectedCityName]
+
+        where:
+        scenario                   | queryTerm | expectedCityName
+        "exact over stripped"      | "Ada"     | "Ada Exact Town"
+        "stripped over prefix"     | "Beta"    | "Beta Stripped Town"
+        "prefix match"             | "Ada Ext" | "Ada Prefix Town"
     }
 
     def "UNIT | should return 404 when deleteAdministrativeRegion removes zero rows"() {
@@ -1103,50 +1183,56 @@ class AdministrativeRegionServiceSpec extends BaseControllerSpec {
         }
     }
 
-    def "UNIT | should skip counties with null names in getCities"() {
-        given: "a level-2 region with a null name"
+    def "UNIT | should return empty page when getCities finds no matching county"() {
+        given: "a repository returning no matching county ID"
         AdministrativeRegionRepository mockRegionRepo = Mock(AdministrativeRegionRepository)
         DefaultAdministrativeRegionService unitService = buildUnitService(mockRegionRepo, Mock(UserRepository), Mock(ObjectMapper))
-        mockRegionRepo.findByLevelOrderByNameAsc(2) >> [
-                new AdministrativeRegion(UUID.randomUUID(), null, null, null, 2, "US", "CO", null, null)
-        ]
+        mockRegionRepo.findMatchingCountyIdAnyState("Denver", "Denver%") >> Optional.empty()
 
         when: "querying cities by county name"
-        List<AdministrativeRegion> cities = unitService.getCities(null, "Denver")
+        Page<RegionSummary> cities = unitService.getCities(null, "Denver", Pageable.from(0, 20))
 
-        then: "null county names are skipped and an empty list is returned"
-        cities.isEmpty()
+        then: "an empty page is returned"
+        verifyAll {
+            cities.content.isEmpty()
+            cities.totalSize == 0L
+        }
     }
 
-    def "UNIT | should return empty list when getCities receives blank filters"() {
+    def "UNIT | should return empty page when getCities receives blank filters"() {
         given: "no level-3 cities in the repository"
         AdministrativeRegionRepository mockRegionRepo = Mock(AdministrativeRegionRepository)
         DefaultAdministrativeRegionService unitService = buildUnitService(mockRegionRepo, Mock(UserRepository), Mock(ObjectMapper))
-        mockRegionRepo.findByLevelOrderByNameAsc(3) >> []
+        Pageable expected = Pageable.from(0, 20)
+        mockRegionRepo.findSummariesByLevel(3, expected) >> Page.of([], expected, 0L)
 
         when: "querying cities with blank state and county filters"
-        List<AdministrativeRegion> cities = unitService.getCities("   ", "   ")
+        Page<RegionSummary> cities = unitService.getCities("   ", "   ", null)
 
-        then: "an empty list is returned"
-        cities.isEmpty()
+        then: "an empty page is returned"
+        verifyAll {
+            cities.content.isEmpty()
+            cities.totalSize == 0L
+        }
     }
 
     @Unroll
-    def "UNIT | should find state using fallback scan by #lookupType"() {
-        given: "a direct code lookup miss and a level-1 state list containing null and matching names"
+    def "UNIT | should find state using term query fallback by #lookupType"() {
+        given: "a direct code lookup miss and a term query match"
         AdministrativeRegionRepository mockRegionRepo = Mock(AdministrativeRegionRepository)
         DefaultAdministrativeRegionService unitService = buildUnitService(mockRegionRepo, Mock(UserRepository), Mock(ObjectMapper))
-        mockRegionRepo.findFirstByLevelAndStateCodeIgnoreCase(1, query) >> Optional.empty()
-        mockRegionRepo.findByLevelOrderByNameAsc(1) >> [
-                new AdministrativeRegion(UUID.randomUUID(), null, null, null, 1, "US", null, null, null),
-                new AdministrativeRegion(UUID.randomUUID(), "Fallback State", null, null, 1, "US", "ZZ", null, null)
-        ]
+        RegionSummary match = new RegionSummary(UUID.randomUUID(), "Fallback State", null, 1, "US", "ZZ", null, null)
+        mockRegionRepo.findFirstSummaryByLevelAndStateCode(1, query) >> Optional.empty()
+        mockRegionRepo.findStateByTerm(query, "${query}%") >> Optional.of(match)
 
         when: "finding the state"
-        Optional<AdministrativeRegion> result = unitService.findState(query)
+        Optional<RegionSummary> result = unitService.findState(query)
 
         then: "the matching state is found"
-        result.isPresent()
+        verifyAll {
+            result.isPresent()
+            result.get() == match
+        }
 
         where:
         lookupType   | query

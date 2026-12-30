@@ -630,35 +630,114 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         "lon -Infinity"       | 39.7        | "-Infinity"
     }
 
-    def "HIERARCHY | GET states, state lookup, counties, and cities return expected regions"() {
+    def "HIERARCHY | GET states, state lookup, counties, and cities return RegionSummary without geom"() {
         when: "fetching states, CO state, CO counties, and Denver cities"
         def statesResp = client.exchange(
                 asStandardUser(HttpRequest.GET("/administrative-regions/states")),
-                Argument.listOf(AdministrativeRegion)
+                Map
         )
         def coResp = client.exchange(
                 asStandardUser(HttpRequest.GET("/administrative-regions/states/CO")),
-                AdministrativeRegion
+                Map
         )
         def countiesResp = client.exchange(
                 asStandardUser(HttpRequest.GET("/administrative-regions/counties?state=CO")),
-                Argument.listOf(AdministrativeRegion)
+                Map
         )
         def citiesResp = client.exchange(
                 asStandardUser(HttpRequest.GET("/administrative-regions/cities?state=CO&county=Denver")),
-                Argument.listOf(AdministrativeRegion)
+                Map
         )
 
-        then: "all hierarchy endpoints return 200 OK with expected results"
+        then: "all hierarchy endpoints return 200 OK with expected summaries and no geom field"
+        Map statesPage = statesResp.body()
+        Map coBody = coResp.body()
+        Map countiesPage = countiesResp.body()
+        Map citiesPage = citiesResp.body()
         verifyAll {
             statesResp.status == HttpStatus.OK
-            statesResp.body().any { it.stateCode() == "CO" }
+            (statesPage.content as List<Map>).any { it.stateCode == "CO" }
+            (statesPage.content as List<Map>).every { !it.containsKey("geom") }
+            statesPage.totalSize >= 1L
             coResp.status == HttpStatus.OK
-            coResp.body().stateCode() == "CO"
+            coBody.stateCode == "CO"
+            !coBody.containsKey("geom")
             countiesResp.status == HttpStatus.OK
-            countiesResp.body().any { it.name().contains("Denver County") }
+            (countiesPage.content as List<Map>).any { it.name.toString().contains("Denver County") }
+            (countiesPage.content as List<Map>).every { !it.containsKey("geom") }
+            countiesPage.totalSize >= 1L
             citiesResp.status == HttpStatus.OK
-            citiesResp.body().any { it.name().contains("Denver") }
+            (citiesPage.content as List<Map>).any { it.name.toString().contains("Denver") }
+            (citiesPage.content as List<Map>).every { !it.containsKey("geom") }
+            citiesPage.totalSize >= 1L
+        }
+    }
+
+    @Unroll
+    def "HIERARCHY | returns paged #label summaries without geometry"() {
+        given: "multiple level-1 states, level-2 counties, and level-3 cities in a test state"
+        def stateA = dataBuilder.region().withName("Alpha Paging State").persist()
+        regionRepositoryUpdate(stateA.id(), 1, "QX")
+        def stateB = dataBuilder.region().withName("Beta Paging State").persist()
+        regionRepositoryUpdate(stateB.id(), 1, "QY")
+        def county1 = dataBuilder.region().withName("Alpha Paging County").withParent(stateA).persist()
+        regionRepositoryUpdate(county1.id(), 2, "QX")
+        def county2 = dataBuilder.region().withName("Beta Paging County").withParent(stateA).persist()
+        regionRepositoryUpdate(county2.id(), 2, "QX")
+        def city1 = dataBuilder.region().withName("Alpha Paging City").withParent(county1).persist()
+        regionRepositoryUpdate(city1.id(), 3, "QX")
+        def city2 = dataBuilder.region().withName("Beta Paging City").withParent(county1).persist()
+        regionRepositoryUpdate(city2.id(), 3, "QX")
+
+        when: "requesting page 0 and page 1 with size=1"
+        Map page0 = client.exchange(asStandardUser(HttpRequest.GET("${basePath}page=0&size=1")), Map).body()
+        Map page1 = client.exchange(asStandardUser(HttpRequest.GET("${basePath}page=1&size=1")), Map).body()
+
+        then: "pages have size 1, distinct items, totalSize >= 2, and no geom"
+        List<Map> content0 = page0.content as List<Map>
+        List<Map> content1 = page1.content as List<Map>
+        verifyAll {
+            content0.size() == 1
+            content1.size() == 1
+            content0[0].id != content1[0].id
+            page0.pageable.size == 1
+            page0.pageable.number == 0
+            page1.pageable.number == 1
+            (page0.totalSize as long) >= 2L
+            !content0[0].containsKey("geom")
+            !content1[0].containsKey("geom")
+        }
+
+        where:
+        label      | basePath
+        "states"   | "/administrative-regions/states?"
+        "counties" | "/administrative-regions/counties?state=QX&"
+        "cities"   | "/administrative-regions/cities?state=QX&"
+    }
+
+    def "HIERARCHY | GET /administrative-regions/cities returns empty page for unknown state even when county exists"() {
+        when: "querying an unknown state with a valid county name"
+        def response = client.exchange(
+                asStandardUser(HttpRequest.GET("/administrative-regions/cities?state=ZZ&county=Denver")),
+                Map
+        )
+
+        then: "200 OK is returned with an empty page"
+        Map body = response.body()
+        verifyAll {
+            response.status == HttpStatus.OK
+            (body.content as List).isEmpty()
+            body.totalSize == 0L
+        }
+    }
+
+    private void regionRepositoryUpdate(UUID id, int level, String stateCode) {
+        try (def conn = rawDataSource.connection;
+             def stmt = conn.prepareStatement("UPDATE administrative_regions SET level = ?, state_code = ?, country_code = 'US', geoid = NULL WHERE id = ?")) {
+            stmt.setInt(1, level)
+            stmt.setString(2, stateCode)
+            stmt.setObject(3, id)
+            stmt.executeUpdate()
         }
     }
 

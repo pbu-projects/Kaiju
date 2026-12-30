@@ -4,6 +4,8 @@ import io.micronaut.data.exceptions.DataAccessException;
 import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.serde.ObjectMapper;
@@ -12,8 +14,10 @@ import jakarta.inject.Singleton;
 import lol.pbu.kaiju.audit.AuditService;
 import lol.pbu.kaiju.audit.RegionAuditAction;
 import lol.pbu.kaiju.security.AuthorizationService;
+import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.SpatialMappingService;
 import lol.pbu.kaiju.shared.SqlErrors;
+import lol.pbu.kaiju.shared.Text;
 import lol.pbu.kaiju.user.User;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -366,65 +370,89 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public List<AdministrativeRegion> getStates() {
-        return regionRepository.findByLevelOrderByNameAsc(1);
+    public Page<RegionSummary> getStates(@Nullable Pageable pageable) {
+        return regionRepository.findSummariesByLevel(1, PageRequests.normalizePageable(pageable));
     }
 
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public Optional<AdministrativeRegion> findState(@Nullable String state) {
+    public Optional<RegionSummary> findState(@Nullable String state) {
         if (state == null || state.isBlank()) {
             return Optional.empty();
         }
         String term = state.trim();
         String code = term.length() == 2 ? term : STATE_NAME_TO_CODE.get(term.toLowerCase(Locale.ROOT));
         if (code != null) {
-            Optional<AdministrativeRegion> byCode = regionRepository.findFirstByLevelAndStateCodeIgnoreCase(1, code);
+            Optional<RegionSummary> byCode = regionRepository.findFirstSummaryByLevelAndStateCode(1, code);
             if (byCode.isPresent()) {
                 return byCode;
             }
         }
-        return getStates().stream()
-                .filter(r -> term.equalsIgnoreCase(r.stateCode())
-                        || term.equalsIgnoreCase(r.name())
-                        || (r.name() != null && r.name().toLowerCase(Locale.ROOT).startsWith(term.toLowerCase(Locale.ROOT))))
-                .findFirst();
+        return regionRepository.findStateByTerm(term, prefixPattern(term));
     }
 
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public List<AdministrativeRegion> getCounties(@Nullable String state) {
+    public Page<RegionSummary> getCounties(@Nullable String state, @Nullable Pageable pageable) {
+        Pageable normalized = PageRequests.normalizePageable(pageable);
         if (state == null || state.isBlank()) {
-            return regionRepository.findByLevelOrderByNameAsc(2);
+            return regionRepository.findSummariesByLevel(2, normalized);
         }
         return findState(state)
-                .map(s -> regionRepository.findByLevelAndParentRegionIdOrderByNameAsc(2, s.id()))
-                .orElseGet(List::of);
+                .map(s -> regionRepository.findSummariesByLevelAndParentRegionId(2, s.id(), normalized))
+                .orElseGet(() -> emptySummaryPage(normalized));
     }
 
     @Override
     @Transactional(readOnly = true)
     @NonNull
-    public List<AdministrativeRegion> getCities(@Nullable String state, @Nullable String county) {
+    public Page<RegionSummary> getCities(
+            @Nullable String state,
+            @Nullable String county,
+            @Nullable Pageable pageable
+    ) {
+        Pageable normalized = PageRequests.normalizePageable(pageable);
         if (county != null && !county.isBlank()) {
-            String trimmedCounty = county.trim();
-            List<AdministrativeRegion> candidateCounties = (state != null && !state.isBlank())
-                    ? getCounties(state)
-                    : regionRepository.findByLevelOrderByNameAsc(2);
-
-            return candidateCounties.stream()
-                    .filter(c -> matchesCounty(c, trimmedCounty))
-                    .findFirst()
-                    .map(c -> regionRepository.findCitiesInCounty(c.id()))
-                    .orElseGet(List::of);
+            return getCitiesInCounty(state, county.trim(), normalized);
         }
         if (state != null && !state.isBlank()) {
-            String stateCode = findState(state).map(AdministrativeRegion::stateCode).orElse(state.trim());
-            return regionRepository.findByLevelAndStateCodeIgnoreCaseOrderByNameAsc(3, stateCode);
+            String stateCode = findState(state)
+                    .map(RegionSummary::stateCode)
+                    .orElse(state.trim());
+            return regionRepository.findSummariesByLevelAndStateCode(3, stateCode, normalized);
         }
-        return regionRepository.findByLevelOrderByNameAsc(3);
+        return regionRepository.findSummariesByLevel(3, normalized);
+    }
+
+    private Page<RegionSummary> getCitiesInCounty(
+            @Nullable String state,
+            String trimmedCounty,
+            Pageable normalized
+    ) {
+        String prefix = prefixPattern(trimmedCounty);
+        Optional<UUID> countyId;
+        if (state != null && !state.isBlank()) {
+            Optional<RegionSummary> resolvedState = findState(state);
+            if (resolvedState.isEmpty()) {
+                return emptySummaryPage(normalized);
+            }
+            countyId = regionRepository.findMatchingCountyIdInState(resolvedState.get().id(), trimmedCounty, prefix);
+        } else {
+            countyId = regionRepository.findMatchingCountyIdAnyState(trimmedCounty, prefix);
+        }
+        return countyId
+                .map(id -> regionRepository.findCitySummariesInCounty(id, normalized))
+                .orElseGet(() -> emptySummaryPage(normalized));
+    }
+
+    private static String prefixPattern(String term) {
+        return Text.escapeSqlLike(term) + "%";
+    }
+
+    private static Page<RegionSummary> emptySummaryPage(Pageable pageable) {
+        return Page.of(List.of(), pageable, 0L);
     }
 
     @Override
@@ -608,22 +636,6 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             return parent.level() + 1;
         }
         return 2;
-    }
-
-    private boolean matchesCounty(AdministrativeRegion candidate, String queryCounty) {
-        if (candidate.name() == null) {
-            return false;
-        }
-        String candName = candidate.name();
-        if (candName.equalsIgnoreCase(queryCounty)) {
-            return true;
-        }
-        String normalizedCand = normalizeCountyName(candName);
-        if (normalizedCand != null && normalizedCand.equalsIgnoreCase(queryCounty)) {
-            return true;
-        }
-        return candName.toLowerCase(Locale.ROOT).startsWith(queryCounty.toLowerCase(Locale.ROOT))
-                || (normalizedCand != null && normalizedCand.toLowerCase(Locale.ROOT).startsWith(queryCounty.toLowerCase(Locale.ROOT)));
     }
 
     private User resolveActor(UUID actorUserId) {

@@ -367,14 +367,8 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
     @Query("DELETE FROM project_locations WHERE project_id = :projectId")
     void deleteProjectLocations(@NonNull UUID projectId);
 
-    @Query("INSERT INTO project_locations (project_id, location_id) VALUES (:projectId, :locationId) ON CONFLICT DO NOTHING")
-    void addProjectLocation(@NonNull UUID projectId, @NonNull UUID locationId);
-
     @Query("DELETE FROM project_boundaries WHERE project_id = :projectId")
     void deleteProjectBoundaries(@NonNull UUID projectId);
-
-    @Query("INSERT INTO project_boundaries (project_id, boundary_id) VALUES (:projectId, :boundaryId) ON CONFLICT DO NOTHING")
-    void addProjectBoundary(@NonNull UUID projectId, @NonNull UUID boundaryId);
 
     @Query("""
             SELECT pl.project_id AS project_id, COUNT(DISTINCT pl.location_id) AS count

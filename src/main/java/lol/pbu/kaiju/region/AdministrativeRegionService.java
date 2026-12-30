@@ -2,6 +2,8 @@ package lol.pbu.kaiju.region;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -38,16 +40,16 @@ public interface AdministrativeRegionService {
     Optional<RegionCoordinateResolution> resolveCoordinates(double lat, double lon);
 
     @NonNull
-    List<AdministrativeRegion> getStates();
+    Page<RegionSummary> getStates(@Nullable Pageable pageable);
 
     @NonNull
-    Optional<AdministrativeRegion> findState(@Nullable String state);
+    Optional<RegionSummary> findState(@Nullable String state);
 
     @NonNull
-    List<AdministrativeRegion> getCounties(@Nullable String state);
+    Page<RegionSummary> getCounties(@Nullable String state, @Nullable Pageable pageable);
 
     @NonNull
-    List<AdministrativeRegion> getCities(@Nullable String state, @Nullable String county);
+    Page<RegionSummary> getCities(@Nullable String state, @Nullable String county, @Nullable Pageable pageable);
 
     @NonNull
     List<CoveringRegion> findCoveringRegions(double lat, double lon);

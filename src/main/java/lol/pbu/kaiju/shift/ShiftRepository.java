@@ -131,8 +131,5 @@ public interface ShiftRepository extends PageableRepository<Shift, UUID> {
     @Query("DELETE FROM shift_tags WHERE shift_id = :shiftId")
     void deleteShiftTags(@NonNull UUID shiftId);
 
-    @Query("INSERT INTO shift_tags (shift_id, tag_id) VALUES (:shiftId, :tagId) ON CONFLICT DO NOTHING")
-    void addShiftTag(@NonNull UUID shiftId, @NonNull UUID tagId);
-
     long removeById(@NonNull UUID id);
 }
