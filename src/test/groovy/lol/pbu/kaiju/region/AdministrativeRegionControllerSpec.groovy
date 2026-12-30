@@ -731,6 +731,34 @@ class AdministrativeRegionControllerSpec extends BaseControllerSpec {
         }
     }
 
+    @Unroll
+    def "HIERARCHY | rejects #scenario with 400 BAD_REQUEST on #endpoint"() {
+        when: "querying #endpoint with #scenario"
+        client.exchange(asStandardUser(HttpRequest.GET(path)), Map)
+
+        then: "400 BAD_REQUEST is returned"
+        def e = thrown(HttpClientResponseException)
+        e.status == HttpStatus.BAD_REQUEST
+
+        where:
+        endpoint                           | scenario                 | path
+        "/administrative-regions/states"   | "null byte in path"      | "/administrative-regions/states/CO%00"
+        "/administrative-regions/states"   | "only null byte"         | "/administrative-regions/states/%00"
+        "/administrative-regions/states"   | "state over 255"         | "/administrative-regions/states/${'A' * 256}"
+        "/administrative-regions/counties" | "null byte state"        | "/administrative-regions/counties?state=CO%00"
+        "/administrative-regions/counties" | "only null byte"         | "/administrative-regions/counties?state=%00"
+        "/administrative-regions/counties" | "spaced null byte"       | "/administrative-regions/counties?state=%20%00%20"
+        "/administrative-regions/counties" | "state over 255"         | "/administrative-regions/counties?state=${'A' * 256}"
+        "/administrative-regions/counties" | "blank state over 255"   | "/administrative-regions/counties?state=${'%20' * 256}"
+        "/administrative-regions/cities"   | "null byte state"        | "/administrative-regions/cities?state=CO%00"
+        "/administrative-regions/cities"   | "only null byte state"   | "/administrative-regions/cities?state=%00"
+        "/administrative-regions/cities"   | "state over 255"         | "/administrative-regions/cities?state=${'A' * 256}"
+        "/administrative-regions/cities"   | "null byte county"       | "/administrative-regions/cities?county=Denver%00"
+        "/administrative-regions/cities"   | "only null byte"         | "/administrative-regions/cities?county=%00"
+        "/administrative-regions/cities"   | "county over 255"        | "/administrative-regions/cities?county=${'A' * 256}"
+        "/administrative-regions/cities"   | "blank county over 255"  | "/administrative-regions/cities?county=${'%20' * 256}"
+    }
+
     private void regionRepositoryUpdate(UUID id, int level, String stateCode) {
         try (def conn = rawDataSource.connection;
              def stmt = conn.prepareStatement("UPDATE administrative_regions SET level = ?, state_code = ?, country_code = 'US', geoid = NULL WHERE id = ?")) {

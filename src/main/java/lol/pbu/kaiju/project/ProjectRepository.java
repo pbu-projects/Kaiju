@@ -198,7 +198,6 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
 
     @NonNull
     @Join("organization")
-    @Join(value = "managingRegion", type = LEFT_FETCH)
     @Join(value = "locations", type = LEFT_FETCH)
     @Join(value = "contributions", type = LEFT_FETCH)
     List<Project> findByIdIn(@NonNull Collection<UUID> ids);

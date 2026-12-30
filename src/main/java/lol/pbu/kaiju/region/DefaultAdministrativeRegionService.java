@@ -44,6 +44,9 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     private static final String REGION_USER_ALREADY_EXISTS = "User is already assigned to this administrative region";
     private static final String PARENT_NOT_FOUND = "Parent administrative region does not exist";
     private static final String INVALID_GEOMETRY = "Region geometry is topologically invalid";
+    private static final String STATE_FILTER_LABEL = "State";
+    private static final String COUNTY_FILTER_LABEL = "County";
+    private static final int MAX_REGION_FILTER_LENGTH = 255;
     private static final int MIN_SPECIALIST_LIMIT = 1;
     private static final int MAX_SPECIALIST_LIMIT = 50;
 
@@ -378,10 +381,14 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     @Transactional(readOnly = true)
     @NonNull
     public Optional<RegionSummary> findState(@Nullable String state) {
-        if (state == null || state.isBlank()) {
+        String term = normalizeRegionFilter(state, STATE_FILTER_LABEL);
+        if (term == null) {
             return Optional.empty();
         }
-        String term = state.trim();
+        return findNormalizedState(term);
+    }
+
+    private Optional<RegionSummary> findNormalizedState(String term) {
         String code = term.length() == 2 ? term : STATE_NAME_TO_CODE.get(term.toLowerCase(Locale.ROOT));
         if (code != null) {
             Optional<RegionSummary> byCode = regionRepository.findFirstSummaryByLevelAndStateCode(1, code);
@@ -397,10 +404,11 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     @NonNull
     public Page<RegionSummary> getCounties(@Nullable String state, @Nullable Pageable pageable) {
         Pageable normalized = PageRequests.normalizePageable(pageable);
-        if (state == null || state.isBlank()) {
+        String term = normalizeRegionFilter(state, STATE_FILTER_LABEL);
+        if (term == null) {
             return regionRepository.findSummariesByLevel(2, normalized);
         }
-        return findState(state)
+        return findNormalizedState(term)
                 .map(s -> regionRepository.findSummariesByLevelAndParentRegionId(2, s.id(), normalized))
                 .orElseGet(() -> emptySummaryPage(normalized));
     }
@@ -414,39 +422,57 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             @Nullable Pageable pageable
     ) {
         Pageable normalized = PageRequests.normalizePageable(pageable);
-        if (county != null && !county.isBlank()) {
-            return getCitiesInCounty(state, county.trim(), normalized);
+        String normalizedState = normalizeRegionFilter(state, STATE_FILTER_LABEL);
+        String normalizedCounty = normalizeRegionFilter(county, COUNTY_FILTER_LABEL);
+        if (normalizedCounty != null) {
+            return getCitiesInCounty(normalizedState, normalizedCounty, normalized);
         }
-        if (state != null && !state.isBlank()) {
-            String trimmedState = state.trim();
-            String resolvedCode = findState(state)
+        if (normalizedState != null) {
+            String resolvedCode = findNormalizedState(normalizedState)
                     .map(RegionSummary::stateCode)
                     .orElse(null);
-            String stateCode = resolvedCode != null && !resolvedCode.isBlank() ? resolvedCode : trimmedState;
+            String stateCode = resolvedCode != null && !resolvedCode.isBlank() ? resolvedCode : normalizedState;
             return regionRepository.findSummariesByLevelAndStateCode(3, stateCode, normalized);
         }
         return regionRepository.findSummariesByLevel(3, normalized);
     }
 
     private Page<RegionSummary> getCitiesInCounty(
-            @Nullable String state,
-            String trimmedCounty,
+            @Nullable String normalizedState,
+            String normalizedCounty,
             Pageable normalized
     ) {
-        String prefix = prefixPattern(trimmedCounty);
+        String prefix = prefixPattern(normalizedCounty);
         Optional<UUID> countyId;
-        if (state != null && !state.isBlank()) {
-            Optional<RegionSummary> resolvedState = findState(state);
+        if (normalizedState != null) {
+            Optional<RegionSummary> resolvedState = findNormalizedState(normalizedState);
             if (resolvedState.isEmpty()) {
                 return emptySummaryPage(normalized);
             }
-            countyId = regionRepository.findMatchingCountyIdInState(resolvedState.get().id(), trimmedCounty, prefix);
+            countyId = regionRepository.findMatchingCountyIdInState(resolvedState.get().id(), normalizedCounty, prefix);
         } else {
-            countyId = regionRepository.findMatchingCountyIdAnyState(trimmedCounty, prefix);
+            countyId = regionRepository.findMatchingCountyIdAnyState(normalizedCounty, prefix);
         }
         return countyId
                 .map(id -> regionRepository.findCitySummariesInCounty(id, normalized))
                 .orElseGet(() -> emptySummaryPage(normalized));
+    }
+
+    @Nullable
+    private static String normalizeRegionFilter(@Nullable String rawValue, String filterLabel) {
+        if (rawValue == null) {
+            return null;
+        }
+        if (rawValue.length() > MAX_REGION_FILTER_LENGTH) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    filterLabel + " filter must be at most " + MAX_REGION_FILTER_LENGTH + " characters"
+            );
+        }
+        if (rawValue.indexOf('\0') >= 0) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, filterLabel + " filter contains invalid characters");
+        }
+        return Text.normalize(rawValue);
     }
 
     private static String prefixPattern(String term) {
