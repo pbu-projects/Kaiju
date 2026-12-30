@@ -25,6 +25,7 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
     private static final String IDX_ORG_NAME_LOWER_TRIM = "idx_organizations_name_lower_trim"
     private static final String IDX_ORG_NAME_TRGM = "idx_organizations_name_trgm"
     private static final String IDX_ORG_LOCATIONS = "idx_organization_locations_location_org"
+    private static final String IDX_ORG_REGIONS = "idx_organization_regions_region_org"
     private static final String MODE_EXACT = "exact"
     private static final String STATE_PUBLIC_PARTNER = "public_verified_partner"
     private static final String SALVATION_TERM = "Salvation"
@@ -902,12 +903,13 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
         -104.9     | 90.5
     }
 
-    def "QUERY PLANS | organization name and location searches use expected indexes and typo match threshold"() {
-        given: "seeded organization and location rows inside a rolled-back transaction"
+    def "QUERY PLANS | organization name, location, and region searches use expected indexes and typo match threshold"() {
+        given: "seeded organization, location, and region rows inside a rolled-back transaction"
         Query exactMeta = OrganizationRepository.getMethod("searchByNameExact", String, Pageable).getAnnotation(Query)
         Query rankedMeta = OrganizationRepository.getMethod("searchByNameRanked", String, String, String, String, Pageable).getAnnotation(Query)
         Query fuzzyMeta = OrganizationRepository.getMethod("searchByNameFuzzy", String, String, Pageable).getAnnotation(Query)
         Query locationMeta = OrganizationRepository.getMethod("searchByLocation", Point, double, Pageable).getAnnotation(Query)
+        Query regionMeta = OrganizationRepository.getMethod("searchByRegion", UUID, Pageable).getAnnotation(Query)
 
         double similarityThreshold = 1.0d
         String exactPlan = ""
@@ -918,13 +920,15 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
         String fuzzyCountPlan = ""
         String locationPlan = ""
         String locationCountPlan = ""
+        String regionPlan = ""
+        String regionCountPlan = ""
 
         when: "running EXPLAIN with seqscan disabled after ANALYZE"
         rawDataSource.connection.withCloseable { Connection conn ->
             boolean prevAutoCommit = conn.autoCommit
             conn.autoCommit = false
             try {
-                seedOrganizationPlanFixtures(conn)
+                UUID regionId = seedOrganizationPlanFixtures(conn)
                 similarityThreshold = prepareOrganizationPlanSession(conn)
 
                 Map exactBindings = [searchTerm: "The Salvation Army Plan Org"]
@@ -947,6 +951,9 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
                 ]
                 locationPlan = explainNamedQuery(conn, locationMeta.value(), locationBindings)
                 locationCountPlan = explainNamedQuery(conn, locationMeta.countQuery(), locationBindings)
+                Map regionBindings = [regionId: regionId]
+                regionPlan = explainNamedQuery(conn, regionMeta.value(), regionBindings)
+                regionCountPlan = explainNamedQuery(conn, regionMeta.countQuery(), regionBindings)
             } finally {
                 conn.rollback()
                 conn.autoCommit = prevAutoCommit
@@ -966,27 +973,43 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
             locationPlan.contains(IDX_ORG_LOCATIONS)
             locationCountPlan.contains(IDX_LOCATIONS_GEOM)
             locationCountPlan.contains(IDX_ORG_LOCATIONS)
+            regionPlan.contains(IDX_ORG_REGIONS)
+            regionCountPlan.contains(IDX_ORG_REGIONS)
         }
     }
 
-    private static void seedOrganizationPlanFixtures(Connection conn) {
+    private static UUID seedOrganizationPlanFixtures(Connection conn) {
+        UUID targetRegionId = UUID.randomUUID()
+        UUID otherRegionId = UUID.randomUUID()
         List<Map> pairs = [[
-                orgId : UUID.randomUUID(),
-                locId : UUID.randomUUID(),
-                name  : "The Salvation Army Plan Org",
-                loc   : "Plan Loc",
-                wkt   : "POINT(-104.9903 39.7392)"
+                orgId   : UUID.randomUUID(),
+                locId   : UUID.randomUUID(),
+                regionId: targetRegionId,
+                name    : "The Salvation Army Plan Org",
+                loc     : "Plan Loc",
+                wkt     : "POINT(-104.9903 39.7392)"
         ]]
         (1..60).each { i ->
             pairs.add([
-                    orgId: UUID.randomUUID(),
-                    locId: UUID.randomUUID(),
-                    name : "Remote Plan Org ${i}",
-                    loc  : "Remote Plan Loc ${i}",
-                    wkt  : "POINT(-80.0 ${25.0 + i * 0.1})"
+                    orgId   : UUID.randomUUID(),
+                    locId   : UUID.randomUUID(),
+                    regionId: otherRegionId,
+                    name    : "Remote Plan Org ${i}",
+                    loc     : "Remote Plan Loc ${i}",
+                    wkt     : "POINT(-80.0 ${25.0 + i * 0.1})"
             ])
         }
 
+        conn.prepareStatement(
+                "INSERT INTO administrative_regions (id, name, geom) VALUES (?, ?, ST_GeographyFromText('POLYGON((-105.2 39.6, -104.8 39.6, -104.8 39.9, -105.2 39.9, -105.2 39.6))'))"
+        ).withCloseable { stmt ->
+            [[id: targetRegionId, name: "Plan Target Region"], [id: otherRegionId, name: "Plan Other Region"]].each { reg ->
+                stmt.setObject(1, reg.id)
+                stmt.setString(2, reg.name as String)
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
         conn.prepareStatement(
                 "INSERT INTO locations (id, name, address_line, city, country_code, geom) VALUES (?, ?, '1 Main', 'Denver', 'US', ST_GeographyFromText(?))"
         ).withCloseable { stmt ->
@@ -1018,13 +1041,26 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
             }
             stmt.executeBatch()
         }
+        conn.prepareStatement(
+                "INSERT INTO organization_regions (organization_id, region_id) VALUES (?, ?)"
+        ).withCloseable { stmt ->
+            pairs.each { pair ->
+                stmt.setObject(1, pair.orgId)
+                stmt.setObject(2, pair.regionId)
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
+        return targetRegionId
     }
 
     private static double prepareOrganizationPlanSession(Connection conn) {
         conn.createStatement().withCloseable { stmt ->
             stmt.execute("ANALYZE organizations")
             stmt.execute("ANALYZE locations")
+            stmt.execute("ANALYZE administrative_regions")
             stmt.execute("ANALYZE organization_locations")
+            stmt.execute("ANALYZE organization_regions")
             stmt.execute("SET LOCAL enable_seqscan = off")
             stmt.executeQuery("SELECT current_setting('pg_trgm.similarity_threshold')::double precision").withCloseable { rs ->
                 rs.next()
