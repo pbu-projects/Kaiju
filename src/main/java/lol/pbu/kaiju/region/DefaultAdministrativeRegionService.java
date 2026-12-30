@@ -418,9 +418,11 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             return getCitiesInCounty(state, county.trim(), normalized);
         }
         if (state != null && !state.isBlank()) {
-            String stateCode = findState(state)
+            String trimmedState = state.trim();
+            String resolvedCode = findState(state)
                     .map(RegionSummary::stateCode)
-                    .orElse(state.trim());
+                    .orElse(null);
+            String stateCode = resolvedCode != null && !resolvedCode.isBlank() ? resolvedCode : trimmedState;
             return regionRepository.findSummariesByLevelAndStateCode(3, stateCode, normalized);
         }
         return regionRepository.findSummariesByLevel(3, normalized);
