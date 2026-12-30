@@ -132,6 +132,9 @@ public class DefaultAuditService implements AuditService {
             @NonNull RegionAuditAction action,
             @Nullable String metadata
     ) {
+        Objects.requireNonNull(regionId, "Audit region ID is required.");
+        Objects.requireNonNull(actor, "Audit actor is required.");
+        Objects.requireNonNull(action, "Audit action is required.");
         AdministrativeRegionAuditLog log = new AdministrativeRegionAuditLog(
                 null,
                 regionId,

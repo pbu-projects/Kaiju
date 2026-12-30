@@ -79,7 +79,7 @@ Three audit tables track changes so moderators and admins can see what happened 
 
 - **`project_audit_logs`**: Records `CREATED`, `APPROVED`, `REJECTED`, `EDITED`, and `ESCALATED` actions with an optional `reason` (kept for soft-deleted projects). Human actions require `actor_id`; automated `ESCALATED` actions leave `actor_id` as `NULL`.
 - **`organization_audit_logs`**: Records `previous_status`, `new_status`, and `reason` by `actor_id`.
-- **`administrative_region_audit_logs`**: Records `CREATE`, `UPDATE`, `DELETE`, and `BOUNDARY_INGEST` actions with `JSONB` metadata, and keeps rows even if the region is deleted.
+- **`administrative_region_audit_logs`**: Records `CREATE`, `UPDATE`, `DELETE`, and `BOUNDARY_INGEST` actions with `JSONB` metadata, and keeps rows even if the region is deleted. `CREATE`, `UPDATE`, and `DELETE` require `actor_id`, while automated `BOUNDARY_INGEST` syncs may leave `actor_id` as `NULL`.
 - **Reading**: [Event Sourcing & Audit Logs]
 
 ## Points vs. Map Shapes

@@ -33,9 +33,9 @@ import jakarta.annotation.Generated;
 @JsonPropertyOrder({
     AdministrativeRegionAuditLog.JSON_PROPERTY_ID,
     AdministrativeRegionAuditLog.JSON_PROPERTY_REGION_ID,
-    AdministrativeRegionAuditLog.JSON_PROPERTY_ACTOR,
     AdministrativeRegionAuditLog.JSON_PROPERTY_ACTION,
     AdministrativeRegionAuditLog.JSON_PROPERTY_CREATED_AT,
+    AdministrativeRegionAuditLog.JSON_PROPERTY_ACTOR,
     AdministrativeRegionAuditLog.JSON_PROPERTY_METADATA,
 })
 @Serdeable
@@ -44,9 +44,9 @@ public class AdministrativeRegionAuditLog {
 
     public static final String JSON_PROPERTY_ID = "id";
     public static final String JSON_PROPERTY_REGION_ID = "regionId";
-    public static final String JSON_PROPERTY_ACTOR = "actor";
     public static final String JSON_PROPERTY_ACTION = "action";
     public static final String JSON_PROPERTY_CREATED_AT = "createdAt";
+    public static final String JSON_PROPERTY_ACTOR = "actor";
     public static final String JSON_PROPERTY_METADATA = "metadata";
 
     @NotNull
@@ -58,17 +58,18 @@ public class AdministrativeRegionAuditLog {
     private UUID regionId;
 
     @NotNull
-    @Valid
-    @JsonProperty(JSON_PROPERTY_ACTOR)
-    private User actor;
-
-    @NotNull
     @JsonProperty(JSON_PROPERTY_ACTION)
     private RegionAuditAction action;
 
     @NotNull
     @JsonProperty(JSON_PROPERTY_CREATED_AT)
     private ZonedDateTime createdAt;
+
+    @Nullable
+    @Valid
+    @JsonProperty(JSON_PROPERTY_ACTOR)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private User actor;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_METADATA)
@@ -78,10 +79,9 @@ public class AdministrativeRegionAuditLog {
     public AdministrativeRegionAuditLog() {
     }
 
-    public AdministrativeRegionAuditLog(UUID id, UUID regionId, User actor, RegionAuditAction action, ZonedDateTime createdAt) {
+    public AdministrativeRegionAuditLog(UUID id, UUID regionId, RegionAuditAction action, ZonedDateTime createdAt) {
         this.id = id;
         this.regionId = regionId;
-        this.actor = actor;
         this.action = action;
         this.createdAt = createdAt;
     }
@@ -139,32 +139,6 @@ public class AdministrativeRegionAuditLog {
     }
 
     /**
-     * @return the actor property value
-     */
-    public User getActor() {
-        return actor;
-    }
-
-    /**
-     * Set the actor property value
-     *
-     * @param actor property value to set
-     */
-    public void setActor(User actor) {
-        this.actor = actor;
-    }
-
-    /**
-     * Set actor in a chainable fashion.
-     *
-     * @return The same instance of AdministrativeRegionAuditLog for chaining.
-     */
-    public AdministrativeRegionAuditLog actor(User actor) {
-        this.actor = actor;
-        return this;
-    }
-
-    /**
      * @return the action property value
      */
     public RegionAuditAction getAction() {
@@ -217,6 +191,32 @@ public class AdministrativeRegionAuditLog {
     }
 
     /**
+     * @return the actor property value
+     */
+    public User getActor() {
+        return actor;
+    }
+
+    /**
+     * Set the actor property value
+     *
+     * @param actor property value to set
+     */
+    public void setActor(User actor) {
+        this.actor = actor;
+    }
+
+    /**
+     * Set actor in a chainable fashion.
+     *
+     * @return The same instance of AdministrativeRegionAuditLog for chaining.
+     */
+    public AdministrativeRegionAuditLog actor(User actor) {
+        this.actor = actor;
+        return this;
+    }
+
+    /**
      * @return the metadata property value
      */
     public String getMetadata() {
@@ -253,15 +253,15 @@ public class AdministrativeRegionAuditLog {
         var administrativeRegionAuditLog = (AdministrativeRegionAuditLog) o;
         return Objects.equals(this.id, administrativeRegionAuditLog.id)
             && Objects.equals(this.regionId, administrativeRegionAuditLog.regionId)
-            && Objects.equals(this.actor, administrativeRegionAuditLog.actor)
             && Objects.equals(this.action, administrativeRegionAuditLog.action)
             && Objects.equals(this.createdAt, administrativeRegionAuditLog.createdAt)
+            && Objects.equals(this.actor, administrativeRegionAuditLog.actor)
             && Objects.equals(this.metadata, administrativeRegionAuditLog.metadata);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, regionId, actor, action, createdAt, metadata);
+        return Objects.hash(id, regionId, action, createdAt, actor, metadata);
     }
 
     @Override
@@ -269,9 +269,9 @@ public class AdministrativeRegionAuditLog {
         return "AdministrativeRegionAuditLog("
             + "id: " + getId() + ", "
             + "regionId: " + getRegionId() + ", "
-            + "actor: " + getActor() + ", "
             + "action: " + getAction() + ", "
             + "createdAt: " + getCreatedAt() + ", "
+            + "actor: " + getActor() + ", "
             + "metadata: " + getMetadata()
             + ")";
     }

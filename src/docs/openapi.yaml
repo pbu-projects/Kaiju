@@ -3255,7 +3255,6 @@ components:
     AdministrativeRegionAuditLog:
       required:
       - action
-      - actor
       - createdAt
       - id
       - regionId
@@ -3269,7 +3268,9 @@ components:
           format: uuid
           x-not-null-message: Audit log region ID is required.
         actor:
-          $ref: "#/components/schemas/User"
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/User"
         action:
           $ref: "#/components/schemas/RegionAuditAction"
         metadata:

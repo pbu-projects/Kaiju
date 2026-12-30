@@ -1,12 +1,16 @@
 package lol.pbu.kaiju.region
 
 import io.micronaut.data.jdbc.runtime.JdbcOperations
+import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
-import io.micronaut.json.tree.JsonNode
 import io.micronaut.serde.ObjectMapper
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AdministrativeRegionAuditLog
+import lol.pbu.kaiju.audit.AdministrativeRegionAuditLogRepository
+import lol.pbu.kaiju.audit.RegionAuditAction
 import lol.pbu.kaiju.location.LocationRepository
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
@@ -42,6 +46,33 @@ class UsBoundarySyncServiceSpec extends Specification {
 
     @Inject
     AdministrativeRegionService administrativeRegionService
+
+    @Inject
+    AdministrativeRegionAuditLogRepository auditLogRepository
+
+    private static final String DELAWARE_STATE_FEATURE = '''{
+        "type": "Feature",
+        "properties": { "GEOID": "10", "NAME": "Delaware", "STATE": "10" },
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[-75.7, 38.5], [-75.1, 38.55], [-75.05, 39.2], [-75.4, 39.82], [-75.75, 39.65], [-75.7, 38.5]]]
+        }
+    }'''
+
+    private static final String HAWAII_STATE_FEATURE = '''{
+        "type": "Feature",
+        "properties": { "GEOID": "15", "NAME": "Hawaii", "STATE": "15" },
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[-158.3, 21.2], [-157.6, 21.22], [-157.65, 21.7], [-158.1, 21.74], [-158.32, 21.5], [-158.3, 21.2]]]
+        }
+    }'''
+
+    private static final String HAWAII_STATE_PAYLOAD = featureCollection(HAWAII_STATE_FEATURE)
+
+    private static String featureCollection(String... features) {
+        return """{"type": "FeatureCollection", "features": [${features.join(", ")}]}"""
+    }
 
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326)
 
@@ -235,32 +266,11 @@ class UsBoundarySyncServiceSpec extends Specification {
                 "POLYGON((-75.7 38.5, -75.1 38.55, -75.05 39.2, -75.4 39.82, -75.75 39.65, -75.7 38.5))"
         )
         trackGeoids("10", "15")
-        String payload = '''{
+        String payload = """{
             "type": "FeatureCollection",
             "exceededTransferLimit": false,
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": { "GEOID": "10", "NAME": "Delaware", "STATE": "10" },
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [[
-                            [-75.7, 38.5], [-75.1, 38.55], [-75.05, 39.2], [-75.4, 39.82], [-75.75, 39.65], [-75.7, 38.5]
-                        ]]
-                    }
-                },
-                {
-                    "type": "Feature",
-                    "properties": { "GEOID": "15", "NAME": "Hawaii", "STATE": "15" },
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [[
-                            [-158.3, 21.2], [-157.6, 21.22], [-157.65, 21.7], [-158.1, 21.74], [-158.32, 21.5], [-158.3, 21.2]
-                        ]]
-                    }
-                }
-            ]
-        }'''
+            "features": [${DELAWARE_STATE_FEATURE}, ${HAWAII_STATE_FEATURE}]
+        }"""
         StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
             new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(payload.getBytes(StandardCharsets.UTF_8)))
         })
@@ -270,6 +280,12 @@ class UsBoundarySyncServiceSpec extends Specification {
         UsSyncResult result = syncService.syncStates(null)
 
         then: "Delaware is updated while preserving its seed name, and Hawaii is created"
+        UUID delawareId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '10'")
+        List<AdministrativeRegionAuditLog> delawareLogs = auditLogRepository.findByRegionId(
+                delawareId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.desc("createdAt")))
+        ).content
+        Map delawareMeta = delawareLogs.isEmpty() ? [:] : objectMapper.readValue(delawareLogs[0].metadata(), Map)
         verifyAll(result) {
             stateCode() == "US"
             level() == 1
@@ -281,6 +297,10 @@ class UsBoundarySyncServiceSpec extends Specification {
         verifyAll {
             queryString("SELECT name FROM administrative_regions WHERE geoid = '10'") == "Delaware Seed Name"
             queryString("SELECT time_zone FROM administrative_regions WHERE geoid = '15'") == "Pacific/Honolulu"
+            delawareLogs.size() == 1
+            delawareLogs[0].actor() == null
+            delawareLogs[0].action() == RegionAuditAction.BOUNDARY_INGEST
+            delawareMeta.outcome == "UPDATED"
         }
     }
 
@@ -945,12 +965,26 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStatePlaces runs with includeCdps set to true"
         UsSyncResult placeResult = syncService.syncStatePlaces("MT", true, null)
 
-        then: "the layer 30 CDP is created without errors"
+        then: "the layer 30 CDP is created without errors and records a system audit log"
+        UUID mtId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '30'")
+        List<AdministrativeRegionAuditLog> auditLogs = auditLogRepository.findByRegionId(
+                mtId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.desc("createdAt")))
+        ).content
+        AdministrativeRegionAuditLog placeAudit = auditLogs.find {
+            Map meta = objectMapper.readValue(it.metadata(), Map)
+            meta.level == 3
+        }
         verifyAll(placeResult) {
             created() == 1
             skipped() == 0
             failed() == 0
             errors().isEmpty()
+        }
+        verifyAll {
+            placeAudit != null
+            placeAudit.actor() == null
+            placeAudit.action() == RegionAuditAction.BOUNDARY_INGEST
         }
     }
 
@@ -1170,10 +1204,10 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "should insert an audit log entry when syncStates runs with an actor user"() {
-        given: "an empty FeatureCollection response and an actor user in the database"
-        String emptyFeaturesPayload = '{"type": "FeatureCollection", "features": []}'
+        given: "a state feature response for Hawaii and an actor user in the database"
+        trackGeoids("15")
         StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
-            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(emptyFeaturesPayload.getBytes(StandardCharsets.UTF_8)))
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(HAWAII_STATE_PAYLOAD.getBytes(StandardCharsets.UTF_8)))
         })
         UsBoundarySyncService syncService = buildSyncService(stubClient)
         UUID actorId = UUID.randomUUID()
@@ -1183,16 +1217,268 @@ class UsBoundarySyncServiceSpec extends Specification {
         when: "syncStates runs with the actor user ID"
         UsSyncResult result = syncService.syncStates(actorId)
 
-        then: "the sync completes and records an audit log with US metadata"
-        String auditMeta = queryString(
-                "SELECT metadata::text FROM administrative_region_audit_logs WHERE actor_id = ? ORDER BY created_at DESC LIMIT 1",
-                actorId
-        )
+        then: "the sync completes and records an audit log under Hawaii's real region ID"
+        UUID hawaiiId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '15'")
+        List<AdministrativeRegionAuditLog> logs = auditLogRepository.findByRegionId(
+                hawaiiId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.desc("createdAt")))
+        ).content
+        Map meta = logs.isEmpty() ? [:] : objectMapper.readValue(logs[0].metadata(), Map)
         verifyAll {
             result.stateCode() == "US"
-            auditMeta != null
-            auditMeta.contains("US")
+            result.created() == 1
+            logs.size() == 1
+            logs[0].regionId() == hawaiiId
+            logs[0].actor()?.id() == actorId
+            logs[0].action() == RegionAuditAction.BOUNDARY_INGEST
+            meta.scope == "US_STATES"
+            meta.syncRunId != null
+            meta.stateCode == "HI"
+            meta.geoid == "15"
+            meta.level == 1
+            meta.outcome == "CREATED"
         }
+    }
+
+    @Unroll
+    def "records queryable #actorMode audit log for #syncType sync"() {
+        given: "a #syncType payload and an optional actor user"
+        UUID actorId = null
+        if (actorMode == "admin") {
+            actorId = UUID.randomUUID()
+            trackActorId(actorId)
+            executeSql("INSERT INTO users (id, email, role) VALUES (?, ?, 'GLOBAL_ADMIN')", actorId, "matrix-actor-${actorId}@example.com".toString())
+        }
+        String countyPayload = '''{
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": { "GEOID": "30001", "NAME": "Beaverhead County", "STATE": "30" },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[-113.0, 45.0], [-112.0, 45.0], [-112.0, 46.0], [-113.0, 46.0], [-113.0, 45.0]]]
+                }
+            }]
+        }'''
+        String placePayload = '''{
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": { "GEOID": "3090011", "NAME": "Helena Test City", "STATE": "30" },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[-112.1, 46.5], [-111.9, 46.5], [-111.9, 46.7], [-112.1, 46.7], [-112.1, 46.5]]]
+                }
+            }]
+        }'''
+        if (syncType == "states") {
+            trackGeoids("15")
+        } else {
+            seedStateRegion("30", "MT", "Montana", "POLYGON((-116.0 44.5, -104.0 44.55, -104.05 48.95, -110.0 49.0, -115.95 48.8, -116.0 44.5))")
+            trackGeoids(syncType == "counties" ? "30001" : "3090011")
+        }
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            String body = switch (syncType) {
+                case "states" -> HAWAII_STATE_PAYLOAD
+                case "counties" -> countyPayload
+                default -> placePayload
+            }
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+
+        when: "running #syncType sync as #actorMode"
+        UsSyncResult result = switch (syncType) {
+            case "states" -> syncService.syncStates(actorId)
+            case "counties" -> syncService.syncStateCounties("MT", actorId)
+            default -> syncService.syncStatePlaces("MT", false, actorId)
+        }
+
+        then: "an audit log is persisted under the real state region ID and queryable via repository"
+        UUID regionId = queryUuid(
+                "SELECT id FROM administrative_regions WHERE geoid = ?",
+                syncType == "states" ? "15" : "30"
+        )
+        List<AdministrativeRegionAuditLog> byRegion = auditLogRepository.findByRegionId(
+                regionId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.desc("createdAt")))
+        ).content
+        List<AdministrativeRegionAuditLog> allLogs = auditLogRepository.findAll(
+                CursoredPageable.from(50, Sort.of(Sort.Order.desc("createdAt")))
+        ).content
+        AdministrativeRegionAuditLog row = byRegion.first()
+        Map meta = objectMapper.readValue(row.metadata(), Map)
+        int expectedLevel = switch (syncType) {
+            case "states" -> 1
+            case "counties" -> 2
+            default -> 3
+        }
+        verifyAll {
+            result.created() == 1
+            byRegion.size() == 1
+            allLogs.any { it.id() == row.id() }
+            row.action() == RegionAuditAction.BOUNDARY_INGEST
+            actorMode == "system" ? row.actor() == null : row.actor()?.id() == actorId
+            meta.stateCode == (syncType == "states" ? "HI" : "MT")
+            meta.level == expectedLevel
+        }
+
+        where:
+        [actorMode, syncType] << [["system", "admin"], ["states", "counties", "places"]].combinations()
+    }
+
+    def "gives all states in one state sync the same sync run ID and uses a new ID on the next run"() {
+        given: "a state sync payload with Delaware and Hawaii"
+        trackGeoids("10", "15")
+        String twoStatesPayload = featureCollection(DELAWARE_STATE_FEATURE, HAWAII_STATE_FEATURE)
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(twoStatesPayload.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+
+        when: "running syncStates twice without an actor"
+        syncService.syncStates(null)
+        syncService.syncStates(null)
+
+        then: "run 1 states share one syncRunId and run 2 records UPDATED with a new syncRunId"
+        UUID deId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '10'")
+        UUID hiId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '15'")
+        List<Map> deMetas = auditLogRepository.findByRegionId(deId, CursoredPageable.from(10, Sort.of(Sort.Order.asc("createdAt")))).content
+                .collect { objectMapper.readValue(it.metadata(), Map) }
+        List<Map> hiMetas = auditLogRepository.findByRegionId(hiId, CursoredPageable.from(10, Sort.of(Sort.Order.asc("createdAt")))).content
+                .collect { objectMapper.readValue(it.metadata(), Map) }
+        verifyAll {
+            deMetas.size() == 2
+            hiMetas.size() == 2
+            deMetas[0].syncRunId == hiMetas[0].syncRunId
+            deMetas[1].syncRunId == hiMetas[1].syncRunId
+            deMetas[0].syncRunId != deMetas[1].syncRunId
+            deMetas[0].outcome == "CREATED"
+            deMetas[1].outcome == "UPDATED"
+            hiMetas[0].outcome == "CREATED"
+            hiMetas[1].outcome == "UPDATED"
+        }
+    }
+
+    def "writes no audit logs when state sync receives zero features even with an unknown actor ID"() {
+        given: "an empty FeatureCollection response and a non-existent actor UUID"
+        String emptyFeaturesPayload = '{"type": "FeatureCollection", "features": []}'
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(emptyFeaturesPayload.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+        UUID unknownActorId = UUID.randomUUID()
+        long totalBefore = queryDouble("SELECT COUNT(*) FROM administrative_region_audit_logs").longValue()
+
+        when: "syncStates runs with zero features"
+        UsSyncResult result = syncService.syncStates(unknownActorId)
+
+        then: "no audit logs are written and the sync succeeds"
+        verifyAll {
+            result.created() == 0
+            result.updated() == 0
+            queryDouble("SELECT COUNT(*) FROM administrative_region_audit_logs").longValue() == totalBefore
+        }
+    }
+
+    def "writes an audit log only for valid states when another state in the same run is skipped"() {
+        given: "one valid state feature and one unknown state feature"
+        trackGeoids("15")
+        String mixedPayload = featureCollection(
+                HAWAII_STATE_FEATURE,
+                '''{
+                    "type": "Feature",
+                    "properties": { "GEOID": "99", "NAME": "Unknown Territory" },
+                    "geometry": null
+                }'''
+        )
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(mixedPayload.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+        long totalBefore = queryDouble("SELECT COUNT(*) FROM administrative_region_audit_logs").longValue()
+
+        when: "syncStates runs"
+        UsSyncResult result = syncService.syncStates(null)
+
+        then: "only the valid state gets an audit log row"
+        UUID hiId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '15'")
+        List<AdministrativeRegionAuditLog> hiLogs = auditLogRepository.findByRegionId(
+                hiId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.asc("createdAt")))
+        ).content
+        verifyAll {
+            result.created() == 1
+            result.skipped() == 1
+            hiLogs.size() == 1
+            queryDouble("SELECT COUNT(*) FROM administrative_region_audit_logs").longValue() == totalBefore + 1L
+        }
+    }
+
+    @Unroll
+    def "writes one audit log per state even when the same state appears twice (#scenario)"() {
+        given: "a payload containing Hawaii twice"
+        if (seedFirst) {
+            seedStateRegion("15", "HI", "Hawaii Seed", "POLYGON((-158.3 21.2, -157.6 21.22, -157.65 21.7, -158.1 21.74, -158.32 21.5, -158.3 21.2))")
+        } else {
+            trackGeoids("15")
+        }
+        String duplicatePayload = featureCollection(HAWAII_STATE_FEATURE, HAWAII_STATE_FEATURE)
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(duplicatePayload.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+
+        when: "syncStates runs"
+        syncService.syncStates(null)
+
+        then: "only one audit log is written with outcome #expectedOutcome"
+        UUID hiId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '15'")
+        List<AdministrativeRegionAuditLog> hiLogs = auditLogRepository.findByRegionId(
+                hiId,
+                CursoredPageable.from(10, Sort.of(Sort.Order.asc("createdAt")))
+        ).content
+        Map meta = objectMapper.readValue(hiLogs[0].metadata(), Map)
+        verifyAll {
+            hiLogs.size() == 1
+            meta.outcome == expectedOutcome
+            queryString("SELECT name FROM administrative_regions WHERE geoid = '15'") == expectedName
+        }
+
+        where:
+        scenario                     | seedFirst | expectedOutcome | expectedName
+        "inserted then updated"      | false     | "CREATED"       | "Hawaii"
+        "updated then updated"       | true      | "UPDATED"       | "Hawaii Seed"
+    }
+
+    @Unroll
+    def "returns 500 when #syncType runs with an unknown actor user ID"() {
+        given: "a non-empty sync target and an unknown actor UUID"
+        String emptyCollection = '{"type": "FeatureCollection", "features": []}'
+        if (syncType == "states") {
+            trackGeoids("15")
+        } else {
+            seedStateRegion("30", "MT", "Montana", "POLYGON((-116.0 44.5, -104.0 44.55, -104.05 48.95, -110.0 49.0, -115.95 48.8, -116.0 44.5))")
+        }
+        StubHttpClient stubClient = new StubHttpClient(sendHandler: { req, handler ->
+            String body = syncType == "states" ? HAWAII_STATE_PAYLOAD : emptyCollection
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)))
+        })
+        UsBoundarySyncService syncService = buildSyncService(stubClient)
+
+        when: "running #syncType sync with an unknown actor user ID"
+        switch (syncType) {
+            case "states" -> syncService.syncStates(UUID.randomUUID())
+            case "counties" -> syncService.syncStateCounties("MT", UUID.randomUUID())
+            default -> syncService.syncStatePlaces("MT", false, UUID.randomUUID())
+        }
+
+        then: "foreign key failure on users(id) returns 500 Internal Server Error"
+        def ex = thrown(HttpStatusException)
+        ex.status == HttpStatus.INTERNAL_SERVER_ERROR
+
+        where:
+        syncType << ["states", "counties", "places"]
     }
 
     def "should return 500 when syncStateCounties encounters a SQLException during state lookup"() {
@@ -1224,20 +1510,27 @@ class UsBoundarySyncServiceSpec extends Specification {
     }
 
     def "should fall back to empty JSON metadata when ObjectMapper throws IOException during audit logging"() {
-        given: "an ObjectMapper that fails to serialize audit metadata"
-        String emptyFeaturesPayload = '{"type": "FeatureCollection", "features": []}'
+        given: "a real state feature and an ObjectMapper that fails to serialize the audit metadata map"
         StubHttpClient fastClient = new StubHttpClient(sendHandler: { req, handler ->
-            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(emptyFeaturesPayload.getBytes(StandardCharsets.UTF_8)))
+            new StubHttpResponse<InputStream>(200, new ByteArrayInputStream(HAWAII_STATE_PAYLOAD.getBytes(StandardCharsets.UTF_8)))
         })
-        PreparedStatement auditStmt = Mock(PreparedStatement) {
-            executeUpdate() >> 1
+        ResultSet upsertRs = Mock(ResultSet) {
+            next() >> true
+            getObject("id", UUID.class) >> UUID.randomUUID()
+            getBoolean("inserted") >> true
         }
+        PreparedStatement upsertStmt = Mock(PreparedStatement) {
+            executeQuery() >> upsertRs
+        }
+        PreparedStatement auditStmt = Mock(PreparedStatement)
         ObjectMapper failingMapper = Mock(ObjectMapper) {
-            readValue(_ as byte[], _ as Class) >> objectMapper.readValue(emptyFeaturesPayload.getBytes(StandardCharsets.UTF_8), JsonNode)
-            writeValueAsString(_) >> { throw new IOException("Audit JSON failed") }
+            readValue(_ as byte[], _ as Class) >> { byte[] bytes, Class<?> type -> objectMapper.readValue(bytes, type) }
+            writeValueAsString(_ as Map) >> { throw new IOException("Audit JSON failed") }
+            writeValueAsString(_) >> { args -> objectMapper.writeValueAsString(args[0]) }
         }
         Connection okConn = Mock(Connection) {
-            prepareStatement(_) >> auditStmt
+            prepareStatement({ String sql -> sql.contains("administrative_regions") }) >> upsertStmt
+            prepareStatement({ String sql -> sql.contains("administrative_region_audit_logs") }) >> auditStmt
         }
         JdbcOperations okJdbc = Mock(JdbcOperations) {
             execute(_) >> { args -> args[0].call(okConn) }
@@ -1253,6 +1546,7 @@ class UsBoundarySyncServiceSpec extends Specification {
 
         then: "audit log falls back to {} and sync succeeds"
         1 * auditStmt.setString(3, "{}")
+        1 * auditStmt.executeUpdate() >> 1
         fallbackResult.stateCode() == "US"
     }
 

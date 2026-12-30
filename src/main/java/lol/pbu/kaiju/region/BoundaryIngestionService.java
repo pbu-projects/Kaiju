@@ -92,7 +92,7 @@ public class BoundaryIngestionService {
             state_code = EXCLUDED.state_code,
             parent_region_id = COALESCE(EXCLUDED.parent_region_id, administrative_regions.parent_region_id),
             time_zone = COALESCE(EXCLUDED.time_zone, administrative_regions.time_zone)
-        RETURNING (xmax = 0) AS inserted
+        RETURNING id, (xmax = 0) AS inserted
     """.formatted(SIMPLIFY_SQL_EXPR, TIMEZONE_SUBQUERY);
 
     private static final String UPSERT_PLACE_BY_GEOID_SQL = """
@@ -638,7 +638,9 @@ public class BoundaryIngestionService {
             double tolerance
     ) {}
 
-    public boolean upsertRegionByGeoid(RegionUpsert region) {
+    public record RegionUpsertOutcome(UUID regionId, boolean inserted) {}
+
+    public RegionUpsertOutcome upsertRegionByGeoid(RegionUpsert region) {
         return jdbcOperations.execute(connection -> {
             try (PreparedStatement stmt = connection.prepareStatement(UPSERT_REGION_BY_GEOID_SQL)) {
                 stmt.setString(1, region.geomJson());
@@ -651,7 +653,14 @@ public class BoundaryIngestionService {
                 stmt.setString(8, region.geoid());
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (rs.next()) {
-                        return rs.getBoolean("inserted");
+                        UUID regionId = rs.getObject("id", UUID.class);
+                        if (regionId == null) {
+                            throw new HttpStatusException(
+                                    HttpStatus.INTERNAL_SERVER_ERROR,
+                                    "Database error upserting region: null ID returned for GEOID " + region.geoid()
+                            );
+                        }
+                        return new RegionUpsertOutcome(regionId, rs.getBoolean("inserted"));
                     }
                 }
             } catch (SQLException e) {
