@@ -95,7 +95,7 @@ public class BoundaryIngestionService {
         RETURNING id, (xmax = 0) AS inserted
     """.formatted(SIMPLIFY_SQL_EXPR, TIMEZONE_SUBQUERY);
 
-    private static final String UPSERT_PLACE_BY_GEOID_SQL = """
+    static final String UPSERT_PLACE_BY_GEOID_SQL = """
         WITH simplified AS (
             SELECT %s AS geom
         ),
@@ -104,11 +104,14 @@ public class BoundaryIngestionService {
                 (
                     SELECT c.id
                     FROM administrative_regions c, simplified s
-                    WHERE c.level = 2
+                    WHERE ST_IsValid(s.geom::geometry)
+                      AND NOT ST_IsEmpty(s.geom::geometry)
+                      AND c.level = 2
                       AND c.state_code = ?
-                      AND ST_Intersects(c.geom::geometry, s.geom::geometry)
+                      AND ST_Intersects(c.geom, s.geom::geography)
                       AND NOT ST_Touches(c.geom::geometry, s.geom::geometry)
-                    ORDER BY ST_Area(ST_Intersection(s.geom::geometry, c.geom::geometry)) DESC
+                      AND ST_Area(ST_Intersection(s.geom::geometry, c.geom::geometry)) > 0
+                    ORDER BY ST_Area(ST_Intersection(s.geom::geometry, c.geom::geometry)) DESC, c.id ASC
                     LIMIT 1
                 ),
                 ?

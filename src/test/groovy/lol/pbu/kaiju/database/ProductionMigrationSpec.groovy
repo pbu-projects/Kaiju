@@ -8,6 +8,7 @@ import spock.lang.Specification
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.Statement
 import java.util.regex.Pattern
@@ -57,14 +58,7 @@ class ProductionMigrationSpec extends Specification {
         }
 
         when:
-        Flyway flyway = Flyway.configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations("classpath:db/migration")
-            .sqlMigrationPrefix("")
-            .sqlMigrationSeparator("-")
-            .validateOnMigrate(true)
-            .failOnMissingLocations(true)
-            .load()
+        Flyway flyway = configureFlyway()
         def migrateResult = flyway.migrate()
         def appliedMigrations = flyway.info().applied()
 
@@ -120,6 +114,77 @@ class ProductionMigrationSpec extends Specification {
             copyStatements.isEmpty()
             testEmailMatches.isEmpty()
         }
+    }
+
+    def "search and join indexes exist and are valid"() {
+        given: "migrations have been applied to the test database"
+        configureFlyway().migrate()
+
+        Map<String, List<String>> expectedIndexes = [
+            idx_organizations_name_lower_trim      : ["lower(btrim((name)::text))"],
+            idx_organization_locations_location_org: ["(location_id, organization_id)"],
+            idx_project_locations_location_project : ["(location_id, project_id)"],
+            idx_shifts_project_location_end_time   : ["(project_id, location_id, end_time)"]
+        ]
+
+        when: "querying pg_indexes joined with pg_index"
+        Map<String, Map> foundIndexes = DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).withCloseable { conn ->
+            readIndexes(conn, expectedIndexes.keySet())
+        }
+        Map<String, String> indexProblems = expectedIndexes.findResults { name, fragments ->
+            Map info = foundIndexes[name]
+            if (info == null) {
+                return [(name): "missing"]
+            }
+            if (!info.indisvalid) {
+                return [(name): "invalid"]
+            }
+            String defLower = (info.indexdef as String ?: "").toLowerCase(Locale.ROOT)
+            List<String> missingFragments = fragments.findAll { !defLower.contains(it) }
+            return missingFragments ? [(name): "missing ${missingFragments}"] : null
+        }.collectEntries()
+
+        then: "every expected index exists, is valid, and has the right definition"
+        verifyAll {
+            foundIndexes.keySet() == expectedIndexes.keySet()
+            indexProblems.isEmpty()
+        }
+    }
+
+    private Flyway configureFlyway() {
+        return Flyway.configure()
+            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+            .locations("classpath:db/migration")
+            .sqlMigrationPrefix("")
+            .sqlMigrationSeparator("-")
+            .validateOnMigrate(true)
+            .failOnMissingLocations(true)
+            .load()
+    }
+
+    private static Map<String, Map> readIndexes(Connection conn, Collection<String> indexNames) {
+        Map<String, Map> found = [:]
+        String sql = """
+            SELECT idx.indexname, idx.indexdef, i.indisvalid
+            FROM pg_indexes idx
+            JOIN pg_namespace n ON n.nspname = idx.schemaname
+            JOIN pg_class c ON c.relname = idx.indexname AND c.relnamespace = n.oid
+            JOIN pg_index i ON i.indexrelid = c.oid
+            WHERE idx.schemaname = 'public'
+              AND idx.indexname = ANY (?)
+            """.stripIndent()
+        conn.prepareStatement(sql).withCloseable { stmt ->
+            stmt.setArray(1, conn.createArrayOf("text", indexNames.toArray()))
+            stmt.executeQuery().withCloseable { rs ->
+                while (rs.next()) {
+                    found[rs.getString("indexname")] = [
+                        indexdef  : rs.getString("indexdef"),
+                        indisvalid: rs.getBoolean("indisvalid")
+                    ]
+                }
+            }
+        }
+        return found
     }
 
     private List<String> readAppTables(Statement stmt) {

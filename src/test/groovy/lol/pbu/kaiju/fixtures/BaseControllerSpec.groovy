@@ -31,9 +31,11 @@ import java.security.Principal
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.Types
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.regex.Matcher
 import javax.sql.DataSource
 
 @Slf4j
@@ -46,6 +48,7 @@ abstract class BaseControllerSpec extends Specification {
 
     public static final String TEST_ISSUER = "http://localhost:9000/application/o/kaiju/"
     public static final String TEST_AUDIENCE = "kaiju-client"
+    protected static final String IDX_LOCATIONS_GEOM = "idx_locations_geom"
     protected static final List<String> RESTRICTED_ORG_MODES = [
             "private", "UNVERIFIED", "PENDING_REVIEW", "SUSPENDED", "REVOKED", "expired"
     ]
@@ -504,5 +507,56 @@ abstract class BaseControllerSpec extends Specification {
 
     protected <T> MutableHttpRequest<T> asStandardUser(MutableHttpRequest<T> request, String userId) {
         authenticated(request, userId, ["STANDARD_USER"])
+    }
+
+    protected static String explainNamedQuery(
+            Connection conn,
+            String namedSql,
+            Map<String, Object> bindings = [:],
+            String prefix = "EXPLAIN ",
+            Map<String, Integer> nullTypes = [:]
+    ) {
+        List<String> paramNames = []
+        Matcher matcher = namedSql =~ /(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/
+        StringBuilder positionalSql = new StringBuilder(prefix)
+        while (matcher.find()) {
+            paramNames.add(matcher.group(1))
+            matcher.appendReplacement(positionalSql, "?")
+        }
+        matcher.appendTail(positionalSql)
+        conn.prepareStatement(positionalSql.toString()).withCloseable { PreparedStatement stmt ->
+            paramNames.eachWithIndex { String paramName, int idx ->
+                bindParameter(stmt, idx + 1, paramName, bindings, nullTypes)
+            }
+            return readExplainLines(stmt).join("\n")
+        }
+    }
+
+    private static void bindParameter(
+            PreparedStatement stmt,
+            int pos,
+            String paramName,
+            Map<String, Object> bindings,
+            Map<String, Integer> nullTypes
+    ) {
+        if (!bindings.containsKey(paramName)) {
+            throw new IllegalArgumentException("Missing SQL binding: " + paramName)
+        }
+        Object val = bindings[paramName]
+        if (val == null) {
+            stmt.setNull(pos, nullTypes.getOrDefault(paramName, Types.VARCHAR))
+        } else {
+            stmt.setObject(pos, val)
+        }
+    }
+
+    private static List<String> readExplainLines(PreparedStatement stmt) {
+        List<String> lines = []
+        stmt.executeQuery().withCloseable { ResultSet rs ->
+            while (rs.next()) {
+                lines.add(rs.getString(1))
+            }
+        }
+        return lines
     }
 }
