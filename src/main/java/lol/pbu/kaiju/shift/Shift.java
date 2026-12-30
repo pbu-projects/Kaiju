@@ -164,6 +164,28 @@ public record Shift(
         );
     }
 
+    public Shift withProject(@NotNull Project newProject) {
+        return new Shift(
+                this.id(),
+                newProject,
+                this.isVirtual(),
+                this.location(),
+                this.startTime(),
+                this.endTime(),
+                this.capacity(),
+                this.timezone(),
+                this.tags()
+        );
+    }
+
+    public Shift withoutProjectOrganizationLocations() {
+        if (this.project() == null) {
+            return this;
+        }
+        Project cleaned = this.project().withoutOrganizationLocations();
+        return cleaned == this.project() ? this : withProject(cleaned);
+    }
+
     public Shift withCreationDetails(
             @NotNull Project newProject,
             @Nullable Location newLocation,

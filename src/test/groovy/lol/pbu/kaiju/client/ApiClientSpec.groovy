@@ -39,6 +39,7 @@ import lol.pbu.kaiju.client.model.CursoredPageRegionUser
 import lol.pbu.kaiju.client.model.CursoredPageShiftView
 import lol.pbu.kaiju.client.model.CursoredPageTag
 import lol.pbu.kaiju.client.model.CursoredPageUser
+import lol.pbu.kaiju.client.model.Location
 import lol.pbu.kaiju.client.model.Organization
 import lol.pbu.kaiju.client.model.OrganizationUser
 import lol.pbu.kaiju.client.model.PageOrganization
@@ -77,6 +78,7 @@ import lol.pbu.kaiju.client.model.User
 import lol.pbu.kaiju.client.model.UserRole
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
 import lol.pbu.kaiju.fixtures.TestPersonas
+import lol.pbu.kaiju.location.Location as DomainLocation
 import lol.pbu.kaiju.project.AvailabilityUnit as DomainAvailabilityUnit
 import lol.pbu.kaiju.project.ContributionType as DomainContributionType
 import lol.pbu.kaiju.project.PhysicalDemand as DomainPhysicalDemand
@@ -272,6 +274,101 @@ class ApiClientSpec extends BaseControllerSpec {
             searchPage.content[0].id == brandedOrg.id()
             searchPage.content[0].websiteUrl == "https://client-org-${suffix}.example.org"
             searchPage.content[0].logoUrl == "https://cdn.example.org/client-org-logo-${suffix}.png"
+        }
+    }
+
+    def "can deserialize organization locations via getOrganization, getOrganizations, and searchByName"() {
+        given: "a logged in global admin and an organization with two detailed locations"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        def loc1 = dataBuilder.location()
+                .withName("Client Org Loc 1 ${suffix}")
+                .withAddress("101 Civic Way", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Wheelchair ramp")
+                .persist()
+        def loc2 = dataBuilder.location()
+                .withName("Client Org Loc 2 ${suffix}")
+                .withAddress("202 Market St", "Denver", "CO", "80203", "US")
+                .atPoint(-104.9850d, 39.7400d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Elevator")
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("AAA Client Locations Org ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(loc1)
+                .withLocation(loc2)
+                .persist()
+
+        when: "reading via getOrganization, getOrganizations, and searchByName"
+        Organization fetched = defaultApi.getOrganization(org.id())
+        CursoredPageOrganization listedPage = defaultApi.getOrganizations(null, 100, ["name,asc"], null, CursorMode.NEXT, true)
+        Organization listed = listedPage.content.find { it.id == org.id() }
+        PageOrganization searchPage = defaultApi.searchByName(
+                org.name(),
+                new Pageable([], 0, 10, PageableMode.OFFSET, new Sort([])),
+                true
+        )
+        Organization searched = searchPage.content.find { it.id == org.id() }
+
+        then: "all three endpoints deserialize the populated location list"
+        [fetched, listed, searched].each { Organization item ->
+            assertDeserializedLocations(item, [loc1, loc2])
+        }
+    }
+
+    def "deserializes embedded organization inside project with null locations"() {
+        given: "a logged in global admin and an organization linked to a location"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String suffix = UUID.randomUUID().toString().take(8)
+        def loc = dataBuilder.location()
+                .withName("Client Embedded Loc ${suffix}")
+                .withAddress("300 Pine St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("Client Embedded Org ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(loc)
+                .persist()
+        def createRequest = new CreateProjectRequest(
+                org.id(),
+                "Client Embedded Proj ${suffix}",
+                "Project description long enough for client creation validation.",
+                ProjectType.STANDARD,
+                [
+                        new ProjectBoundaryRequest(
+                                "Denver Boundary",
+                                [
+                                        new Coordinates().longitude(-105.0d).latitude(39.0d),
+                                        new Coordinates().longitude(-104.0d).latitude(39.0d),
+                                        new Coordinates().longitude(-104.0d).latitude(40.0d),
+                                        new Coordinates().longitude(-105.0d).latitude(39.0d)
+                                ]
+                        )
+                ]
+        )
+                .status(ProjectStatus.ACTIVE)
+
+        when: "creating and reading the project via DefaultApi"
+        Project created = defaultApi.addProject(createRequest)
+        if (created?.id != null) {
+            trackProject(created.id)
+        }
+        Project fetched = defaultApi.getProject(created.id)
+
+        then: "both embedded organization objects deserialize cleanly with locations omitted (null)"
+        verifyAll {
+            created.organization != null
+            created.organization.id == org.id()
+            created.organization.locations == null
+            fetched.organization != null
+            fetched.organization.id == org.id()
+            fetched.organization.locations == null
         }
     }
 
@@ -1490,6 +1587,28 @@ class ApiClientSpec extends BaseControllerSpec {
             prevPage.content.size() == 1
             prevPage.content[0].id == page1.content[0].id
             page1.totalSize >= 2L
+        }
+    }
+
+    private void assertDeserializedLocations(Organization org, List<DomainLocation> expectedLocations) {
+        verifyAll {
+            org != null
+            org?.locations != null
+            org?.locations?.size() == expectedLocations.size()
+            org?.locations*.id as Set == expectedLocations*.id() as Set
+        }
+        expectedLocations.each { DomainLocation expected ->
+            Location actual = org.locations.find { it.id == expected.id() }
+            Double actualX = actual?.geom?.x
+            Double actualY = actual?.geom?.y
+            verifyAll {
+                actual != null
+                actual?.name == expected.name()
+                actual?.accessibilityNotes == expected.accessibilityNotes()
+                actual?.geom != null
+                actualX != null && Math.abs(actualX - expected.geom().x) < 1e-6
+                actualY != null && Math.abs(actualY - expected.geom().y) < 1e-6
+            }
         }
     }
 }

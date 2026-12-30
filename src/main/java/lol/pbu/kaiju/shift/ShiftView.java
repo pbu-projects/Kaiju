@@ -47,9 +47,12 @@ public record ShiftView(
             @Nullable List<Tag> tags,
             @Nullable List<ShiftSlotView> slots
     ) {
+        Project project = shift.project() != null
+                ? shift.project().withoutOrganizationLocations()
+                : null;
         return new ShiftView(
                 shift.id(),
-                shift.project(),
+                project,
                 shift.isVirtual(),
                 shift.location(),
                 shift.startTime(),

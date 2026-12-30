@@ -148,7 +148,7 @@ public class ModerationService {
 
         Project approved = projectRepository.update(existing.withApproved());
         auditService.recordProjectAudit(approved, actor, AuditAction.APPROVED);
-        return approved;
+        return approved.withoutOrganizationLocations();
     }
 
     @Transactional
@@ -187,7 +187,7 @@ public class ModerationService {
                     cancelledVolunteerEmails
             );
         }
-        return rejected;
+        return rejected.withoutOrganizationLocations();
     }
 
     @Transactional
@@ -225,7 +225,9 @@ public class ModerationService {
         Organization saved = organizationRepository.update(existing.withVerificationStatus(newStatus));
         auditService.recordOrganizationAudit(saved, actor, currentStatus.name(), newStatus.name(), normalizedReason);
         notificationService.queueOrgEndorsementNotices(saved, currentStatus, newStatus, normalizedReason);
-        return saved;
+        return authorizationService.canViewOrganizationForActor(actor, saved)
+                ? saved
+                : saved.withLocations(null);
     }
 
     @Transactional(readOnly = true)

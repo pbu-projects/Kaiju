@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization;
 
+import io.micronaut.data.annotation.Join;
 import io.micronaut.data.annotation.Query;
 import io.micronaut.data.annotation.TypeDef;
 import io.micronaut.data.jdbc.annotation.JdbcRepository;
@@ -13,13 +14,33 @@ import lol.pbu.kaiju.converter.JtsPointConverter;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static io.micronaut.data.annotation.Join.Type.LEFT_FETCH;
 import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 
+/**
+ * Reads and writes organization records.
+ * Links in {@code organization_locations} are managed by {@link OrganizationService},
+ * not by direct {@code save} or {@code update} calls here.
+ */
 @JdbcRepository(dialect = POSTGRES)
 public interface OrganizationRepository extends PageableRepository<Organization, UUID> {
+    @Override
+    @Join(value = "locations", type = LEFT_FETCH)
+    @NonNull
+    Optional<Organization> findById(@NonNull UUID id);
+
+    @NonNull
+    @Join(value = "locations", type = LEFT_FETCH)
+    List<Organization> findByIdIn(@NonNull Collection<UUID> ids);
+
+    @Query("DELETE FROM organization_locations WHERE organization_id = :organizationId")
+    void deleteOrganizationLocations(@NonNull UUID organizationId);
+
     @Query("SELECT id FROM organizations WHERE id = :id FOR UPDATE")
     Optional<UUID> lockByIdForUpdate(@NonNull UUID id);
 

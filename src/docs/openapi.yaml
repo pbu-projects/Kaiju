@@ -4672,7 +4672,6 @@ components:
       required:
       - id
       - isPublic
-      - locations
       - name
       - organizationType
       - verificationStatus
@@ -4736,6 +4735,7 @@ components:
           $ref: "#/components/schemas/OrganizationType"
         locations:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/Location"
     OrganizationAuditLog:

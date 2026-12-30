@@ -1,14 +1,21 @@
 package lol.pbu.kaiju.organization;
 
 import io.micronaut.data.exceptions.DataAccessException;
+import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
+import lol.pbu.kaiju.location.Location;
+import lol.pbu.kaiju.location.LocationRepository;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.Permission;
+import lol.pbu.kaiju.shared.BatchInserts;
+import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.shared.PublicUrls;
 import lol.pbu.kaiju.shared.SqlErrors;
 import lol.pbu.kaiju.shared.Text;
@@ -16,16 +23,20 @@ import lol.pbu.kaiju.user.User;
 import lol.pbu.kaiju.user.UserRepository;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.locationtech.jts.geom.Point;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Singleton
 public class DefaultOrganizationService implements OrganizationService {
@@ -33,6 +44,7 @@ public class DefaultOrganizationService implements OrganizationService {
     private static final String ORGANIZATION_NOT_FOUND = "Organization not found";
     private static final String PARENT_NOT_FOUND = "Parent organization does not exist";
     private static final String ORGANIZATION_USER_NOT_FOUND = "Organization user not found";
+    private static final String DUPLICATE_SLUG_CONFLICT = "An organization with this slug already exists";
     private static final String LEAD_ORG_ADMIN_EXISTS =
             "Organization already has a lead org admin. Use lead-admin transfer instead";
     private static final String INVALID_WEBSITE_URL_MESSAGE = "Organization website URL must be a valid public https URL";
@@ -40,6 +52,9 @@ public class DefaultOrganizationService implements OrganizationService {
     private static final int MAX_WEBSITE_URL_LENGTH = 255;
     private static final int MAX_LOGO_URL_LENGTH = 500;
     private static final int MAX_SLUG_LENGTH = 120;
+    private static final String INSERT_ORGANIZATION_LOCATIONS_SQL =
+            "INSERT INTO organization_locations (organization_id, location_id) "
+                    + "SELECT ?, id FROM UNNEST(?::uuid[]) AS id ON CONFLICT DO NOTHING";
 
     private static final Map<OrganizationEndorsementStatus, Set<OrganizationEndorsementStatus>> VALID_ENDORSEMENT_TRANSITIONS = Map.of(
             OrganizationEndorsementStatus.PENDING, Set.of(
@@ -56,26 +71,115 @@ public class DefaultOrganizationService implements OrganizationService {
     private final OrganizationEndorsementRepository organizationEndorsementRepository;
     private final UserRepository userRepository;
     private final AuthorizationService authorizationService;
+    private final LocationRepository locationRepository;
+    private final JdbcOperations jdbcOperations;
 
     public DefaultOrganizationService(
             OrganizationRepository organizationRepository,
             OrganizationUserRepository organizationUserRepository,
             OrganizationEndorsementRepository organizationEndorsementRepository,
             UserRepository userRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            LocationRepository locationRepository,
+            JdbcOperations jdbcOperations
     ) {
         this.organizationRepository = organizationRepository;
         this.organizationUserRepository = organizationUserRepository;
         this.organizationEndorsementRepository = organizationEndorsementRepository;
         this.userRepository = userRepository;
         this.authorizationService = authorizationService;
+        this.locationRepository = locationRepository;
+        this.jdbcOperations = jdbcOperations;
     }
 
     @Override
     @Transactional(readOnly = true)
     @NonNull
     public CursoredPage<Organization> getOrganizations(@NonNull CursoredPageable pageable) {
-        return organizationRepository.findAll(pageable);
+        CursoredPage<Organization> page = organizationRepository.findAll(pageable);
+        return PageRequests.hydrateCursoredPage(
+                page,
+                Organization::id,
+                organizationRepository::findByIdIn,
+                Organization::id
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<Organization> searchOrganizationsByName(
+            @NonNull String name,
+            boolean exact,
+            @NonNull Pageable pageable
+    ) {
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            return Page.empty();
+        }
+
+        boolean isQuoted = (trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length() >= 2)
+                || (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length() >= 2);
+
+        String unquoted = isQuoted ? trimmed.substring(1, trimmed.length() - 1).trim() : trimmed;
+        if (unquoted.isEmpty()) {
+            return Page.empty();
+        }
+
+        // Defend against pure wildcard injection (e.g. "%", "_", "%%")
+        String strippedOfWildcards = unquoted.replace("%", "").replace("_", "").trim();
+        if (strippedOfWildcards.isEmpty()) {
+            return Page.empty();
+        }
+
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
+        Page<Organization> results;
+        if (exact || isQuoted) {
+            results = organizationRepository.searchByNameExact(unquoted, effectivePageable);
+        } else {
+            String escapedTerm = Text.escapeSqlLike(unquoted);
+            String canonicalTerm = extractCanonicalTerm(unquoted);
+            String escapedCanonical = Text.escapeSqlLike(canonicalTerm);
+            results = organizationRepository.searchByNameRanked(
+                    unquoted,
+                    escapedTerm,
+                    canonicalTerm,
+                    escapedCanonical,
+                    effectivePageable
+            );
+            if (results.getTotalSize() == 0) {
+                results = organizationRepository.searchByNameFuzzy(
+                        unquoted,
+                        canonicalTerm,
+                        effectivePageable
+                );
+            }
+        }
+        return hydratePublicOrganizationPage(results);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<Organization> searchOrganizationsByLocation(
+            @NonNull Point point,
+            double radiusMeters,
+            @NonNull Pageable pageable
+    ) {
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
+        return hydratePublicOrganizationPage(
+                organizationRepository.searchByLocation(point, radiusMeters, effectivePageable)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<Organization> searchOrganizationsByRegion(@NonNull UUID regionId, @NonNull Pageable pageable) {
+        Pageable effectivePageable = PageRequests.normalizePageable(pageable);
+        return hydratePublicOrganizationPage(
+                organizationRepository.searchByRegion(regionId, effectivePageable)
+        );
     }
 
     @Override
@@ -124,23 +228,29 @@ public class DefaultOrganizationService implements OrganizationService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, PARENT_NOT_FOUND);
         }
 
+        List<Location> resolvedLocations = resolveExistingLocations(organization.locations());
+
         Organization toSave = organization.withCreationDetails(
                 normalizedWebsiteUrl,
                 normalizedLogoUrl,
                 VerificationStatus.UNVERIFIED,
                 normalizedProfile(normalizedSlug, organization),
                 organizationType,
-                organization.locations() != null ? organization.locations() : List.of()
+                resolvedLocations
         );
         Organization saved = saveOrConflict(
                 () -> organizationRepository.save(toSave),
-                "An organization with this slug already exists"
+                DUPLICATE_SLUG_CONFLICT
         );
+        List<UUID> locationIds = resolvedLocations.stream()
+                .map(Location::id)
+                .toList();
+        BatchInserts.insertJoinIds(jdbcOperations, INSERT_ORGANIZATION_LOCATIONS_SQL, saved.id(), locationIds);
         organizationUserRepository.save(new OrganizationUser(
                 new OrganizationUserId(creatorUserId, saved.id()),
                 OrganizationUserRole.LEAD_ORG_ADMIN
         ));
-        return saved;
+        return saved.withLocations(resolvedLocations);
     }
 
     @Override
@@ -179,6 +289,10 @@ public class DefaultOrganizationService implements OrganizationService {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Personal workspaces must be private");
         }
 
+        List<Location> existingLocations = existing.locations() != null
+                ? List.copyOf(existing.locations())
+                : List.of();
+
         Organization toUpdate = existing.withUpdatedDetails(
                 organization,
                 normalizedWebsiteUrl,
@@ -186,9 +300,43 @@ public class DefaultOrganizationService implements OrganizationService {
                 parentId,
                 normalizedProfile(normalizedSlug, organization)
         );
-        return saveOrConflict(
+        boolean replaceLocations = organization.locations() != null;
+        List<Location> finalLocations = replaceLocations
+                ? resolveExistingLocations(organization.locations())
+                : existingLocations;
+        Organization updated = saveOrConflict(
                 () -> organizationRepository.update(toUpdate),
-                "An organization with this slug already exists"
+                DUPLICATE_SLUG_CONFLICT
+        );
+        if (replaceLocations) {
+            syncOrganizationLocations(id, existingLocations, finalLocations);
+        }
+        return updated.withLocations(finalLocations);
+    }
+
+    private void syncOrganizationLocations(
+            UUID organizationId,
+            List<Location> existingLocations,
+            List<Location> resolvedLocations
+    ) {
+        Set<UUID> existingLocationIds = existingLocations.stream()
+                .map(Location::id)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<UUID> resolvedLocationIds = resolvedLocations.stream()
+                .map(Location::id)
+                .collect(Collectors.toSet());
+        if (existingLocationIds.equals(resolvedLocationIds)) {
+            return;
+        }
+        if (!existingLocationIds.isEmpty()) {
+            organizationRepository.deleteOrganizationLocations(organizationId);
+        }
+        BatchInserts.insertJoinIds(
+                jdbcOperations,
+                INSERT_ORGANIZATION_LOCATIONS_SQL,
+                organizationId,
+                resolvedLocationIds
         );
     }
 
@@ -674,6 +822,53 @@ public class DefaultOrganizationService implements OrganizationService {
             }
             throw ex;
         }
+    }
+
+    private List<Location> resolveExistingLocations(@Nullable List<Location> requestedLocations) {
+        if (requestedLocations == null || requestedLocations.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> distinctIds = requestedLocations.stream()
+                .map(location -> {
+                    if (location == null || location.id() == null) {
+                        throw new HttpStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Organization location must reference an existing location ID"
+                        );
+                    }
+                    return location.id();
+                })
+                .distinct()
+                .toList();
+        Map<UUID, Location> byId = locationRepository.findByIdInForKeyShare(distinctIds).stream()
+                .collect(Collectors.toMap(
+                        Location::id,
+                        Function.identity(),
+                        (existing, ignored) -> existing
+                ));
+        if (byId.size() != distinctIds.size()) {
+            throw new HttpStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "One or more referenced locations do not exist"
+            );
+        }
+        return distinctIds.stream()
+                .map(byId::get)
+                .toList();
+    }
+
+    private Page<Organization> hydratePublicOrganizationPage(Page<Organization> page) {
+        return PageRequests.hydratePage(
+                page,
+                Organization::id,
+                ids -> organizationRepository.findByIdIn(ids).stream()
+                        .filter(AuthorizationService::isPubliclyVisible)
+                        .toList()
+        );
+    }
+
+    private static String extractCanonicalTerm(String term) {
+        return term.replaceFirst("^(?i)(the|a|an)\\s+", "").trim();
     }
 
     private static boolean isVerifiedAndActive(Organization organization) {

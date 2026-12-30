@@ -66,9 +66,10 @@ public class ProjectReadService {
     @NonNull
     public CursoredPage<Project> getProjects(@Nullable String title, @NonNull CursoredPageable pageable) {
         boolean hasTitle = title != null && !title.isBlank();
-        return hasTitle
+        CursoredPage<Project> page = hasTitle
                 ? projectRepository.findByTitleAndDeletedAtIsNull(title, pageable)
                 : projectRepository.findByDeletedAtIsNull(pageable);
+        return page.map(Project::withoutOrganizationLocations);
     }
 
     @Transactional(readOnly = true)
@@ -89,13 +90,14 @@ public class ProjectReadService {
                 ProjectPageRow::id,
                 projectRepository::findByIdIn,
                 Project::id
-        );
+        ).map(Project::withoutOrganizationLocations);
     }
 
     @Transactional(readOnly = true)
     @NonNull
     public Optional<Project> getProjectById(@NonNull UUID id) {
-        return projectRepository.findByIdAndDeletedAtIsNull(id);
+        return projectRepository.findByIdAndDeletedAtIsNull(id)
+                .map(Project::withoutOrganizationLocations);
     }
 
     @Transactional(readOnly = true)
@@ -241,7 +243,8 @@ public class ProjectReadService {
     ) {
         User actor = actorUserId != null ? authorizationService.requireActor(actorUserId) : null;
         return projectLookup.get()
-                .filter(project -> authorizationService.canViewProjectForActor(actor, project));
+                .filter(project -> authorizationService.canViewProjectForActor(actor, project))
+                .map(Project::withoutOrganizationLocations);
     }
 
     private ProjectDetailView toProjectDetailView(Project project, boolean upcomingOnly) {

@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.organization
 
 import io.micronaut.data.exceptions.DataAccessException
+import io.micronaut.data.jdbc.runtime.JdbcOperations
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
@@ -9,7 +10,9 @@ import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.boundary.BoundaryRepository
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.location.LocationRepository
+import lol.pbu.kaiju.location.LocationService
 import lol.pbu.kaiju.moderation.ModerationService
 import lol.pbu.kaiju.security.AuthorizationService
 import lol.pbu.kaiju.security.PermissionQueryRepository
@@ -21,6 +24,7 @@ import spock.lang.Unroll
 
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -40,6 +44,12 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
 
     @Inject
     ModerationService moderationService
+
+    @Inject
+    LocationRepository locationRepository
+
+    @Inject
+    LocationService locationService
 
     @Unroll
     def "createOrganization fails with #expectedStatus when #scenario"() {
@@ -641,7 +651,9 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 mockOrgUserRepo,
                 mockEndorseRepo,
                 mockUserRepo,
-                unitAuth
+                unitAuth,
+                Mock(LocationRepository),
+                Mock(JdbcOperations)
         )
 
         UUID actorId = UUID.randomUUID()
@@ -733,7 +745,9 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 mockOrgUserRepo,
                 Mock(OrganizationEndorsementRepository),
                 mockUserRepo,
-                unitAuth
+                unitAuth,
+                Mock(LocationRepository),
+                Mock(JdbcOperations)
         )
 
         UUID actorId = UUID.randomUUID()
@@ -1010,6 +1024,514 @@ class DefaultOrganizationServiceSpec extends BaseControllerSpec {
                 winningLeadId in [memberB.id(), memberC.id()]
                 members.find { it.id().userId() == leadA.id() }?.role() == OrganizationUserRole.ORG_ADMIN
                 members.find { it.id().userId() == losingMemberId }?.role() == OrganizationUserRole.ORG_MEMBER
+            }
+        }
+    }
+
+    private List<UUID> findOrganizationLocationIds(UUID organizationId) {
+        List<UUID> ids = []
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT location_id FROM organization_locations WHERE organization_id = ? ORDER BY location_id::text"
+             )) {
+            ps.setObject(1, organizationId)
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ids.add(rs.getObject(1, UUID))
+                }
+            }
+        }
+        return ids
+    }
+
+    private long countLocationLinks(UUID locationId) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM organization_locations WHERE location_id = ?"
+             )) {
+            ps.setObject(1, locationId)
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L
+            }
+        }
+    }
+
+    private long countOrganizationsByName(String name) {
+        try (Connection conn = rawDataSource.connection;
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM organizations WHERE name = ?"
+             )) {
+            ps.setString(1, name)
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L
+            }
+        }
+    }
+
+    private Location persistDetailedLocation(String label, double lon, double lat) {
+        return dataBuilder.location()
+                .withName("${label} Site")
+                .withAddress("100 ${label} Ave", "Denver", "CO", "80202", "US")
+                .atPoint(lon, lat)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("${label} step-free entrance")
+                .persist()
+    }
+
+    @Unroll
+    def "createOrganization saves and hydrates locations for #scenario"() {
+        given: "an admin user and two persisted locations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Location loc1 = persistDetailedLocation("Primary", -104.9903d, 39.7392d)
+        Location loc2 = persistDetailedLocation("Secondary", -104.9850d, 39.7400d)
+
+        List<Location> inputLocations = switch (scenario) {
+            case "null" -> null
+            case "empty list" -> List.of()
+            case "single full location" -> [loc1]
+            case "multiple ID stubs" -> [Location.forId(loc1.id()), Location.forId(loc2.id())]
+            case "altered field stub" -> [new Location(
+                    loc1.id(),
+                    "Tampered Name",
+                    "999 Fake St",
+                    "Nowhere",
+                    "XX",
+                    "00000",
+                    "ZZ",
+                    null,
+                    "UTC",
+                    "Tampered notes"
+            )]
+            case "duplicate location IDs" -> [loc1, loc1, loc2]
+            default -> throw new IllegalArgumentException(scenario)
+        }
+        List<Location> expectedLocations = switch (scenario) {
+            case "null", "empty list" -> []
+            case "single full location", "altered field stub" -> [loc1]
+            default -> [loc1, loc2]
+        }
+        List<UUID> expectedIds = expectedLocations*.id()
+
+        when: "creating the organization with #scenario"
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation("Loc Create ${scenario} ${UUID.randomUUID().toString().take(6)}", null, null, null, true)
+                        .withLocations(inputLocations),
+                admin.id()
+        ))
+
+        then: "join rows match deduplicated IDs, DB locations stay intact, and findById hydrates full DB fields"
+        Organization fetched = organizationRepository.findById(created.id()).orElseThrow()
+        Location dbLoc1 = locationRepository.findById(loc1.id()).orElseThrow()
+        List<UUID> persistedIds = findOrganizationLocationIds(created.id())
+        verifyAll {
+            persistedIds.size() == expectedIds.size()
+            persistedIds as Set == expectedIds as Set
+            created.locations()*.id() == expectedIds
+            expectedLocations.every { Location expected ->
+                Location createdLoc = created.locations().find { it.id() == expected.id() }
+                createdLoc != null &&
+                        createdLoc.geom() != null &&
+                        Math.abs(createdLoc.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(createdLoc.geom().y - expected.geom().y) < 1e-6
+            }
+            fetched.locations() != null
+            fetched.locations().size() == expectedIds.size()
+            fetched.locations()*.id() as Set == expectedIds as Set
+            expectedLocations.every { Location expected ->
+                Location actual = fetched.locations().find { it.id() == expected.id() }
+                actual != null &&
+                        actual.name() == expected.name() &&
+                        actual.addressLine() == expected.addressLine() &&
+                        actual.city() == expected.city() &&
+                        actual.accessibilityNotes() == expected.accessibilityNotes() &&
+                        actual.timezone() == expected.timezone() &&
+                        actual.geom() != null &&
+                        Math.abs(actual.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(actual.geom().y - expected.geom().y) < 1e-6
+            }
+            dbLoc1.name() == loc1.name()
+            dbLoc1.addressLine() == loc1.addressLine()
+            dbLoc1.accessibilityNotes() == loc1.accessibilityNotes()
+        }
+
+        where:
+        scenario << [
+                "null",
+                "empty list",
+                "single full location",
+                "multiple ID stubs",
+                "altered field stub",
+                "duplicate location IDs"
+        ]
+    }
+
+    @Unroll
+    def "createOrganization rejects #scenario with BAD_REQUEST and rolls back"() {
+        given: "an admin user, a valid location, and an invalid location input"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Location validLoc = persistDetailedLocation("RollbackValid", -104.9903d, 39.7392d)
+        Location unsavedLoc = Location.forCreation("Unsaved Site", "1 Main St", "Denver", "CO", "80202", "US", null)
+        List<Location> badLocations = switch (scenario) {
+            case "null element" -> [null]
+            case "unsaved location with null id" -> [unsavedLoc]
+            case "non-existent location ID" -> [Location.forId(UUID.randomUUID())]
+            case "valid and non-existent location IDs" -> [validLoc, Location.forId(UUID.randomUUID())]
+            default -> throw new IllegalArgumentException(scenario)
+        }
+        String orgName = "Rollback Org ${scenario} ${UUID.randomUUID().toString().take(8)}"
+
+        when: "creating the organization"
+        organizationService.createOrganization(
+                Organization.forCreation(orgName, null, null, null, true).withLocations(badLocations),
+                admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown and neither org nor join rows are saved"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            countOrganizationsByName(orgName) == 0L
+            countLocationLinks(validLoc.id()) == 0L
+        }
+
+        where:
+        scenario << [
+                "null element",
+                "unsaved location with null id",
+                "non-existent location ID",
+                "valid and non-existent location IDs"
+        ]
+    }
+
+    @Unroll
+    def "createOrganization fails with #expectedStatus before location lookup when #scenario"() {
+        given: "a caller and an optional parent org"
+        def caller = dataBuilder.user().asStandardUser().persist()
+        def parentOrg = hasParent ? dataBuilder.organization().withName("Auth Precedence Parent").asPublic().persist() : null
+        UUID actorId = missingCreator ? UUID.randomUUID() : caller.id()
+
+        when: "creating an organization with a non-existent location ID"
+        organizationService.createOrganization(
+                Organization.forCreation("Auth Precedence Org", null, null, parentOrg?.id(), true)
+                        .withLocations([Location.forId(UUID.randomUUID())]),
+                actorId
+        )
+
+        then: "auth fails with #expectedStatus before location lookup"
+        HttpStatusException ex = thrown()
+        verifyAll(ex) {
+            status == expectedStatus
+            message != "One or more referenced locations do not exist"
+        }
+
+        where:
+        scenario                        | missingCreator | hasParent || expectedStatus
+        "creator user is missing"       | true           | false     || HttpStatus.UNAUTHORIZED
+        "non-admin links under parent"  | false          | true      || HttpStatus.FORBIDDEN
+    }
+
+    def "createOrganization rolls back organization_locations on duplicate slug conflict"() {
+        given: "an admin, an existing org with a slug, and a valid location"
+        def admin = dataBuilder.user().asAdmin().persist()
+        String slug = "dup-loc-slug-${UUID.randomUUID().toString().take(8)}"
+        dataBuilder.organization().withName("Existing Slug Holder").withSlug(slug).persist()
+        Location loc = persistDetailedLocation("SlugConflict", -104.9903d, 39.7392d)
+
+        when: "creating a second organization with the same slug and valid location"
+        organizationService.createOrganization(
+                Organization.forCreation(
+                        "Duplicate Slug With Loc",
+                        null,
+                        null,
+                        null,
+                        true,
+                        new OrganizationProfile(slug, null, null, null),
+                        OrganizationType.PARTNER
+                ).withLocations([loc]),
+                admin.id()
+        )
+
+        then: "CONFLICT is thrown and zero join rows remain"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.CONFLICT
+            countLocationLinks(loc.id()) == 0L
+        }
+    }
+
+    def "updateOrganization with null locations keeps existing organization_locations intact"() {
+        given: "an admin and an organization linked to two locations"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Location locA = persistDetailedLocation("KeepA", -104.9903d, 39.7392d)
+        Location locB = persistDetailedLocation("KeepB", -104.9850d, 39.7400d)
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation("Keep Locs Org", null, null, null, true).withLocations([locA, locB]),
+                admin.id()
+        ))
+
+        when: "updating the organization name with null locations"
+        Organization updated = organizationService.updateOrganization(
+                created.id(),
+                Organization.forUpdate(created.id(), "Keep Locs Renamed", null, null, null, true),
+                admin.id()
+        )
+
+        then: "name updates while existing links stay intact and hydrated"
+        Organization fetched = organizationRepository.findById(created.id()).orElseThrow()
+        List<UUID> persistedIds = findOrganizationLocationIds(created.id())
+        verifyAll {
+            updated.name() == "Keep Locs Renamed"
+            updated.locations()*.id() as Set == [locA.id(), locB.id()] as Set
+            persistedIds.size() == 2
+            persistedIds as Set == [locA.id(), locB.id()] as Set
+            fetched.locations()*.id() as Set == [locA.id(), locB.id()] as Set
+        }
+    }
+
+    @Unroll
+    def "updateOrganization #scenario without changing shared location rows"() {
+        given: "an admin, two locations, and an organization starting with #initialKeys"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Location locA = persistDetailedLocation("UpdA", -104.9903d, 39.7392d)
+        Location locB = persistDetailedLocation("UpdB", -104.9850d, 39.7400d)
+        Map<String, Location> byKey = [A: locA, B: locB]
+        List<Location> initialLocs = initialKeys.collect { byKey[it] }
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation("Update Locs ${scenario} ${UUID.randomUUID().toString().take(6)}", null, null, null, true)
+                        .withLocations(initialLocs),
+                admin.id()
+        ))
+
+        List<Location> requestLocs = switch (requestMode) {
+            case "B" -> [locB]
+            case "A,B" -> [locA, locB]
+            case "B,B" -> [locB, locB]
+            case "alteredB" -> [new Location(locB.id(), "Altered", "999 Fake", "Fake", "XX", "00000", "ZZ", null, "UTC", "Altered")]
+            case "empty" -> List.of()
+            case "A" -> [locA]
+            case "A,A" -> [locA, locA]
+            case "B,A" -> [locB, locA]
+            default -> throw new IllegalArgumentException(requestMode)
+        }
+        List<Location> expectedLocs = expectedKeys.collect { byKey[it] }
+        List<UUID> expectedIds = expectedLocs*.id()
+
+        when: "updating the organization locations"
+        Organization updated = organizationService.updateOrganization(
+                created.id(),
+                Organization.forUpdate(created.id(), created.name(), null, null, null, true).withLocations(requestLocs),
+                admin.id()
+        )
+
+        then: "join table matches expected IDs, shared locations stay unmodified, and findById hydrates DB values"
+        Organization fetched = organizationRepository.findById(created.id()).orElseThrow()
+        Location dbLocA = locationRepository.findById(locA.id()).orElseThrow()
+        Location dbLocB = locationRepository.findById(locB.id()).orElseThrow()
+        List<UUID> persistedIds = findOrganizationLocationIds(created.id())
+        verifyAll {
+            updated.locations()*.id() == expectedIds
+            persistedIds.size() == expectedIds.size()
+            persistedIds as Set == expectedIds as Set
+            fetched.locations()*.id() as Set == expectedIds as Set
+            expectedLocs.every { Location expected ->
+                Location actual = updated.locations().find { it.id() == expected.id() }
+                Location fetchedLoc = fetched.locations().find { it.id() == expected.id() }
+                actual != null &&
+                        actual.name() == expected.name() &&
+                        actual.addressLine() == expected.addressLine() &&
+                        actual.accessibilityNotes() == expected.accessibilityNotes() &&
+                        actual.geom() != null &&
+                        Math.abs(actual.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(actual.geom().y - expected.geom().y) < 1e-6 &&
+                        fetchedLoc != null &&
+                        fetchedLoc.geom() != null &&
+                        Math.abs(fetchedLoc.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(fetchedLoc.geom().y - expected.geom().y) < 1e-6
+            }
+            dbLocA.name() == locA.name()
+            dbLocB.name() == locB.name()
+            dbLocB.addressLine() == locB.addressLine()
+        }
+
+        where:
+        scenario                     | initialKeys | requestMode | expectedKeys
+        "swaps locA to locB"         | ["A"]       | "B"         | ["B"]
+        "expands locA to locA, locB" | ["A"]       | "A,B"       | ["A", "B"]
+        "deduplicates locB, locB"    | ["A"]       | "B,B"       | ["B"]
+        "ignores altered stub on B"  | ["A"]       | "alteredB"  | ["B"]
+        "clears with empty list"     | ["A"]       | "empty"     | []
+        "no-op with same ID"         | ["A"]       | "A"         | ["A"]
+        "no-op with duplicate ID"    | ["A"]       | "A,A"       | ["A"]
+        "no-op with reordered IDs"   | ["A", "B"]  | "B,A"       | ["B", "A"]
+    }
+
+    @Unroll
+    def "updateOrganization rejects #scenario with BAD_REQUEST and keeps existing links"() {
+        given: "an admin and an organization linked to one valid location"
+        def admin = dataBuilder.user().asAdmin().persist()
+        Location existingLoc = persistDetailedLocation("KeepOnError", -104.9903d, 39.7392d)
+        Organization created = track(organizationService.createOrganization(
+                Organization.forCreation("Error Rollback Org ${UUID.randomUUID().toString().take(6)}", null, null, null, true)
+                        .withLocations([existingLoc]),
+                admin.id()
+        ))
+        Location unsavedLoc = Location.forCreation("Unsaved Site", "1 Main St", "Denver", "CO", "80202", "US", null)
+        List<Location> badLocations = switch (scenario) {
+            case "null element" -> [null]
+            case "unsaved location with null id" -> [unsavedLoc]
+            case "non-existent location ID" -> [Location.forId(UUID.randomUUID())]
+            case "valid and non-existent location IDs" -> [existingLoc, Location.forId(UUID.randomUUID())]
+            default -> throw new IllegalArgumentException(scenario)
+        }
+
+        when: "updating the organization with invalid locations"
+        organizationService.updateOrganization(
+                created.id(),
+                Organization.forUpdate(created.id(), created.name(), null, null, null, true).withLocations(badLocations),
+                admin.id()
+        )
+
+        then: "BAD_REQUEST is thrown and existing link remains intact"
+        HttpStatusException ex = thrown()
+        verifyAll {
+            ex.status == HttpStatus.BAD_REQUEST
+            findOrganizationLocationIds(created.id()) == [existingLoc.id()]
+        }
+
+        where:
+        scenario << [
+                "null element",
+                "unsaved location with null id",
+                "non-existent location ID",
+                "valid and non-existent location IDs"
+        ]
+    }
+
+    @Unroll
+    def "updateOrganization fails with #expectedStatus before location lookup when #scenario"() {
+        given: "an existing organization when testing unauthorized caller"
+        def actor = dataBuilder.user().asStandardUser().persist()
+        def admin = dataBuilder.user().asAdmin().persist()
+        UUID orgId = missingOrg
+                ? UUID.randomUUID()
+                : track(organizationService.createOrganization(
+                        Organization.forCreation("Update Auth Precedence", null, null, null, true),
+                        admin.id()
+                )).id()
+        UUID callerId = missingOrg ? admin.id() : actor.id()
+
+        when: "updating with a non-existent location ID"
+        organizationService.updateOrganization(
+                orgId,
+                Organization.forUpdate(orgId, "Updated Name", null, null, null, true)
+                        .withLocations([Location.forId(UUID.randomUUID())]),
+                callerId
+        )
+
+        then: "expected error is thrown before location lookup"
+        HttpStatusException ex = thrown()
+        verifyAll(ex) {
+            status == expectedStatus
+            message != "One or more referenced locations do not exist"
+        }
+
+        where:
+        scenario                       | missingOrg || expectedStatus
+        "caller is not authorized"     | false      || HttpStatus.FORBIDDEN
+        "organization does not exist"  | true       || HttpStatus.NOT_FOUND
+    }
+
+    @Unroll
+    def "concurrent deleteLocation racing with #operation handles FK safely without 500"() {
+        given: "a global admin"
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        expect: "across 10 concurrent rounds, either link wins then delete cascades or delete wins and link gets 400"
+        (1..10).each { int round ->
+            Location loc = persistDetailedLocation("Race${operation}${round}", -104.9903d, 39.7392d)
+            Organization existingOrg = operation == "updateOrganization"
+                    ? track(organizationService.createOrganization(
+                            Organization.forCreation("Race Update Org ${round}", null, null, null, true),
+                            admin.id()
+                    ))
+                    : null
+            String createName = "Race Create Org ${round} ${UUID.randomUUID().toString().take(6)}"
+
+            List<HttpStatus> statuses = runConcurrentStatusPair(
+                    {
+                        locationService.deleteLocation(loc.id(), admin.id())
+                        return HttpStatus.OK
+                    },
+                    {
+                        if (operation == "createOrganization") {
+                            Organization created = organizationService.createOrganization(
+                                    Organization.forCreation(createName, null, null, null, true)
+                                            .withLocations([Location.forId(loc.id())]),
+                                    admin.id()
+                            )
+                            track(created)
+                        } else {
+                            organizationService.updateOrganization(
+                                    existingOrg.id(),
+                                    Organization.forUpdate(existingOrg.id(), existingOrg.name(), null, null, null, true)
+                                            .withLocations([Location.forId(loc.id())]),
+                                    admin.id()
+                            )
+                        }
+                        return HttpStatus.OK
+                    }
+            )
+            verifyAll {
+                statuses[0] == HttpStatus.OK
+                statuses[1] in [HttpStatus.OK, HttpStatus.BAD_REQUEST]
+                locationRepository.findById(loc.id()).isEmpty()
+                countLocationLinks(loc.id()) == 0L
+            }
+        }
+
+        where:
+        operation << ["createOrganization", "updateOrganization"]
+    }
+
+    def "concurrent updateOrganization location replacements commit cleanly without deadlock"() {
+        given: "a global admin"
+        def admin = dataBuilder.user().asAdmin().persist()
+
+        expect: "across 10 concurrent rounds, one committed location replacement wins cleanly"
+        (1..10).each { int round ->
+            Location locA = persistDetailedLocation("ConcA${round}", -104.9903d, 39.7392d)
+            Location locB = persistDetailedLocation("ConcB${round}", -104.9850d, 39.7400d)
+            Location locC = persistDetailedLocation("ConcC${round}", -104.9800d, 39.7410d)
+            Organization org = track(organizationService.createOrganization(
+                    Organization.forCreation("Conc Replace Org ${round}", null, null, null, true)
+                            .withLocations([locA]),
+                    admin.id()
+            ))
+
+            List<HttpStatus> statuses = runConcurrentStatusPair(
+                    {
+                        organizationService.updateOrganization(
+                                org.id(),
+                                Organization.forUpdate(org.id(), org.name(), null, null, null, true)
+                                        .withLocations([locB]),
+                                admin.id()
+                        )
+                        return HttpStatus.OK
+                    },
+                    {
+                        organizationService.updateOrganization(
+                                org.id(),
+                                Organization.forUpdate(org.id(), org.name(), null, null, null, true)
+                                        .withLocations([locC]),
+                                admin.id()
+                        )
+                        return HttpStatus.OK
+                    }
+            )
+            List<UUID> finalLocationIds = findOrganizationLocationIds(org.id())
+            verifyAll {
+                statuses == [HttpStatus.OK, HttpStatus.OK]
+                finalLocationIds in [[locB.id()], [locC.id()]]
             }
         }
     }

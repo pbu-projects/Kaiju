@@ -2,8 +2,11 @@ package lol.pbu.kaiju.organization;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.locationtech.jts.geom.Point;
 
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +16,15 @@ public interface OrganizationService {
 
     @NonNull
     CursoredPage<Organization> getOrganizations(@NonNull CursoredPageable pageable);
+
+    @NonNull
+    Page<Organization> searchOrganizationsByName(@NonNull String name, boolean exact, @NonNull Pageable pageable);
+
+    @NonNull
+    Page<Organization> searchOrganizationsByLocation(@NonNull Point point, double radiusMeters, @NonNull Pageable pageable);
+
+    @NonNull
+    Page<Organization> searchOrganizationsByRegion(@NonNull UUID regionId, @NonNull Pageable pageable);
 
     @NonNull
     Optional<Organization> getOrganizationById(@NonNull UUID id);

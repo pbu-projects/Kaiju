@@ -11,6 +11,8 @@ import lol.pbu.kaiju.converter.JtsPointConverter;
 import org.jspecify.annotations.NonNull;
 import org.locationtech.jts.geom.Point;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,6 +22,16 @@ import static io.micronaut.data.model.query.builder.sql.Dialect.POSTGRES;
 public interface LocationRepository extends PageableRepository<Location, UUID> {
     @NonNull
     CursoredPage<Location> findAll(@NonNull CursoredPageable pageable);
+
+    @Query("""
+            SELECT id, name, address_line, city, state_province, postal_code, country_code, geom, timezone, accessibility_notes
+            FROM locations
+            WHERE id IN (:ids)
+            ORDER BY id
+            FOR KEY SHARE
+            """)
+    @NonNull
+    List<Location> findByIdInForKeyShare(@NonNull Collection<UUID> ids);
 
     long removeById(@NonNull UUID id);
 

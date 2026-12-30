@@ -4,6 +4,7 @@ import io.micronaut.core.convert.ConversionContext
 import io.micronaut.core.type.Argument
 import io.micronaut.data.model.CursoredPage
 import io.micronaut.data.model.CursoredPageable
+import io.micronaut.data.model.Page
 import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
@@ -432,6 +433,105 @@ class SpatialAndInputValidationSpec extends Specification {
         verifyAll(result) {
             content*.id == [id1, id3]
             cursors == [c1, c3]
+            !hasTotalSize()
+        }
+    }
+
+    @Unroll
+    def "hydratePage returns #scenario page without calling batchLoader"() {
+        given:
+        Pageable pageable = Pageable.from(0, 10)
+        Page<Map> page = Page.of(rows, pageable, expectedTotal)
+        AtomicBoolean loaderCalled = new AtomicBoolean(false)
+
+        when:
+        Page<Map> result = PageRequests.hydratePage(
+                page,
+                { it.id as UUID },
+                { ids -> loaderCalled.set(true); [] }
+        )
+
+        then:
+        verifyAll(result) {
+            !loaderCalled.get()
+            content == rows
+            hasTotalSize()
+            totalSize == expectedTotal
+        }
+
+        where:
+        scenario      | rows                     | expectedTotal
+        "empty"       | []                       | 0L
+        "all-null ID" | [[id: null], [id: null]] | 2L
+    }
+
+    def "hydratePage keeps order, drops missing IDs, deduplicates loader input, and preserves totals"() {
+        given:
+        UUID id1 = UUID.randomUUID()
+        UUID id2 = UUID.randomUUID()
+        UUID id3 = UUID.randomUUID()
+        UUID missingId = UUID.randomUUID()
+        Pageable pageable = Pageable.from(2, 10)
+        Page<Map> page = Page.of(
+                [[id: id3], [id: null], [id: missingId], [id: id1], [id: id3], [id: id2]],
+                pageable,
+                25L
+        )
+        List<Collection<UUID>> loaderInputs = []
+
+        when:
+        Page<Map> result = PageRequests.hydratePage(
+                page,
+                { it.id as UUID },
+                { Collection<UUID> ids ->
+                    loaderInputs << ids.toList()
+                    [
+                            [id: id2, label: "second"],
+                            [id: id1, label: "first"],
+                            [id: id1, label: "first-duplicate"],
+                            [id: id3, label: "third"]
+                    ]
+                }
+        )
+
+        then:
+        verifyAll(result) {
+            loaderInputs == [[id3, missingId, id1, id2]]
+            content == [
+                    [id: id3, label: "third"],
+                    [id: id1, label: "first"],
+                    [id: id3, label: "third"],
+                    [id: id2, label: "second"]
+            ]
+            result.pageable == pageable
+            hasTotalSize()
+            totalSize == 25L
+        }
+    }
+
+    def "hydratePage keeps missing totalSize absent when source page has no total"() {
+        given:
+        UUID id1 = UUID.randomUUID()
+        UUID id2 = UUID.randomUUID()
+        Pageable pageable = Pageable.from(0, 10)
+        Page<Map> page = Stub(Page) {
+            isEmpty() >> false
+            hasTotalSize() >> false
+            getPageable() >> pageable
+            getContent() >> [[id: id1], [id: id2]]
+        }
+
+        when:
+        Page<Map> result = PageRequests.hydratePage(
+                page,
+                { it.id as UUID },
+                { Collection<UUID> ids -> [[id: id2, label: "second"], [id: id1, label: "first"]] }
+        )
+
+        then:
+        verifyAll(result) {
+            content*.id == [id1, id2]
+            result.pageable == pageable
             !hasTotalSize()
         }
     }

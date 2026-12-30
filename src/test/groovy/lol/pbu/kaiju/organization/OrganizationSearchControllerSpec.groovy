@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization
 
+import io.micronaut.core.type.Argument
 import io.micronaut.data.annotation.Query
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Pageable
@@ -8,9 +9,11 @@ import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.client.exceptions.HttpClientResponseException
 import io.micronaut.http.uri.UriBuilder
+import io.micronaut.json.JsonMapper
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.location.Location
 import lol.pbu.kaiju.shared.Text
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Point
@@ -44,6 +47,9 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
     @Inject
     OrganizationController organizationController
 
+    @Inject
+    JsonMapper jsonMapper
+
     static class PageResponse<T> {
         List<T> content = []
         int totalSize
@@ -59,6 +65,9 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
         }
         List items = (body.content as List) ?: []
         List<Organization> orgs = items.collect { Map item ->
+            List<Location> locations = item.locations != null
+                    ? jsonMapper.readValue(jsonMapper.writeValueAsString(item.locations), Argument.listOf(Location))
+                    : null
             new Organization(
                     item.id ? UUID.fromString(item.id as String) : null,
                     item.name as String,
@@ -68,7 +77,7 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
                     item.isPublic != null ? (item.isPublic as Boolean) : true,
                     item.verificationStatus ? VerificationStatus.valueOf(item.verificationStatus as String) : null,
                     null,
-                    []
+                    locations
             )
         }
         int total = body.totalSize != null ? (body.totalSize as int) : orgs.size()
@@ -337,6 +346,110 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
             results.content.size() == 2
             results.content[0].id() == orgNearId
             results.content[1].id() == orgMidId
+        }
+    }
+
+    @Unroll
+    def "SEARCH | #searchType returns hydrated locations for matching organizations"() {
+        given: "a public verified organization linked to two detailed locations and a region"
+        String suffix = UUID.randomUUID().toString().take(8)
+        def loc1 = dataBuilder.location()
+                .withName("SearchLoc1 ${suffix}")
+                .withAddress("101 Main St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7392d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Step-free entry")
+                .persist()
+        def loc2 = dataBuilder.location()
+                .withName("SearchLoc2 ${suffix}")
+                .withAddress("202 Oak Ave", "Denver", "CO", "80203", "US")
+                .atPoint(-104.9850d, 39.7400d)
+                .withTimezone("America/Denver")
+                .withAccessibilityNotes("Elevator access")
+                .persist()
+        def org = dataBuilder.organization()
+                .withName("Hydrated Search Org ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(loc1)
+                .withLocation(loc2)
+                .persist()
+        def region = dataBuilder.region().withName("Hydrated Search Region ${suffix}").persist()
+        dataBuilder.linkOrganizationToRegion(org.id(), region.id())
+
+        when: "searching by #searchType"
+        PageResponse<Organization> results = switch (searchType) {
+            case "name" -> searchByName("Hydrated Search Org ${suffix}", true, Pageable.from(0, 10))
+            case "location" -> searchByLocation(-104.9903d, 39.7392d, 5000d, Pageable.from(0, 10))
+            case "region" -> searchByRegion(region.id(), Pageable.from(0, 10))
+            default -> throw new IllegalArgumentException(searchType)
+        }
+        Organization matched = results.content.find { it.id() == org.id() }
+
+        then: "both locations are returned with full hydrated fields"
+        verifyAll {
+            matched != null
+            matched.locations() != null
+            matched.locations()*.id() as Set == [loc1.id(), loc2.id()] as Set
+            [loc1, loc2].every { Location expected ->
+                Location actual = matched.locations().find { it.id() == expected.id() }
+                actual != null &&
+                        actual.name() == expected.name() &&
+                        actual.addressLine() == expected.addressLine() &&
+                        actual.city() == expected.city() &&
+                        actual.accessibilityNotes() == expected.accessibilityNotes() &&
+                        actual.timezone() == expected.timezone() &&
+                        actual.geom() != null &&
+                        Math.abs(actual.geom().x - expected.geom().x) < 1e-6 &&
+                        Math.abs(actual.geom().y - expected.geom().y) < 1e-6
+            }
+        }
+
+        where:
+        searchType << ["name", "location", "region"]
+    }
+
+    def "SEARCH BY LOCATION | keeps distance ordering and returns all linked locations when one is outside radius"() {
+        given: "an org with one location near center and one far outside radius, plus a second mid-distance org"
+        String suffix = UUID.randomUUID().toString().take(8)
+        def locInside = dataBuilder.location()
+                .withName("Inside Radius ${suffix}")
+                .withAddress("10 Center St", "Denver", "CO", "80202", "US")
+                .atPoint(-104.9903d, 39.7450d)
+                .persist()
+        def locOutside = dataBuilder.location()
+                .withName("Outside Radius ${suffix}")
+                .withAddress("900 Pearl St", "Boulder", "CO", "80302", "US")
+                .atPoint(-105.2705d, 40.0150d)
+                .persist()
+        def closestOrg = dataBuilder.organization()
+                .withName("MultiLoc Closest ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(locInside)
+                .withLocation(locOutside)
+                .persist()
+
+        def locMid = dataBuilder.location()
+                .withName("Mid Radius ${suffix}")
+                .withAddress("500 North Ave", "Denver", "CO", "80216", "US")
+                .atPoint(-104.9903d, 39.8100d)
+                .persist()
+        def midOrg = dataBuilder.organization()
+                .withName("SingleLoc Mid ${suffix}")
+                .asPublic()
+                .verified()
+                .withLocation(locMid)
+                .persist()
+
+        when: "searching within 15 km of Denver center"
+        PageResponse<Organization> results = searchByLocation(-104.9903d, 39.7392d, 15000d, Pageable.from(0, 10))
+
+        then: "organizations are ordered by closest matching location and all linked locations are hydrated"
+        verifyAll {
+            results.content*.id() == [closestOrg.id(), midOrg.id()]
+            results.content[0].locations()*.id() as Set == [locInside.id(), locOutside.id()] as Set
+            results.content[1].locations()*.id() == [locMid.id()]
         }
     }
 

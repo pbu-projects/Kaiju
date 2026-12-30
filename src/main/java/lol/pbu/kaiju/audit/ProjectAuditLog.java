@@ -70,4 +70,23 @@ public record ProjectAuditLog(
                 this.createdAt()
         );
     }
+
+    public ProjectAuditLog withProject(@NotNull Project newProject) {
+        return new ProjectAuditLog(
+                this.id(),
+                newProject,
+                this.actor(),
+                this.action(),
+                this.reason(),
+                this.createdAt()
+        );
+    }
+
+    public ProjectAuditLog withoutProjectOrganizationLocations() {
+        if (this.project() == null) {
+            return this;
+        }
+        Project cleaned = this.project().withoutOrganizationLocations();
+        return cleaned == this.project() ? this : withProject(cleaned);
+    }
 }
