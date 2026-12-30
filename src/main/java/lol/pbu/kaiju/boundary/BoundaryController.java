@@ -12,7 +12,9 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
@@ -45,8 +47,9 @@ public class BoundaryController {
      * @param pageable pagination and sorting parameters
      * @return a cursored page of {@link Boundary} records
      */
+    @CursoredQueryParams
     @Get
-    public CursoredPage<Boundary> getBoundaries(@Nullable @Valid CursoredPageable pageable) {
+    public CursoredPage<Boundary> getBoundaries(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
         return boundaryService.getBoundaries(pageable);
     }
 

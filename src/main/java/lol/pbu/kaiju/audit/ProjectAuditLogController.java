@@ -8,11 +8,14 @@ import io.micronaut.http.annotation.PathVariable;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.shared.PageRequests;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
@@ -23,6 +26,9 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class ProjectAuditLogController {
 
     public static final String DEFAULT_SORT_FIELD = "id";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            DEFAULT_SORT_FIELD, "action", "createdAt"
+    );
 
     private final ProjectAuditLogRepository projectAuditLogRepository;
 
@@ -32,9 +38,14 @@ public class ProjectAuditLogController {
         this.projectAuditLogRepository = projectAuditLogRepository;
     }
 
+    @CursoredQueryParams
     @Get
-    public CursoredPage<ProjectAuditLog> getProjectAuditLogs(@Nullable @Valid CursoredPageable pageable) {
-        return projectAuditLogRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<ProjectAuditLog> getProjectAuditLogs(
+            @Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable
+    ) {
+        return projectAuditLogRepository.findAll(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     @Get("/{id}")

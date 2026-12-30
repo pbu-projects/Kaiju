@@ -164,6 +164,75 @@ class SpatialAndInputValidationSpec extends Specification {
         }
     }
 
+    def "resolvePageable preserves allowed sort and requestTotal on unpaged CursoredPageable while resetting cursor and mode"() {
+        given:
+        Set<String> allowed = ["id", "name", "createdAt"] as Set
+        Sort customSort = Sort.of(Sort.Order.desc("createdAt"))
+        CursoredPageable unpaged = CursoredPageable.from(
+                2,
+                Pageable.Cursor.of("prev-token"),
+                Pageable.Mode.CURSOR_PREVIOUS,
+                15,
+                customSort,
+                false
+        ).withoutPaging()
+
+        when:
+        CursoredPageable resolved = PageRequests.resolvePageable(unpaged, "name", allowed)
+
+        then:
+        verifyAll(resolved) {
+            !isUnpaged()
+            size == PageRequests.DEFAULT_PAGE_SIZE
+            number == 0
+            cursor().isEmpty()
+            mode == Pageable.Mode.CURSOR_NEXT
+            !requestTotal()
+            sort == customSort
+        }
+    }
+
+    def "resolvePageable rejects disallowed sort on unpaged CursoredPageable with 400"() {
+        given:
+        Set<String> allowed = ["id", "name"] as Set
+        CursoredPageable unpagedDisallowed = CursoredPageable.from(
+                10,
+                Sort.of(Sort.Order.asc("geom"))
+        ).withoutPaging()
+
+        when:
+        PageRequests.resolvePageable(unpagedDisallowed, "name", allowed)
+
+        then:
+        HttpStatusException ex = thrown(HttpStatusException)
+        verifyAll(ex) {
+            status == HttpStatus.BAD_REQUEST
+            message == "Unsupported sort field: geom"
+        }
+    }
+
+    @Unroll
+    def "resolvePageable rejects invalid #scenario with 400 Bad Request"(
+            String scenario,
+            CursoredPageable invalidPageable,
+            String expectedMessage
+    ) {
+        when:
+        PageRequests.resolvePageable(invalidPageable, "name")
+
+        then:
+        HttpStatusException ex = thrown(HttpStatusException)
+        verifyAll(ex) {
+            status == HttpStatus.BAD_REQUEST
+            message == expectedMessage
+        }
+
+        where:
+        scenario        | invalidPageable | expectedMessage
+        "negative size" | CursoredPageable.from(0, null, Pageable.Mode.CURSOR_NEXT, -5, Sort.of(Sort.Order.asc("name")), true) | "Page size must be at least 1."
+        "negative page" | ([getNumber: { -1 }, getSize: { 20 }, isUnpaged: { false }, getMode: { Pageable.Mode.CURSOR_NEXT }, getSort: { Sort.UNSORTED }, cursor: { Optional.empty() }, requestTotal: { true }] as CursoredPageable) | "Page number must be at least 0."
+    }
+
     @Unroll
     def "normalizePageable normalizes #scenario pageable and strips client sort"(
             String scenario,

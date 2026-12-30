@@ -15,9 +15,12 @@ import jakarta.inject.Singleton;
 import lol.pbu.kaiju.shared.PageRequests;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Binds {@link CursoredPageable} query parameters (page, size, sort, cursor, mode, requestTotal) from HTTP requests.
@@ -25,11 +28,19 @@ import java.util.Optional;
 @Singleton
 public class CursoredPageableRequestArgumentBinder implements TypedRequestArgumentBinder<CursoredPageable> {
 
+    public static final int MAX_SORT_ORDERS = 5;
+    public static final int MAX_CURSOR_ELEMENTS = MAX_SORT_ORDERS + 2;
+
     private static final Argument<CursoredPageable> TYPE = Argument.of(CursoredPageable.class);
     private static final String NUMBER_PARAM = "number";
     private static final String CURSOR_PARAM = "cursor";
     private static final String MODE_PARAM = "mode";
     private static final String REQUEST_TOTAL_PARAM = "requestTotal";
+    private static final String INVALID_PAGE_NUMBER = "Invalid page number";
+    private static final String INVALID_CURSOR = "Invalid cursor";
+    private static final String INVALID_PAGINATION_MODE = "Invalid pagination mode";
+    private static final String INVALID_REQUEST_TOTAL = "Invalid requestTotal value";
+    private static final String INVALID_SORT_PARAMETER = "Invalid sort parameter";
 
     private final DataConfiguration.PageableConfiguration configuration;
 
@@ -65,7 +76,7 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
 
         int page = parsePageNumber(parameters, pageParam);
         int size = parameters.contains(sizeParam)
-                ? parseIntParam(parameters, sizeParam, 1, "Invalid page size")
+                ? Math.min(parseIntParam(parameters, sizeParam, 1, "Invalid page size"), PageRequests.MAX_PAGE_SIZE)
                 : PageRequests.DEFAULT_PAGE_SIZE;
         Pageable.Cursor cursor = parseCursor(parameters);
         Pageable.Mode mode = parseMode(parameters);
@@ -80,10 +91,10 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         int page = 0;
         boolean hasPageParam = parameters.contains(pageParam);
         if (hasPageParam) {
-            page = parseIntParam(parameters, pageParam, 0, "Invalid page number");
+            page = parseIntParam(parameters, pageParam, 0, INVALID_PAGE_NUMBER);
         }
         if (!NUMBER_PARAM.equals(pageParam) && parameters.contains(NUMBER_PARAM)) {
-            int number = parseIntParam(parameters, NUMBER_PARAM, 0, "Invalid page number");
+            int number = parseIntParam(parameters, NUMBER_PARAM, 0, INVALID_PAGE_NUMBER);
             if (!hasPageParam) {
                 page = number;
             }
@@ -92,7 +103,7 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
     }
 
     private int parseIntParam(HttpParameters parameters, String paramName, int minValue, String errorMessage) {
-        String rawValue = parameters.getFirst(paramName, String.class).orElse("");
+        String rawValue = requireSingleValue(parameters, paramName, errorMessage);
         try {
             int parsed = Integer.parseInt(rawValue.trim());
             if (parsed < minValue) {
@@ -104,13 +115,23 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         }
     }
 
+    private String requireSingleValue(HttpParameters parameters, String paramName, String errorMessage) {
+        List<String> values = parameters.getAll(paramName);
+        if (values.size() > 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, errorMessage);
+        }
+        return values.isEmpty() ? "" : Objects.requireNonNullElse(values.getFirst(), "");
+    }
+
     private Pageable.Cursor parseCursor(HttpParameters parameters) {
         if (!parameters.contains(CURSOR_PARAM)) {
             return null;
         }
         List<String> rawCursors = parameters.getAll(CURSOR_PARAM);
-        if (rawCursors.isEmpty() || rawCursors.stream().anyMatch(value -> value == null || value.isBlank())) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid cursor");
+        if (rawCursors.isEmpty()
+                || rawCursors.size() > MAX_CURSOR_ELEMENTS
+                || rawCursors.stream().anyMatch(value -> value == null || value.isBlank())) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_CURSOR);
         }
         List<Object> elements = new ArrayList<>(rawCursors);
         return Pageable.Cursor.of(elements);
@@ -120,18 +141,14 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         if (!parameters.contains(MODE_PARAM)) {
             return Pageable.Mode.CURSOR_NEXT;
         }
-        String rawMode = parameters.getFirst(MODE_PARAM, String.class).orElse("");
+        String rawMode = requireSingleValue(parameters, MODE_PARAM, INVALID_PAGINATION_MODE);
         if (rawMode.isBlank()) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination mode");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_PAGINATION_MODE);
         }
         try {
-            Pageable.Mode mode = Pageable.Mode.valueOf(rawMode.trim().toUpperCase(Locale.ENGLISH));
-            if (mode != Pageable.Mode.CURSOR_NEXT && mode != Pageable.Mode.CURSOR_PREVIOUS) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination mode");
-            }
-            return mode;
+            return CursorMode.valueOf(rawMode.trim().toUpperCase(Locale.ENGLISH)).toPageableMode();
         } catch (IllegalArgumentException _) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination mode");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_PAGINATION_MODE);
         }
     }
 
@@ -139,14 +156,14 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         if (!parameters.contains(REQUEST_TOTAL_PARAM)) {
             return true;
         }
-        String rawValue = parameters.getFirst(REQUEST_TOTAL_PARAM, String.class).orElse("").trim();
+        String rawValue = requireSingleValue(parameters, REQUEST_TOTAL_PARAM, INVALID_REQUEST_TOTAL).trim();
         if ("true".equalsIgnoreCase(rawValue)) {
             return true;
         }
         if ("false".equalsIgnoreCase(rawValue)) {
             return false;
         }
-        throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid requestTotal value");
+        throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_REQUEST_TOTAL);
     }
 
     private Sort parseSort(HttpParameters parameters, String sortParam) {
@@ -155,17 +172,28 @@ public class CursoredPageableRequestArgumentBinder implements TypedRequestArgume
         }
         List<String> rawOrders = parameters.getAll(sortParam);
         if (rawOrders.isEmpty()) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid sort parameter");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_SORT_PARAMETER);
+        }
+        if (rawOrders.size() > MAX_SORT_ORDERS) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Too many sort parameters");
         }
         List<Sort.Order> orders = rawOrders.stream()
                 .map(this::parseSortOrder)
                 .toList();
+        Set<String> seenProperties = new HashSet<>();
+        orders.stream()
+                .map(Sort.Order::getProperty)
+                .filter(property -> !seenProperties.add(property))
+                .findFirst()
+                .ifPresent(property -> {
+                    throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Duplicate sort property: " + property);
+                });
         return Sort.of(orders);
     }
 
     private Sort.Order parseSortOrder(String rawOrder) {
         if (rawOrder == null || rawOrder.isBlank()) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid sort parameter");
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, INVALID_SORT_PARAMETER);
         }
         String[] tokens = configuration.getSortDelimiterPattern().split(rawOrder, -1);
         if (tokens.length > 2) {

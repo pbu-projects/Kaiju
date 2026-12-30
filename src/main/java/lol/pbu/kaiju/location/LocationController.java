@@ -12,7 +12,9 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import org.jspecify.annotations.Nullable;
 
 import java.security.Principal;
@@ -39,8 +41,9 @@ public class LocationController {
         this.locationService = locationService;
     }
 
+    @CursoredQueryParams
     @Get
-    public CursoredPage<Location> getLocations(@Nullable @Valid CursoredPageable pageable) {
+    public CursoredPage<Location> getLocations(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
         return locationService.getLocations(pageable);
     }
 

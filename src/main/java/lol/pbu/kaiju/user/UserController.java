@@ -15,7 +15,9 @@ import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
 import io.micronaut.security.authentication.Authentication;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.security.ClaimExtractor;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.signup.ClaimSignupsResult;
@@ -26,6 +28,7 @@ import java.security.Principal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -38,6 +41,9 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_USER_MANAGE_CLAIM;
 public class UserController {
 
     public static final String DEFAULT_SORT_FIELD = "email";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", DEFAULT_SORT_FIELD, "role", "createdAt"
+    );
 
     private final UserService userService;
     private final SignupService signupService;
@@ -70,10 +76,11 @@ public class UserController {
         return signupService.claimGuestSignups(userId);
     }
 
+    @CursoredQueryParams
     @Get
     @Secured({SYSTEM_USER_MANAGE_CLAIM, SYSTEM_ADMIN_CLAIM})
-    public CursoredPage<User> getUsers(@Nullable @Valid CursoredPageable pageable) {
-        return userService.getUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<User> getUsers(@Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable) {
+        return userService.getUsers(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS));
     }
 
     @Get("/{id}")

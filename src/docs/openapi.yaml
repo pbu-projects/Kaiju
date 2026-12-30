@@ -45,6 +45,56 @@ paths:
     get:
       operationId: getAdministrativeRegionAuditLogs
       parameters:
+      - name: page
+        in: query
+        description: Zero-based page index (defaults to 0).
+        required: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       - name: regionId
         in: query
         explode: false
@@ -52,13 +102,6 @@ paths:
           type: string
           format: uuid
           nullable: true
-      - name: pageable
-        in: query
-        explode: false
-        schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
           description: getAdministrativeRegionAuditLogs 200 response
@@ -91,14 +134,56 @@ paths:
         pagination. Accessible to all authenticated platform roles.
       operationId: getAdministrativeRegions
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        description: "cursor pagination parameters (cursor, limit, sort)"
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: a page containing administrative region entities and next cursor
@@ -479,14 +564,56 @@ paths:
       description: Retrieves a paginated list of geographic boundaries.
       operationId: getBoundaries
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        description: pagination and sorting parameters
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: a cursored page of Boundary records
@@ -618,13 +745,56 @@ paths:
     get:
       operationId: getLocations
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getLocations 200 response
@@ -717,13 +887,56 @@ paths:
     get:
       operationId: getOrganizationAuditLogs
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getOrganizationAuditLogs 200 response
@@ -752,13 +965,56 @@ paths:
     get:
       operationId: getOrganizationUsers
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getOrganizationUsers 200 response
@@ -854,13 +1110,56 @@ paths:
     get:
       operationId: getOrganizations
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getOrganizations 200 response
@@ -1209,13 +1508,56 @@ paths:
     get:
       operationId: getProjectAuditLogs
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getProjectAuditLogs 200 response
@@ -1244,19 +1586,62 @@ paths:
     get:
       operationId: getProjects
       parameters:
+      - name: page
+        in: query
+        description: Zero-based page index (defaults to 0).
+        required: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       - name: title
         in: query
         explode: false
         schema:
           type: string
           nullable: true
-      - name: pageable
-        in: query
-        explode: false
-        schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
           description: getProjects 200 response
@@ -1727,14 +2112,56 @@ paths:
       description: Retrieves a paginated list of regional user associations.
       operationId: getRegionUsers
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        description: pagination and sorting parameters
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: a cursored page of RegionUser records
@@ -1851,6 +2278,56 @@ paths:
     get:
       operationId: getShifts
       parameters:
+      - name: page
+        in: query
+        description: Zero-based page index (defaults to 0).
+        required: false
+        schema:
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       - name: projectId
         in: query
         explode: false
@@ -1858,13 +2335,6 @@ paths:
           type: string
           format: uuid
           nullable: true
-      - name: pageable
-        in: query
-        explode: false
-        schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
       responses:
         "200":
           description: getShifts 200 response
@@ -2331,14 +2801,56 @@ paths:
       description: Retrieves a paginated list of tags.
       operationId: getTags
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        description: pagination and sorting parameters
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: a cursored page of tags
@@ -2433,13 +2945,56 @@ paths:
     get:
       operationId: getUsers
       parameters:
-      - name: pageable
+      - name: page
         in: query
-        explode: false
+        description: Zero-based page index (defaults to 0).
+        required: false
         schema:
-          nullable: true
-          allOf:
-          - $ref: "#/components/schemas/CursoredPageable"
+          minimum: 0
+          type: integer
+          format: int32
+      - name: size
+        in: query
+        description: "Page size (defaults to 20, capped at 100)."
+        required: false
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+          format: int32
+      - name: sort
+        in: query
+        description: "Sort order as field or field,asc|desc. Repeat up to 5 times."
+        required: false
+        explode: true
+        schema:
+          maxItems: 5
+          type: array
+          items:
+            type: string
+      - name: cursor
+        in: query
+        description: Cursor elements from a previous page response. Repeat up to 7
+          times.
+        required: false
+        explode: true
+        schema:
+          maxItems: 7
+          type: array
+          items:
+            type: string
+      - name: mode
+        in: query
+        description: Cursor direction (defaults to CURSOR_NEXT).
+        required: false
+        schema:
+          $ref: "#/components/schemas/CursorMode"
+      - name: requestTotal
+        in: query
+        description: Whether to calculate total item count (defaults to true).
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: getUsers 200 response
@@ -3309,6 +3864,12 @@ components:
       description: Input for creating a new user account. The `role` field is optional
         and defaults to `STANDARD_USER`. Only system administrators can assign a role
         higher than `STANDARD_USER`.
+    CursorMode:
+      type: string
+      description: Cursor pagination direction.
+      enum:
+      - CURSOR_NEXT
+      - CURSOR_PREVIOUS
     CursoredPage_AdministrativeRegionAuditLog_:
       required:
       - cursors
@@ -3582,20 +4143,6 @@ components:
             type: array
             items:
               $ref: "#/components/schemas/Pageable.Cursor"
-    CursoredPageable:
-      required:
-      - backward
-      - mode
-      type: object
-      allOf:
-      - $ref: "#/components/schemas/Pageable"
-      - $ref: "#/components/schemas/Sort"
-      - type: object
-        properties:
-          backward:
-            type: boolean
-          mode:
-            $ref: "#/components/schemas/Pageable.Mode"
     Envelope:
       type: object
       properties:

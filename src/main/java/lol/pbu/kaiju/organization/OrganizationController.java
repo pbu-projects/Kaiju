@@ -15,10 +15,12 @@ import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import lol.pbu.kaiju.config.CursoredQueryParams;
 import lol.pbu.kaiju.moderation.ModerationService;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.shared.PageRequests;
@@ -32,6 +34,7 @@ import org.locationtech.jts.geom.Point;
 import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.security.rules.SecurityRule.IS_AUTHENTICATED;
@@ -45,6 +48,10 @@ import static lol.pbu.kaiju.security.Permission.SYSTEM_ADMIN_CLAIM;
 public class OrganizationController {
 
     public static final String DEFAULT_SORT_FIELD = "name";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", DEFAULT_SORT_FIELD, "parentId", "isPublic", "verificationStatus",
+            "verificationExpiresAt", "slug", "organizationType"
+    );
 
     private final OrganizationService organizationService;
     private final OrganizationRepository organizationRepository;
@@ -66,10 +73,15 @@ public class OrganizationController {
         this.moderationService = moderationService;
     }
 
+    @CursoredQueryParams
     @Secured(SYSTEM_ADMIN_CLAIM)
     @Get
-    public CursoredPage<Organization> getOrganizations(@Nullable @Valid CursoredPageable pageable) {
-        return organizationService.getOrganizations(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+    public CursoredPage<Organization> getOrganizations(
+            @Parameter(hidden = true) @Nullable @Valid CursoredPageable pageable
+    ) {
+        return organizationService.getOrganizations(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     /**

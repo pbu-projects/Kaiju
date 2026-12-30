@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Point;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.micronaut.http.HttpStatus.BAD_REQUEST;
@@ -25,6 +26,9 @@ import static io.micronaut.http.HttpStatus.NOT_FOUND;
 public class LocationService {
 
     public static final String DEFAULT_SORT_FIELD = "name";
+    public static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", DEFAULT_SORT_FIELD, "addressLine", "city", "stateProvince", "postalCode", "countryCode", "timezone"
+    );
     private static final String LOCATION_NOT_FOUND = "Location not found";
     private static final String COORDINATES_REQUIRED = "Location coordinates are required.";
 
@@ -44,7 +48,9 @@ public class LocationService {
 
     @Transactional(readOnly = true)
     public CursoredPage<Location> getLocations(@Nullable CursoredPageable pageable) {
-        return locationRepository.findAll(PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD));
+        return locationRepository.findAll(
+                PageRequests.resolvePageable(pageable, DEFAULT_SORT_FIELD, ALLOWED_SORT_FIELDS)
+        );
     }
 
     @Transactional(readOnly = true)
