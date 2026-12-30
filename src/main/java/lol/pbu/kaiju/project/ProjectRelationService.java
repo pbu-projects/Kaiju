@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.project;
 
+import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.transaction.annotation.Transactional;
@@ -9,6 +10,7 @@ import lol.pbu.kaiju.boundary.BoundaryRepository;
 import lol.pbu.kaiju.location.Location;
 import lol.pbu.kaiju.location.LocationRepository;
 import lol.pbu.kaiju.location.LocationTimezones;
+import lol.pbu.kaiju.shared.BatchInserts;
 import lol.pbu.kaiju.shared.Text;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -30,21 +32,31 @@ import java.util.stream.IntStream;
 @Singleton
 public class ProjectRelationService {
 
+    private static final String INSERT_PROJECT_LOCATIONS_SQL =
+            "INSERT INTO project_locations (project_id, location_id) "
+                    + "SELECT ?, id FROM UNNEST(?::uuid[]) AS id ON CONFLICT DO NOTHING";
+    private static final String INSERT_PROJECT_BOUNDARIES_SQL =
+            "INSERT INTO project_boundaries (project_id, boundary_id) "
+                    + "SELECT ?, id FROM UNNEST(?::uuid[]) AS id ON CONFLICT DO NOTHING";
+
     private final ProjectRepository projectRepository;
     private final LocationRepository locationRepository;
     private final BoundaryRepository boundaryRepository;
     private final ProjectContributionRepository projectContributionRepository;
+    private final JdbcOperations jdbcOperations;
 
     public ProjectRelationService(
             ProjectRepository projectRepository,
             LocationRepository locationRepository,
             BoundaryRepository boundaryRepository,
-            ProjectContributionRepository projectContributionRepository
+            ProjectContributionRepository projectContributionRepository,
+            JdbcOperations jdbcOperations
     ) {
         this.projectRepository = projectRepository;
         this.locationRepository = locationRepository;
         this.boundaryRepository = boundaryRepository;
         this.projectContributionRepository = projectContributionRepository;
+        this.jdbcOperations = jdbcOperations;
     }
 
     public void validateContributions(@Nullable List<ProjectContribution> contributions) {
@@ -72,7 +84,7 @@ public class ProjectRelationService {
     public PreparedRelations prepareForCreate(@NonNull Project project) {
         List<Location> requestedLocations = project.locations();
         List<Location> domainLocations = requestedLocations != null
-                ? LocationTimezones.resolveNewLocations(locationRepository, requestedLocations)
+                ? LocationTimezones.resolveNewLocations(jdbcOperations, requestedLocations)
                 : List.of();
         List<Boundary> domainBoundaries = nonNullList(project.boundaries());
         List<ProjectContribution> domainContributions = normalizeContributions(project.contributions());
@@ -197,11 +209,12 @@ public class ProjectRelationService {
         if (requestedLocations == null) {
             return existingLocations;
         }
+        List<Location> resolved = LocationTimezones.resolveNewLocations(jdbcOperations, requestedLocations);
         return matchExistingRelations(
-                requestedLocations,
+                resolved,
                 existingLocations,
                 Location::id,
-                loc -> LocationTimezones.withResolvedTimezone(locationRepository, loc),
+                UnaryOperator.identity(),
                 ProjectRelationService::sameSemanticLocation
         );
     }
@@ -303,7 +316,9 @@ public class ProjectRelationService {
                         Location::id,
                         locationRepository::save,
                         projectRepository::deleteProjectLocations,
-                        projectRepository::addProjectLocation
+                        (pid, locationIds) -> BatchInserts.insertJoinIds(
+                                jdbcOperations, INSERT_PROJECT_LOCATIONS_SQL, pid, locationIds
+                        )
                 )
         );
     }
@@ -325,7 +340,9 @@ public class ProjectRelationService {
                         Boundary::id,
                         boundaryRepository::save,
                         projectRepository::deleteProjectBoundaries,
-                        projectRepository::addProjectBoundary
+                        (pid, boundaryIds) -> BatchInserts.insertJoinIds(
+                                jdbcOperations, INSERT_PROJECT_BOUNDARIES_SQL, pid, boundaryIds
+                        )
                 )
         );
     }
@@ -369,10 +386,13 @@ public class ProjectRelationService {
         if (!existing.isEmpty()) {
             store.deleteAllForProject().accept(projectId);
         }
-        persisted.stream()
+        List<UUID> relationIds = persisted.stream()
                 .map(store.idExtractor())
                 .filter(Objects::nonNull)
-                .forEach(relationId -> store.addRelationForProject().accept(projectId, relationId));
+                .toList();
+        if (!relationIds.isEmpty()) {
+            store.addRelationsForProject().accept(projectId, relationIds);
+        }
         return persisted;
     }
 
@@ -453,7 +473,7 @@ public class ProjectRelationService {
             Function<T, UUID> idExtractor,
             UnaryOperator<T> repositorySaver,
             Consumer<UUID> deleteAllForProject,
-            BiConsumer<UUID, UUID> addRelationForProject
+            BiConsumer<UUID, List<UUID>> addRelationsForProject
     ) {
     }
 

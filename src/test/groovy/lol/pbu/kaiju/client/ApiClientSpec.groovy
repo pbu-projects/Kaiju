@@ -44,6 +44,7 @@ import lol.pbu.kaiju.client.model.OrganizationUser
 import lol.pbu.kaiju.client.model.PageOrganization
 import lol.pbu.kaiju.client.model.PagePersonalPlanView
 import lol.pbu.kaiju.client.model.PageProjectSearchCard
+import lol.pbu.kaiju.client.model.PageRegionSummary
 import lol.pbu.kaiju.client.model.Pageable
 import lol.pbu.kaiju.client.model.PageableMode
 import lol.pbu.kaiju.client.model.PersonalPlanView
@@ -60,6 +61,7 @@ import lol.pbu.kaiju.client.model.ProjectSearchSort
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
 import lol.pbu.kaiju.client.model.RegionAuditAction
+import lol.pbu.kaiju.client.model.RegionSummary
 import lol.pbu.kaiju.client.model.RegionUser
 import lol.pbu.kaiju.client.model.RejectProjectRequest
 import lol.pbu.kaiju.client.model.ShiftSignupView
@@ -172,6 +174,30 @@ class ApiClientSpec extends BaseControllerSpec {
         verifyAll(region) {
             it != null
             id == TestPersonas.COLORADO_STATE_REGION_ID
+        }
+    }
+
+    def "can read state, county, and city region summaries"() {
+        given: "a logged in global admin and a page request"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        Pageable regionPageable = new Pageable([], 0, 20, PageableMode.OFFSET, new Sort([]))
+
+        when: "fetching state, county, and city region summaries via DefaultApi"
+        PageRegionSummary statesPage = defaultApi.getStates(regionPageable)
+        RegionSummary coSummary = defaultApi.findState("CO")
+        PageRegionSummary countiesPage = defaultApi.getCounties("CO", regionPageable)
+        PageRegionSummary citiesPage = defaultApi.getCities("CO", "Denver", regionPageable)
+
+        then: "paginated region summaries are returned"
+        verifyAll {
+            statesPage != null
+            statesPage.content.any { it.stateCode == "CO" }
+            coSummary != null
+            coSummary.stateCode == "CO"
+            countiesPage != null
+            countiesPage.content.any { it.name.contains("Denver County") }
+            citiesPage != null
+            citiesPage.content.any { it.name.contains("Denver") }
         }
     }
 

@@ -1,6 +1,7 @@
 package lol.pbu.kaiju.project
 
 import io.micronaut.data.exceptions.DataAccessException
+import io.micronaut.data.jdbc.runtime.JdbcOperations
 import io.micronaut.data.model.Sort
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.exceptions.HttpStatusException
@@ -283,7 +284,8 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                 mockProjectRepo,
                 Mock(LocationRepository),
                 Mock(BoundaryRepository),
-                mockContributionRepo
+                mockContributionRepo,
+                Mock(JdbcOperations)
         )
         ProjectAccessService unitAccessService = new ProjectAccessService(
                 mockOrgRepo,
@@ -1102,5 +1104,151 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         expectedStatus = boundaryScope == "IN_REGION"
                 ? ProjectStatus.ACTIVE
                 : (actorRole == "ORG_MANAGER" ? ProjectStatus.PENDING : null)
+    }
+
+    def "ProjectService | resolves timezones and links multiple locations and boundaries on create"() {
+        given: "an org, four unsaved locations across Denver, Chicago, duplicate Denver, and an ocean fallback point, plus two boundaries"
+        def ctx = createEdgeProjectContext()
+        Location denver1 = Location.forCreation(
+                "Denver One", "100 Main St", "Denver", "CO", "80202", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(-104.9903d, 39.7392d)),
+                null, null
+        )
+        Location chicago = Location.forCreation(
+                "Chicago Site", "200 State St", "Chicago", "IL", "60601", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(-87.6298d, 41.8781d)),
+                null, null
+        )
+        Location denverDup = Location.forCreation(
+                "Denver Two", "101 Main St", "Denver", "CO", "80202", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(-104.9903d, 39.7392d)),
+                null, null
+        )
+        Location oceanFallback = Location.forCreation(
+                "Ocean Site", "0 Sea St", "Nowhere", "XX", "00000", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(0.0d, 0.0d)),
+                "  UTC  ", null
+        )
+        Boundary bnd1 = Boundary.forCreation(
+                "Batch Bnd 1",
+                dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-105.0, 39.65), new Coordinate(-104.8, 39.65),
+                        new Coordinate(-104.8, 39.75), new Coordinate(-105.0, 39.65)
+                ] as Coordinate[])
+        )
+        Boundary bnd2 = Boundary.forCreation(
+                "Batch Bnd 2",
+                dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-87.7, 41.8), new Coordinate(-87.5, 41.8),
+                        new Coordinate(-87.5, 41.9), new Coordinate(-87.7, 41.8)
+                ] as Coordinate[])
+        )
+
+        when: "creating a project with all four locations and two boundaries"
+        Project created = track(projectService.createProject(
+                Project.forCreation(
+                        ctx.org,
+                        null,
+                        "Batch Geo Project ${UUID.randomUUID().toString().take(6)}",
+                        "Description with at least twenty characters here.",
+                        ProjectType.STANDARD,
+                        ProjectStatus.DRAFT,
+                        [denver1, chicago, denverDup, oceanFallback],
+                        [bnd1, bnd2]
+                ),
+                ctx.admin.id()
+        ))
+        created.locations().each { trackLocation(it.id()) }
+        created.boundaries().each { trackBoundary(it.id()) }
+
+        then: "timezones are resolved in batch with fallback and all join links are persisted"
+        Project reloadedCreate = projectService.getProjectById(created.id()).orElseThrow()
+        verifyAll {
+            reloadedCreate.locations().size() == 4
+            reloadedCreate.locations().find { it.name() == "Denver One" }?.timezone() == "America/Denver"
+            reloadedCreate.locations().find { it.name() == "Chicago Site" }?.timezone() == "America/Chicago"
+            reloadedCreate.locations().find { it.name() == "Denver Two" }?.timezone() == "America/Denver"
+            reloadedCreate.locations().find { it.name() == "Ocean Site" }?.timezone() == "UTC"
+            reloadedCreate.boundaries().size() == 2
+        }
+    }
+
+    def "ProjectService | resolves new location timezones and skips duplicate links on update"() {
+        given: "an existing project with one location and one boundary, plus a new Phoenix location and a new boundary"
+        def ctx = createEdgeProjectContext()
+        Location denver1 = Location.forCreation(
+                "Denver One", "100 Main St", "Denver", "CO", "80202", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(-104.9903d, 39.7392d)),
+                null, null
+        )
+        Boundary bnd1 = Boundary.forCreation(
+                "Batch Bnd 1",
+                dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-105.0, 39.65), new Coordinate(-104.8, 39.65),
+                        new Coordinate(-104.8, 39.75), new Coordinate(-105.0, 39.65)
+                ] as Coordinate[])
+        )
+        Project created = track(projectService.createProject(
+                Project.forCreation(
+                        ctx.org,
+                        null,
+                        "Batch Update Project ${UUID.randomUUID().toString().take(6)}",
+                        "Description with at least twenty characters here.",
+                        ProjectType.STANDARD,
+                        ProjectStatus.DRAFT,
+                        [denver1],
+                        [bnd1]
+                ),
+                ctx.admin.id()
+        ))
+        created.locations().each { trackLocation(it.id()) }
+        created.boundaries().each { trackBoundary(it.id()) }
+
+        Location existingDenver = created.locations().find { it.name() == "Denver One" }
+        Boundary existingBnd1 = created.boundaries().find { it.name() == "Batch Bnd 1" }
+        Location phoenix = Location.forCreation(
+                "Phoenix Site", "300 Central Ave", "Phoenix", "AZ", "85004", "US",
+                dataBuilder.geometryFactory.createPoint(new Coordinate(-112.074d, 33.448d)),
+                null, null
+        )
+        Boundary bnd3 = Boundary.forCreation(
+                "Batch Bnd 3",
+                dataBuilder.geometryFactory.createPolygon([
+                        new Coordinate(-112.1, 33.4), new Coordinate(-112.0, 33.4),
+                        new Coordinate(-112.0, 33.5), new Coordinate(-112.1, 33.4)
+                ] as Coordinate[])
+        )
+
+        when: "updating the project with a mix of existing and new locations/boundaries including duplicate references"
+        Project updated = projectService.updateProject(
+                created.id(),
+                Project.forUpdate(
+                        created.id(),
+                        ctx.org,
+                        null,
+                        created.title(),
+                        created.description(),
+                        ProjectType.STANDARD,
+                        [existingDenver, phoenix, existingDenver],
+                        [existingBnd1, bnd3, existingBnd1]
+                ),
+                ctx.admin.id()
+        )
+        updated.locations().each { trackLocation(it.id()) }
+        updated.boundaries().each { trackBoundary(it.id()) }
+
+        then: "updated locations get Phoenix timezone via batch resolution and join tables deduplicate duplicate IDs"
+        Project reloadedUpdate = projectService.getProjectById(created.id()).orElseThrow()
+        verifyAll {
+            reloadedUpdate.locations().find { it.name() == "Phoenix Site" }?.timezone() == "America/Phoenix"
+            reloadedUpdate.locations()*.id() as Set == [
+                    existingDenver.id(),
+                    updated.locations().find { it.name() == "Phoenix Site" }?.id()
+            ] as Set
+            reloadedUpdate.boundaries()*.id() as Set == [
+                    existingBnd1.id(),
+                    updated.boundaries().find { it.name() == "Batch Bnd 3" }?.id()
+            ] as Set
+        }
     }
 }

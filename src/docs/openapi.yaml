@@ -213,8 +213,9 @@ paths:
                 $ref: "#/components/schemas/AdministrativeRegion"
   /administrative-regions/cities:
     get:
-      summary: "Lists cities, optionally filtered by state and county."
-      description: "Lists cities, optionally filtered by state and county."
+      summary: "Lists city region summaries, optionally filtered by state and county."
+      description: "Lists city region summaries, optionally filtered by state and\
+        \ county."
       operationId: getCities
       parameters:
       - name: state
@@ -231,19 +232,27 @@ paths:
         schema:
           type: string
           nullable: true
+      - name: pageable
+        in: query
+        description: pagination parameters
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
       responses:
         "200":
-          description: list of matching city regions
+          description: page of matching city region summaries
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/AdministrativeRegion"
+                $ref: "#/components/schemas/Page_RegionSummary_"
   /administrative-regions/counties:
     get:
-      summary: "Lists counties, optionally filtered by state code or name."
-      description: "Lists counties, optionally filtered by state code or name."
+      summary: "Lists county region summaries, optionally filtered by state code or\
+        \ name."
+      description: "Lists county region summaries, optionally filtered by state code\
+        \ or name."
       operationId: getCounties
       parameters:
       - name: state
@@ -253,15 +262,21 @@ paths:
         schema:
           type: string
           nullable: true
+      - name: pageable
+        in: query
+        description: pagination parameters
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
       responses:
         "200":
-          description: list of matching county regions
+          description: page of matching county region summaries
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/AdministrativeRegion"
+                $ref: "#/components/schemas/Page_RegionSummary_"
   /administrative-regions/resolve:
     get:
       summary: "Resolves latitude and longitude coordinates to state, county, city,\
@@ -346,22 +361,30 @@ paths:
                   $ref: "#/components/schemas/RegionSpecialist"
   /administrative-regions/states:
     get:
-      summary: Lists all state and territory regions sorted by name.
-      description: Lists all state and territory regions sorted by name.
+      summary: Lists state and territory region summaries sorted by name.
+      description: Lists state and territory region summaries sorted by name.
       operationId: getStates
+      parameters:
+      - name: pageable
+        in: query
+        description: pagination parameters
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
       responses:
         "200":
-          description: list of level-1 administrative regions
+          description: page of level-1 region summaries
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/AdministrativeRegion"
+                $ref: "#/components/schemas/Page_RegionSummary_"
   /administrative-regions/states/{state}:
     get:
-      summary: Finds a state or territory region by two-letter code or name.
-      description: Finds a state or territory region by two-letter code or name.
+      summary: Finds a state or territory region summary by two-letter code or name.
+      description: Finds a state or territory region summary by two-letter code or
+        name.
       operationId: findState
       parameters:
       - name: state
@@ -372,11 +395,11 @@ paths:
           type: string
       responses:
         "200":
-          description: "the matching state region, or empty if not found"
+          description: "the matching state region summary, or empty if not found"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AdministrativeRegion"
+                $ref: "#/components/schemas/RegionSummary"
   /administrative-regions/sync/us/states:
     post:
       summary: Syncs all US state and territory boundaries from US Census Bureau TIGERweb.
@@ -4912,6 +4935,21 @@ components:
           totalPages:
             type: integer
             format: int32
+    Page_RegionSummary_:
+      required:
+      - totalPages
+      - totalSize
+      type: object
+      allOf:
+      - $ref: "#/components/schemas/Slice_RegionSummary_"
+      - type: object
+        properties:
+          totalSize:
+            type: integer
+            format: int64
+          totalPages:
+            type: integer
+            format: int32
     Page_RegionUser_:
       required:
       - totalPages
@@ -5725,6 +5763,38 @@ components:
           format: double
       description: Public summary of an active regional specialist assigned to an
         administrative region.
+    RegionSummary:
+      required:
+      - id
+      - name
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        parentRegionId:
+          type: string
+          format: uuid
+          nullable: true
+        level:
+          type: integer
+          format: int32
+          nullable: true
+        countryCode:
+          type: string
+          nullable: true
+        stateCode:
+          type: string
+          nullable: true
+        timeZone:
+          type: string
+          nullable: true
+        geoid:
+          type: string
+          nullable: true
+      description: Lightweight administrative region summary without boundary geometry.
     RegionUser:
       required:
       - id
@@ -6327,6 +6397,37 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Project"
+        pageable:
+          $ref: "#/components/schemas/Pageable"
+        pageNumber:
+          type: integer
+          format: int32
+        offset:
+          type: integer
+          format: int64
+        size:
+          type: integer
+          format: int32
+        empty:
+          type: boolean
+        numberOfElements:
+          type: integer
+          format: int32
+    Slice_RegionSummary_:
+      required:
+      - content
+      - empty
+      - numberOfElements
+      - offset
+      - pageNumber
+      - pageable
+      - size
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegionSummary"
         pageable:
           $ref: "#/components/schemas/Pageable"
         pageNumber:

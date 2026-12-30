@@ -63,6 +63,7 @@ import lol.pbu.kaiju.client.model.OrganizationUser;
 import lol.pbu.kaiju.client.model.PageOrganization;
 import lol.pbu.kaiju.client.model.PagePersonalPlanView;
 import lol.pbu.kaiju.client.model.PageProjectSearchCard;
+import lol.pbu.kaiju.client.model.PageRegionSummary;
 import lol.pbu.kaiju.client.model.Pageable;
 import lol.pbu.kaiju.client.model.PersonalPlanView;
 import lol.pbu.kaiju.client.model.PhysicalDemand;
@@ -74,6 +75,7 @@ import lol.pbu.kaiju.client.model.ProjectLocationsView;
 import lol.pbu.kaiju.client.model.ProjectSearchSort;
 import lol.pbu.kaiju.client.model.RegionCoordinateResolution;
 import lol.pbu.kaiju.client.model.RegionSpecialist;
+import lol.pbu.kaiju.client.model.RegionSummary;
 import lol.pbu.kaiju.client.model.RegionUser;
 import lol.pbu.kaiju.client.model.RejectProjectRequest;
 import lol.pbu.kaiju.client.model.ResendManagementLinkRequest;
@@ -470,15 +472,15 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Finds a state or territory region by two-letter code or name.}
-     * Finds a state or territory region by two-letter code or name.
+     * {@summary Finds a state or territory region summary by two-letter code or name.}
+     * Finds a state or territory region summary by two-letter code or name.
      *
      * @param state two-letter code, full name, or prefix (required)
      *
-     * @return the matching state region, or empty if not found (status code 200)
+     * @return the matching state region summary, or empty if not found (status code 200)
      */
     @Get("/administrative-regions/states/{state}")
-    AdministrativeRegion findState(
+    RegionSummary findState(
         @PathVariable("state") @NotNull String state
     );
 
@@ -591,31 +593,35 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Lists cities, optionally filtered by state and county.}
-     * Lists cities, optionally filtered by state and county.
+     * {@summary Lists city region summaries, optionally filtered by state and county.}
+     * Lists city region summaries, optionally filtered by state and county.
      *
      * @param state optional state code or name filter (optional)
      * @param county optional county name filter (optional)
+     * @param pageable pagination parameters (optional)
      *
-     * @return list of matching city regions (status code 200)
+     * @return page of matching city region summaries (status code 200)
      */
     @Get("/administrative-regions/cities")
-    List<@Valid AdministrativeRegion> getCities(
+    PageRegionSummary getCities(
         @QueryValue("state") @Nullable String state,
-        @QueryValue("county") @Nullable String county
+        @QueryValue("county") @Nullable String county,
+        @QueryValue("pageable") @Nullable @Valid Pageable pageable
     );
 
     /**
-     * {@summary Lists counties, optionally filtered by state code or name.}
-     * Lists counties, optionally filtered by state code or name.
+     * {@summary Lists county region summaries, optionally filtered by state code or name.}
+     * Lists county region summaries, optionally filtered by state code or name.
      *
      * @param state optional two-letter code or state name filter (optional)
+     * @param pageable pagination parameters (optional)
      *
-     * @return list of matching county regions (status code 200)
+     * @return page of matching county region summaries (status code 200)
      */
     @Get("/administrative-regions/counties")
-    List<@Valid AdministrativeRegion> getCounties(
-        @QueryValue("state") @Nullable String state
+    PageRegionSummary getCounties(
+        @QueryValue("state") @Nullable String state,
+        @QueryValue("pageable") @Nullable @Valid Pageable pageable
     );
 
     /**
@@ -1079,13 +1085,17 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Lists all state and territory regions sorted by name.}
-     * Lists all state and territory regions sorted by name.
+     * {@summary Lists state and territory region summaries sorted by name.}
+     * Lists state and territory region summaries sorted by name.
      *
-     * @return list of level-1 administrative regions (status code 200)
+     * @param pageable pagination parameters (optional)
+     *
+     * @return page of level-1 region summaries (status code 200)
      */
     @Get("/administrative-regions/states")
-    List<@Valid AdministrativeRegion> getStates();
+    PageRegionSummary getStates(
+        @QueryValue("pageable") @Nullable @Valid Pageable pageable
+    );
 
     /**
      * {@summary Retrieves a specific tag by its identifier.}

@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.shift;
 
+import io.micronaut.data.jdbc.runtime.JdbcOperations;
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
 import io.micronaut.data.model.Sort;
@@ -14,6 +15,7 @@ import lol.pbu.kaiju.project.ProjectRepository;
 import lol.pbu.kaiju.project.ProjectStatus;
 import lol.pbu.kaiju.security.AuthorizationService;
 import lol.pbu.kaiju.security.Permission;
+import lol.pbu.kaiju.shared.BatchInserts;
 import lol.pbu.kaiju.shared.PageRequests;
 import lol.pbu.kaiju.tag.Tag;
 import lol.pbu.kaiju.tag.TagRepository;
@@ -36,6 +38,9 @@ public class DefaultShiftService implements ShiftService {
 
     private static final String SHIFT_NOT_FOUND = "Shift not found";
     private static final String SLOT_NOT_FOUND = "Slot not found";
+    private static final String INSERT_SHIFT_TAGS_SQL =
+            "INSERT INTO shift_tags (shift_id, tag_id) "
+                    + "SELECT ?, id FROM UNNEST(?::uuid[]) AS id ON CONFLICT DO NOTHING";
     private static final Set<ProjectStatus> EDITABLE_PROJECT_STATUSES = Set.of(
             ProjectStatus.DRAFT,
             ProjectStatus.PENDING,
@@ -48,6 +53,7 @@ public class DefaultShiftService implements ShiftService {
     private final LocationRepository locationRepository;
     private final TagRepository tagRepository;
     private final AuthorizationService authorizationService;
+    private final JdbcOperations jdbcOperations;
 
     public DefaultShiftService(
             ShiftRepository shiftRepository,
@@ -55,7 +61,8 @@ public class DefaultShiftService implements ShiftService {
             ProjectRepository projectRepository,
             LocationRepository locationRepository,
             TagRepository tagRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            JdbcOperations jdbcOperations
     ) {
         this.shiftRepository = shiftRepository;
         this.shiftSlotRepository = shiftSlotRepository;
@@ -63,6 +70,7 @@ public class DefaultShiftService implements ShiftService {
         this.locationRepository = locationRepository;
         this.tagRepository = tagRepository;
         this.authorizationService = authorizationService;
+        this.jdbcOperations = jdbcOperations;
     }
 
     @Override
@@ -365,10 +373,11 @@ public class DefaultShiftService implements ShiftService {
         if (replaceExisting) {
             shiftRepository.deleteShiftTags(shiftId);
         }
-        tags.stream()
+        List<UUID> tagIds = tags.stream()
                 .map(Tag::id)
                 .filter(Objects::nonNull)
-                .forEach(tagId -> shiftRepository.addShiftTag(shiftId, tagId));
+                .toList();
+        BatchInserts.insertJoinIds(jdbcOperations, INSERT_SHIFT_TAGS_SQL, shiftId, tagIds);
     }
 
     @Override

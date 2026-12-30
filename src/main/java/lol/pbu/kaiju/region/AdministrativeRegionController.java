@@ -2,6 +2,8 @@ package lol.pbu.kaiju.region;
 
 import io.micronaut.data.model.CursoredPage;
 import io.micronaut.data.model.CursoredPageable;
+import io.micronaut.data.model.Page;
+import io.micronaut.data.model.Pageable;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Delete;
@@ -98,50 +100,57 @@ public class AdministrativeRegionController {
     }
 
     /**
-     * Lists all state and territory regions sorted by name.
+     * Lists state and territory region summaries sorted by name.
      *
-     * @return list of level-1 administrative regions
+     * @param pageable pagination parameters
+     * @return page of level-1 region summaries
      */
     @Get("/states")
-    public List<AdministrativeRegion> getStates() {
-        return administrativeRegionService.getStates();
+    public Page<RegionSummary> getStates(@Nullable @Valid Pageable pageable) {
+        return administrativeRegionService.getStates(PageRequests.normalizePageable(pageable));
     }
 
     /**
-     * Finds a state or territory region by two-letter code or name.
+     * Finds a state or territory region summary by two-letter code or name.
      *
      * @param state two-letter code, full name, or prefix
-     * @return the matching state region, or empty if not found
+     * @return the matching state region summary, or empty if not found
      */
     @Get("/states/{state}")
-    public Optional<AdministrativeRegion> findState(@PathVariable String state) {
+    public Optional<RegionSummary> findState(@PathVariable String state) {
         return administrativeRegionService.findState(state);
     }
 
     /**
-     * Lists counties, optionally filtered by state code or name.
+     * Lists county region summaries, optionally filtered by state code or name.
      *
-     * @param state optional two-letter code or state name filter
-     * @return list of matching county regions
+     * @param state    optional two-letter code or state name filter
+     * @param pageable pagination parameters
+     * @return page of matching county region summaries
      */
     @Get("/counties")
-    public List<AdministrativeRegion> getCounties(@Nullable @QueryValue String state) {
-        return administrativeRegionService.getCounties(state);
+    public Page<RegionSummary> getCounties(
+            @Nullable @QueryValue String state,
+            @Nullable @Valid Pageable pageable
+    ) {
+        return administrativeRegionService.getCounties(state, PageRequests.normalizePageable(pageable));
     }
 
     /**
-     * Lists cities, optionally filtered by state and county.
+     * Lists city region summaries, optionally filtered by state and county.
      *
-     * @param state  optional state code or name filter
-     * @param county optional county name filter
-     * @return list of matching city regions
+     * @param state    optional state code or name filter
+     * @param county   optional county name filter
+     * @param pageable pagination parameters
+     * @return page of matching city region summaries
      */
     @Get("/cities")
-    public List<AdministrativeRegion> getCities(
+    public Page<RegionSummary> getCities(
             @Nullable @QueryValue String state,
-            @Nullable @QueryValue String county
+            @Nullable @QueryValue String county,
+            @Nullable @Valid Pageable pageable
     ) {
-        return administrativeRegionService.getCities(state, county);
+        return administrativeRegionService.getCities(state, county, PageRequests.normalizePageable(pageable));
     }
 
     /**
