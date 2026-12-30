@@ -28,6 +28,9 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
     @Inject
     ProjectController projectController
 
+    @Inject
+    ProjectRepository projectRepository
+
     @Shared
     Faker faker = new Faker()
 
@@ -148,6 +151,41 @@ class ProjectVisibilityControllerSpec extends BaseControllerSpec {
         verifyAll {
             response.status == HttpStatus.OK
             (response.body().content as List).collect { it.id } == [fixtures.activeProject.id().toString()]
+        }
+    }
+
+    def "READ | public project list omits region shapes"() {
+        given: "an active public project with a managing region that has a polygon"
+        def org = dataBuilder.organization()
+                .withName("Region Geom Org ${UUID.randomUUID().toString().take(8)}")
+                .asPublic()
+                .verified()
+                .persist()
+        def region = dataBuilder.region()
+                .withName("Public List Region ${UUID.randomUUID().toString().take(8)}")
+                .persist()
+        String uniqueTitle = "Public List Geom Check ${UUID.randomUUID().toString().take(8)}"
+        def project = dataBuilder.project()
+                .forOrg(org)
+                .inRegion(region)
+                .withTitle(uniqueTitle)
+                .withDescription("Public project description with at least twenty characters.")
+                .withStatus(ACTIVE)
+                .persist()
+        String titleUri = UriBuilder.of("/projects").queryParam("title", uniqueTitle).build().toString()
+
+        when: "an anonymous visitor fetches the public project list"
+        def response = client.exchange(HttpRequest.GET(titleUri), Map)
+
+        then: "the project is returned without loading managingRegion polygon geometry"
+        List<Map> items = response.body().content as List<Map>
+        Map returned = items.find { it.id == project.id().toString() }
+        verifyAll {
+            response.status == HttpStatus.OK
+            returned != null
+            returned.id == project.id().toString()
+            returned.managingRegion == null
+            projectRepository.findById(project.id()).orElseThrow().managingRegion()?.id() == region.id()
         }
     }
 

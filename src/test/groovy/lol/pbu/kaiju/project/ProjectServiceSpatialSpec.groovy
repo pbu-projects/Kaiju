@@ -260,11 +260,13 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         OrganizationRepository mockOrgRepo = Mock(OrganizationRepository)
         UserRepository mockUserRepo = Mock(UserRepository)
         PermissionQueryRepository mockQueryRepo = Mock(PermissionQueryRepository)
+        LocationRepository mockLocationRepo = Mock(LocationRepository)
+        BoundaryRepository mockBoundaryRepo = Mock(BoundaryRepository)
         AuthorizationService unitAuth = new AuthorizationService(
                 mockQueryRepo,
                 mockUserRepo,
-                Mock(LocationRepository),
-                Mock(BoundaryRepository),
+                mockLocationRepo,
+                mockBoundaryRepo,
                 new GeometryFactory()
         )
         AuditService mockAudit = Mock(AuditService)
@@ -282,8 +284,8 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         )
         ProjectRelationService unitRelationService = new ProjectRelationService(
                 mockProjectRepo,
-                Mock(LocationRepository),
-                Mock(BoundaryRepository),
+                mockLocationRepo,
+                mockBoundaryRepo,
                 mockContributionRepo,
                 Mock(JdbcOperations)
         )
@@ -339,8 +341,11 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
 
         [
                 unitService         : unitService,
+                unitRelationService : unitRelationService,
                 mockProjectRepo     : mockProjectRepo,
                 mockOrgRepo         : mockOrgRepo,
+                mockLocationRepo    : mockLocationRepo,
+                mockBoundaryRepo    : mockBoundaryRepo,
                 mockContributionRepo: mockContributionRepo,
                 mockShiftService    : mockShiftService,
                 actorId             : actorId,
@@ -770,6 +775,7 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
         then: "no delete or re-insert is performed and the existing contribution ID is kept"
         0 * h.mockContributionRepo.deleteByProjectId(_)
         0 * h.mockContributionRepo.save(_)
+        0 * h.mockContributionRepo.saveAll(_)
         verifyAll(updated) {
             contributions().size() == 1
             contributions()[0].id() == existingContributionId
@@ -1250,5 +1256,98 @@ class ProjectServiceSpatialSpec extends BaseControllerSpec {
                     updated.boundaries().find { it.name() == "Batch Bnd 3" }?.id()
             ] as Set
         }
+    }
+
+    def "ProjectRelationService | saves only new locations and boundaries in one batch while keeping list order"() {
+        given: "mixed existing and new locations and boundaries"
+        def h = createMockProjectHarness()
+        Location existingLoc1 = new Location(UUID.randomUUID(), "Existing Loc 1", "1 Main St", "Denver", "CO", "80202", "US", null, "America/Denver")
+        Location newLoc1 = Location.forCreation("New Loc 1", "2 Main St", "Denver", "CO", "80202", "US", null, "America/Denver", null)
+        Location existingLoc2 = new Location(UUID.randomUUID(), "Existing Loc 2", "3 Main St", "Denver", "CO", "80202", "US", null, "America/Denver")
+        Location newLoc2 = Location.forCreation("New Loc 2", "4 Main St", "Denver", "CO", "80202", "US", null, "America/Denver", null)
+        Location savedLoc1 = newLoc1.withId(UUID.randomUUID())
+        Location savedLoc2 = newLoc2.withId(UUID.randomUUID())
+
+        Boundary existingBnd1 = new Boundary(UUID.randomUUID(), "Existing Bnd 1", h.existingBnd.geom())
+        Boundary newBnd1 = Boundary.forCreation("New Bnd 1", h.existingBnd.geom())
+        Boundary existingBnd2 = new Boundary(UUID.randomUUID(), "Existing Bnd 2", h.existingBnd.geom())
+        Boundary newBnd2 = Boundary.forCreation("New Bnd 2", h.existingBnd.geom())
+        Boundary savedBnd1 = newBnd1.withId(UUID.randomUUID())
+        Boundary savedBnd2 = newBnd2.withId(UUID.randomUUID())
+
+        Project requested = Project.forCreation(
+                null, h.region, "Mixed Batch", "Description long enough.",
+                ProjectType.STANDARD, ProjectStatus.DRAFT,
+                [existingLoc1, newLoc1, existingLoc2, newLoc2],
+                [existingBnd1, newBnd1, existingBnd2, newBnd2]
+        )
+        Project existing = Project.forUpdate(
+                h.projectId, null, h.region, "Mixed Batch", "Description long enough.",
+                ProjectType.STANDARD, [existingLoc1, existingLoc2], [existingBnd1, existingBnd2]
+        )
+        def prepared = h.unitRelationService.prepareForUpdate(existing, requested)
+
+        when: "syncing project relations"
+        def synced = h.unitRelationService.syncRelations(h.projectId, requested, prepared)
+
+        then: "only new items are saved in one batch and original list order is preserved"
+        1 * h.mockLocationRepo.saveAll([newLoc1, newLoc2]) >> [savedLoc1, savedLoc2]
+        0 * h.mockLocationRepo.save(_)
+        1 * h.mockBoundaryRepo.saveAll([newBnd1, newBnd2]) >> [savedBnd1, savedBnd2]
+        0 * h.mockBoundaryRepo.save(_)
+        verifyAll(synced) {
+            locations()*.id() == [existingLoc1.id(), savedLoc1.id(), existingLoc2.id(), savedLoc2.id()]
+            boundaries()*.id() == [existingBnd1.id(), savedBnd1.id(), existingBnd2.id(), savedBnd2.id()]
+        }
+    }
+
+    def "ProjectRelationService | saves project contributions in one batch"() {
+        given: "a project with two changed contributions"
+        def h = createMockProjectHarness()
+        ProjectContribution c1 = ProjectContribution.forCreation(ContributionType.IN_PERSON, AvailabilityUnit.SPOT, "Trail Guide", "Lead hikers")
+        ProjectContribution c2 = ProjectContribution.forCreation(ContributionType.DONATION, AvailabilityUnit.ITEM, "Water Bottles", "Bring extra water")
+        Project owner = Project.forId(h.projectId)
+        ProjectContribution savedC1 = c1.withProject(owner).withId(UUID.randomUUID())
+        ProjectContribution savedC2 = c2.withProject(owner).withId(UUID.randomUUID())
+        Project requested = Project.forCreation(
+                null, h.region, "Contrib Batch", "Description long enough.",
+                ProjectType.STANDARD, ProjectStatus.DRAFT, [], [], null, null, null, null, null, null, [c1, c2]
+        )
+        Project existing = Project.forUpdate(
+                h.projectId, null, h.region, "Contrib Batch", "Description long enough.",
+                ProjectType.STANDARD, [], []
+        )
+        def prepared = h.unitRelationService.prepareForUpdate(existing, requested)
+
+        when: "syncing project relations"
+        def synced = h.unitRelationService.syncRelations(h.projectId, requested, prepared)
+
+        then: "contributions are saved in one batch"
+        1 * h.mockContributionRepo.saveAll({ List<ProjectContribution> items ->
+            items.size() == 2 && items.every { it.project().id() == h.projectId }
+        }) >> [savedC1, savedC2]
+        0 * h.mockContributionRepo.save(_)
+        verifyAll(synced) {
+            contributions()*.id() == [savedC1.id(), savedC2.id()]
+        }
+    }
+
+    def "ProjectRelationService | fails when batch save returns wrong item count"() {
+        given: "two new locations where the batch save returns only one item"
+        def h = createMockProjectHarness()
+        Location newLoc1 = Location.forCreation("New Loc 1", "2 Main St", "Denver", "CO", "80202", "US", null, "America/Denver", null)
+        Location newLoc2 = Location.forCreation("New Loc 2", "4 Main St", "Denver", "CO", "80202", "US", null, "America/Denver", null)
+        Project requested = Project.forCreation(
+                null, h.region, "Bad Count", "Description long enough.",
+                ProjectType.STANDARD, ProjectStatus.DRAFT, [newLoc1, newLoc2], []
+        )
+        def prepared = h.unitRelationService.prepareForCreate(requested)
+        h.mockLocationRepo.saveAll([newLoc1, newLoc2]) >> [newLoc1.withId(UUID.randomUUID())]
+
+        when: "syncing project relations"
+        h.unitRelationService.syncRelations(h.projectId, requested, prepared)
+
+        then: "an error is thrown"
+        thrown(IllegalStateException)
     }
 }

@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.locationtech.jts.geom.Geometry;
 
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -314,7 +315,7 @@ public class ProjectRelationService {
                 changed,
                 new RelationStore<>(
                         Location::id,
-                        locationRepository::save,
+                        locationRepository::saveAll,
                         projectRepository::deleteProjectLocations,
                         (pid, locationIds) -> BatchInserts.insertJoinIds(
                                 jdbcOperations, INSERT_PROJECT_LOCATIONS_SQL, pid, locationIds
@@ -338,7 +339,7 @@ public class ProjectRelationService {
                 changed,
                 new RelationStore<>(
                         Boundary::id,
-                        boundaryRepository::save,
+                        boundaryRepository::saveAll,
                         projectRepository::deleteProjectBoundaries,
                         (pid, boundaryIds) -> BatchInserts.insertJoinIds(
                                 jdbcOperations, INSERT_PROJECT_BOUNDARIES_SQL, pid, boundaryIds
@@ -364,9 +365,10 @@ public class ProjectRelationService {
             return List.of();
         }
         Project owner = Project.forId(projectId);
-        return resolvedContributions.stream()
-                .map(item -> projectContributionRepository.save(item.withProject(owner)))
+        List<ProjectContribution> toSave = resolvedContributions.stream()
+                .map(item -> item.withProject(owner))
                 .toList();
+        return projectContributionRepository.saveAll(toSave);
     }
 
     private <T> List<T> syncProjectRelations(
@@ -380,9 +382,7 @@ public class ProjectRelationService {
         if (requested == null || !changed) {
             return existing;
         }
-        List<T> persisted = resolved.stream()
-                .map(item -> store.idExtractor().apply(item) == null ? store.repositorySaver().apply(item) : item)
-                .toList();
+        List<T> persisted = persistNewRelations(resolved, store);
         if (!existing.isEmpty()) {
             store.deleteAllForProject().accept(projectId);
         }
@@ -394,6 +394,25 @@ public class ProjectRelationService {
             store.addRelationsForProject().accept(projectId, relationIds);
         }
         return persisted;
+    }
+
+    private <T> List<T> persistNewRelations(List<T> resolved, RelationStore<T> store) {
+        List<T> toInsert = resolved.stream()
+                .filter(item -> store.idExtractor().apply(item) == null)
+                .toList();
+        if (toInsert.isEmpty()) {
+            return resolved;
+        }
+        List<T> saved = store.repositoryBatchSaver().apply(toInsert);
+        if (saved.size() != toInsert.size()) {
+            throw new IllegalStateException(
+                    "Expected " + toInsert.size() + " saved relations, got " + saved.size()
+            );
+        }
+        Iterator<T> savedIterator = saved.iterator();
+        return resolved.stream()
+                .map(item -> store.idExtractor().apply(item) == null ? savedIterator.next() : item)
+                .toList();
     }
 
     private static boolean samePersistedOrSemanticLocation(Location a, Location b) {
@@ -471,7 +490,7 @@ public class ProjectRelationService {
 
     private record RelationStore<T>(
             Function<T, UUID> idExtractor,
-            UnaryOperator<T> repositorySaver,
+            UnaryOperator<List<T>> repositoryBatchSaver,
             Consumer<UUID> deleteAllForProject,
             BiConsumer<UUID, List<UUID>> addRelationsForProject
     ) {
