@@ -46,6 +46,8 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
     private static final String INVALID_GEOMETRY = "Region geometry is topologically invalid";
     private static final String STATE_FILTER_LABEL = "State";
     private static final String COUNTY_FILTER_LABEL = "County";
+    private static final String COUNTRY_FILTER_LABEL = "Country";
+    private static final String QUERY_FILTER_LABEL = "Query";
     private static final int MAX_REGION_FILTER_LENGTH = 255;
     private static final int MIN_SPECIALIST_LIMIT = 1;
     private static final int MAX_SPECIALIST_LIMIT = 50;
@@ -306,68 +308,170 @@ public class DefaultAdministrativeRegionService implements AdministrativeRegionS
             return Optional.empty();
         }
 
-        String city = regions.stream()
+        String countryCode = regions.stream()
+                .map(CoveringRegion::countryCode)
+                .map(Text::normalize)
+                .filter(Objects::nonNull)
+                .map(code -> code.toUpperCase(Locale.ROOT))
+                .findFirst()
+                .orElse(null);
+
+        String localityName = regions.stream()
                 .filter(r -> r.level() != null && r.level() >= 3)
-                .map(CoveringRegion::name)
-                .map(this::normalizeCityName)
+                .map(r -> normalizeRegionName(r, countryCode, CITY_SUFFIX_PATTERN))
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
 
-        String county = regions.stream()
+        String level2Name = regions.stream()
                 .filter(r -> r.level() != null && r.level() == 2)
-                .map(CoveringRegion::name)
-                .map(this::normalizeCountyName)
+                .map(r -> normalizeRegionName(r, countryCode, COUNTY_SUFFIX_PATTERN))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+
+        String subdivisionName = regions.stream()
+                .filter(r -> r.level() != null && r.level() == 1)
+                .map(r -> normalizeRegionName(r, countryCode, STATE_SUFFIX_PATTERN))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+
+        String subdivisionCode = regions.stream()
+                .filter(r -> r.level() != null && r.level() == 1)
+                .map(r -> RegionSummary.formatSubdivisionCode(r.countryCode(), r.stateCode()))
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
 
         String state = regions.stream()
                 .filter(r -> r.level() != null && r.level() == 1)
-                .map(this::normalizeState)
+                .map(r -> normalizeLegacyState(r, countryCode))
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
 
         String timeZone = regions.stream()
                 .map(CoveringRegion::timeZone)
-                .filter(tz -> tz != null && !tz.isBlank())
+                .map(Text::normalize)
+                .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
 
-        if (city == null && county == null && state == null && timeZone == null) {
+        if (localityName == null
+                && level2Name == null
+                && state == null
+                && subdivisionName == null
+                && subdivisionCode == null
+                && timeZone == null) {
             return Optional.empty();
         }
-        return Optional.of(new RegionCoordinateResolution(state, county, city, timeZone));
+        return Optional.of(new RegionCoordinateResolution(
+                state,
+                level2Name,
+                localityName,
+                timeZone,
+                countryCode,
+                subdivisionName,
+                subdivisionCode,
+                level2Name,
+                localityName
+        ));
     }
 
-    private String normalizeCityName(@Nullable String name) {
-        if (name == null || name.isBlank()) {
-            return null;
+    private static boolean isUsRegion(CoveringRegion region, @Nullable String fallbackCountryCode) {
+        String effectiveCountry = Text.normalize(region.countryCode());
+        if (effectiveCountry == null) {
+            effectiveCountry = fallbackCountryCode;
         }
-        return CITY_SUFFIX_PATTERN.matcher(name).replaceAll("").trim();
+        return effectiveCountry == null || "US".equalsIgnoreCase(effectiveCountry);
     }
 
-    private String normalizeCountyName(@Nullable String name) {
-        if (name == null || name.isBlank()) {
+    @Nullable
+    private static String normalizeRegionName(
+            CoveringRegion region,
+            @Nullable String fallbackCountryCode,
+            Pattern usSuffixPattern
+    ) {
+        String trimmed = Text.normalize(region.name());
+        if (trimmed == null) {
             return null;
         }
-        return COUNTY_SUFFIX_PATTERN.matcher(name).replaceAll("").trim();
+        if (!isUsRegion(region, fallbackCountryCode)) {
+            return trimmed;
+        }
+        return Text.normalize(usSuffixPattern.matcher(trimmed).replaceAll(""));
     }
 
-    private String normalizeState(CoveringRegion region) {
-        if (region.stateCode() != null && !region.stateCode().isBlank()) {
-            return region.stateCode().trim();
+    @Nullable
+    private String normalizeLegacyState(CoveringRegion region, @Nullable String fallbackCountryCode) {
+        String trimmedCode = Text.normalize(region.stateCode());
+        if (trimmedCode != null) {
+            return trimmedCode;
         }
-        if (region.name() == null || region.name().isBlank()) {
+        String trimmedName = Text.normalize(region.name());
+        if (trimmedName == null) {
             return null;
         }
-        String stripped = STATE_SUFFIX_PATTERN.matcher(region.name()).replaceAll("").trim();
+        if (!isUsRegion(region, fallbackCountryCode)) {
+            return trimmedName;
+        }
+        String stripped = Text.normalize(STATE_SUFFIX_PATTERN.matcher(trimmedName).replaceAll(""));
+        if (stripped == null) {
+            return null;
+        }
         if (stripped.length() == 2) {
             return stripped.toUpperCase(Locale.ROOT);
         }
         String lookup = STATE_NAME_TO_CODE.get(stripped.toLowerCase(Locale.ROOT));
         return lookup != null ? lookup : stripped;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<RegionSummary> searchRegionSummaries(
+            @Nullable String country,
+            @Nullable Integer level,
+            @Nullable UUID parentRegionId,
+            @Nullable String query,
+            @Nullable Pageable pageable
+    ) {
+        String normalizedCountry = normalizeRegionFilter(country, COUNTRY_FILTER_LABEL);
+        String normalizedQuery = normalizeRegionFilter(query, QUERY_FILTER_LABEL);
+        validateMinLevel(level);
+        Pageable normalizedPageable = PageRequests.normalizePageable(pageable);
+        String prefixPattern = normalizedQuery != null ? prefixPattern(normalizedQuery) : null;
+        return regionRepository.searchSummaries(
+                normalizedCountry,
+                level,
+                parentRegionId,
+                normalizedQuery,
+                prefixPattern,
+                normalizedPageable
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @NonNull
+    public Page<RegionSummary> getChildRegions(
+            @NonNull UUID parentRegionId,
+            @Nullable Integer level,
+            @Nullable Pageable pageable
+    ) {
+        validateMinLevel(level);
+        Pageable normalizedPageable = PageRequests.normalizePageable(pageable);
+        if (!regionRepository.existsById(parentRegionId)) {
+            throw new HttpStatusException(HttpStatus.NOT_FOUND, REGION_NOT_FOUND);
+        }
+        return regionRepository.searchSummaries(null, level, parentRegionId, null, null, normalizedPageable);
+    }
+
+    private static void validateMinLevel(@Nullable Integer level) {
+        if (level != null && level < 1) {
+            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Level must be at least 1");
+        }
     }
 
     @Override

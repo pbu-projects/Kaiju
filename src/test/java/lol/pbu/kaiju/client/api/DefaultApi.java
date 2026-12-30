@@ -473,12 +473,15 @@ public interface DefaultApi {
 
     /**
      * {@summary Finds a state or territory region summary by two-letter code or name.}
-     * Finds a state or territory region summary by two-letter code or name.
+     * Finds a state or territory region summary by two-letter code or name. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children` for multi-country lookups.
      *
      * @param state two-letter code, full name, or prefix (required)
      *
      * @return the matching state region summary, or empty if not found (status code 200)
+     *
+     * @deprecated
      */
+    @Deprecated
     @Get("/administrative-regions/states/{state}")
     RegionSummary findState(
         @PathVariable("state") @NotNull String state
@@ -593,15 +596,35 @@ public interface DefaultApi {
     );
 
     /**
+     * {@summary Lists direct child region summaries for a parent administrative region, optionally filtered by level.}
+     * Lists direct child region summaries for a parent administrative region, optionally filtered by level.
+     *
+     * @param id the unique UUID of the parent administrative region (required)
+     * @param level optional hierarchy level filter (1 or higher) (optional)
+     * @param pageable pagination parameters (optional)
+     *
+     * @return page of child region summaries without boundary geometry (status code 200)
+     */
+    @Get("/administrative-regions/{id}/children")
+    PageRegionSummary getChildRegions(
+        @PathVariable("id") @NotNull UUID id,
+        @QueryValue("level") @Nullable @Min(1) Integer level,
+        @QueryValue("pageable") @Nullable @Valid Pageable pageable
+    );
+
+    /**
      * {@summary Lists city region summaries, optionally filtered by state and county.}
-     * Lists city region summaries, optionally filtered by state and county.
+     * Lists city region summaries, optionally filtered by state and county. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children` for multi-country lookups.
      *
      * @param state optional state code or name filter (optional)
      * @param county optional county name filter (optional)
      * @param pageable pagination parameters (optional)
      *
      * @return page of matching city region summaries (status code 200)
+     *
+     * @deprecated
      */
+    @Deprecated
     @Get("/administrative-regions/cities")
     PageRegionSummary getCities(
         @QueryValue("state") @Nullable String state,
@@ -611,13 +634,16 @@ public interface DefaultApi {
 
     /**
      * {@summary Lists county region summaries, optionally filtered by state code or name.}
-     * Lists county region summaries, optionally filtered by state code or name.
+     * Lists county region summaries, optionally filtered by state code or name. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children` for multi-country lookups.
      *
      * @param state optional two-letter code or state name filter (optional)
      * @param pageable pagination parameters (optional)
      *
      * @return page of matching county region summaries (status code 200)
+     *
+     * @deprecated
      */
+    @Deprecated
     @Get("/administrative-regions/counties")
     PageRegionSummary getCounties(
         @QueryValue("state") @Nullable String state,
@@ -1086,12 +1112,15 @@ public interface DefaultApi {
 
     /**
      * {@summary Lists state and territory region summaries sorted by name.}
-     * Lists state and territory region summaries sorted by name.
+     * Lists state and territory region summaries sorted by name. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children` for multi-country lookups.
      *
      * @param pageable pagination parameters (optional)
      *
      * @return page of level-1 region summaries (status code 200)
+     *
+     * @deprecated
      */
+    @Deprecated
     @Get("/administrative-regions/states")
     PageRegionSummary getStates(
         @QueryValue("pageable") @Nullable @Valid Pageable pageable
@@ -1270,8 +1299,8 @@ public interface DefaultApi {
     );
 
     /**
-     * {@summary Resolves latitude and longitude coordinates to state, county, city, and timezone names.}
-     * Resolves latitude and longitude coordinates to state, county, city, and timezone names.
+     * {@summary Resolves latitude and longitude coordinates to covering region names, codes, and timezone.}
+     * Resolves latitude and longitude coordinates to covering region names, codes, and timezone.
      *
      * @param lat latitude in degrees (-90 to 90) (required)
      * @param lon longitude in degrees (-180 to 180) (required)
@@ -1400,6 +1429,27 @@ public interface DefaultApi {
     PageOrganization searchByRegion(
         @QueryValue("regionId") @NotNull UUID regionId,
         @QueryValue("pageable") @NotNull @Valid Pageable pageable
+    );
+
+    /**
+     * {@summary Searches administrative region summaries across countries by country, level, parent region, or text query.}
+     * Searches administrative region summaries across countries by country, level, parent region, or text query.
+     *
+     * @param country optional ISO country code filter (such as US, CA, FR, AU) (optional)
+     * @param level optional hierarchy level filter (1 or higher) (optional)
+     * @param parentRegionId optional parent administrative region UUID filter (optional)
+     * @param q optional name prefix, short code, or subdivision code (such as CA-ON) filter (optional)
+     * @param pageable pagination parameters (optional)
+     *
+     * @return page of matching region summaries without boundary geometry (status code 200)
+     */
+    @Get("/administrative-regions/summaries")
+    PageRegionSummary searchRegionSummaries(
+        @QueryValue("country") @Nullable String country,
+        @QueryValue("level") @Nullable @Min(1) Integer level,
+        @QueryValue("parentRegionId") @Nullable UUID parentRegionId,
+        @QueryValue("q") @Nullable String q,
+        @QueryValue("pageable") @Nullable @Valid Pageable pageable
     );
 
     /**

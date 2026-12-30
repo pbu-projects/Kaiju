@@ -34,6 +34,7 @@ import jakarta.annotation.Generated;
     RegionSummary.JSON_PROPERTY_LEVEL,
     RegionSummary.JSON_PROPERTY_COUNTRY_CODE,
     RegionSummary.JSON_PROPERTY_STATE_CODE,
+    RegionSummary.JSON_PROPERTY_SUBDIVISION_CODE,
     RegionSummary.JSON_PROPERTY_TIME_ZONE,
     RegionSummary.JSON_PROPERTY_GEOID,
 })
@@ -47,6 +48,7 @@ public class RegionSummary {
     public static final String JSON_PROPERTY_LEVEL = "level";
     public static final String JSON_PROPERTY_COUNTRY_CODE = "countryCode";
     public static final String JSON_PROPERTY_STATE_CODE = "stateCode";
+    public static final String JSON_PROPERTY_SUBDIVISION_CODE = "subdivisionCode";
     public static final String JSON_PROPERTY_TIME_ZONE = "timeZone";
     public static final String JSON_PROPERTY_GEOID = "geoid";
 
@@ -77,6 +79,11 @@ public class RegionSummary {
     @JsonProperty(JSON_PROPERTY_STATE_CODE)
     @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
     private String stateCode;
+
+    @Nullable
+    @JsonProperty(JSON_PROPERTY_SUBDIVISION_CODE)
+    @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
+    private String subdivisionCode;
 
     @Nullable
     @JsonProperty(JSON_PROPERTY_TIME_ZONE)
@@ -253,6 +260,32 @@ public class RegionSummary {
     }
 
     /**
+     * @return the subdivisionCode property value
+     */
+    public String getSubdivisionCode() {
+        return subdivisionCode;
+    }
+
+    /**
+     * Set the subdivisionCode property value
+     *
+     * @param subdivisionCode property value to set
+     */
+    public void setSubdivisionCode(String subdivisionCode) {
+        this.subdivisionCode = subdivisionCode;
+    }
+
+    /**
+     * Set subdivisionCode in a chainable fashion.
+     *
+     * @return The same instance of RegionSummary for chaining.
+     */
+    public RegionSummary subdivisionCode(String subdivisionCode) {
+        this.subdivisionCode = subdivisionCode;
+        return this;
+    }
+
+    /**
      * @return the timeZone property value
      */
     public String getTimeZone() {
@@ -319,13 +352,14 @@ public class RegionSummary {
             && Objects.equals(this.level, regionSummary.level)
             && Objects.equals(this.countryCode, regionSummary.countryCode)
             && Objects.equals(this.stateCode, regionSummary.stateCode)
+            && Objects.equals(this.subdivisionCode, regionSummary.subdivisionCode)
             && Objects.equals(this.timeZone, regionSummary.timeZone)
             && Objects.equals(this.geoid, regionSummary.geoid);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, parentRegionId, level, countryCode, stateCode, timeZone, geoid);
+        return Objects.hash(id, name, parentRegionId, level, countryCode, stateCode, subdivisionCode, timeZone, geoid);
     }
 
     @Override
@@ -337,6 +371,7 @@ public class RegionSummary {
             + "level: " + getLevel() + ", "
             + "countryCode: " + getCountryCode() + ", "
             + "stateCode: " + getStateCode() + ", "
+            + "subdivisionCode: " + getSubdivisionCode() + ", "
             + "timeZone: " + getTimeZone() + ", "
             + "geoid: " + getGeoid()
             + ")";

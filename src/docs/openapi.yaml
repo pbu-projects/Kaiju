@@ -215,7 +215,8 @@ paths:
     get:
       summary: "Lists city region summaries, optionally filtered by state and county."
       description: "Lists city region summaries, optionally filtered by state and\
-        \ county."
+        \ county. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children`\
+        \ for multi-country lookups."
       operationId: getCities
       parameters:
       - name: state
@@ -247,12 +248,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_RegionSummary_"
+      deprecated: true
   /administrative-regions/counties:
     get:
       summary: "Lists county region summaries, optionally filtered by state code or\
         \ name."
       description: "Lists county region summaries, optionally filtered by state code\
-        \ or name."
+        \ or name. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children`\
+        \ for multi-country lookups."
       operationId: getCounties
       parameters:
       - name: state
@@ -277,12 +280,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_RegionSummary_"
+      deprecated: true
   /administrative-regions/resolve:
     get:
-      summary: "Resolves latitude and longitude coordinates to state, county, city,\
-        \ and timezone names."
-      description: "Resolves latitude and longitude coordinates to state, county,\
-        \ city, and timezone names."
+      summary: "Resolves latitude and longitude coordinates to covering region names,\
+        \ codes, and timezone."
+      description: "Resolves latitude and longitude coordinates to covering region\
+        \ names, codes, and timezone."
       operationId: resolveCoordinates
       parameters:
       - name: lat
@@ -362,7 +366,9 @@ paths:
   /administrative-regions/states:
     get:
       summary: Lists state and territory region summaries sorted by name.
-      description: Lists state and territory region summaries sorted by name.
+      description: "Lists state and territory region summaries sorted by name. Prefer\
+        \ `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children`\
+        \ for multi-country lookups."
       operationId: getStates
       parameters:
       - name: pageable
@@ -380,11 +386,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Page_RegionSummary_"
+      deprecated: true
   /administrative-regions/states/{state}:
     get:
       summary: Finds a state or territory region summary by two-letter code or name.
-      description: Finds a state or territory region summary by two-letter code or
-        name.
+      description: "Finds a state or territory region summary by two-letter code or\
+        \ name. Prefer `GET /administrative-regions/summaries` or `GET /administrative-regions/{id}/children`\
+        \ for multi-country lookups."
       operationId: findState
       parameters:
       - name: state
@@ -400,6 +408,62 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegionSummary"
+      deprecated: true
+  /administrative-regions/summaries:
+    get:
+      summary: "Searches administrative region summaries across countries by country,\
+        \ level, parent region, or text query."
+      description: "Searches administrative region summaries across countries by country,\
+        \ level, parent region, or text query."
+      operationId: searchRegionSummaries
+      parameters:
+      - name: country
+        in: query
+        description: "optional ISO country code filter (such as US, CA, FR, AU)"
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      - name: level
+        in: query
+        description: optional hierarchy level filter (1 or higher)
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+      - name: parentRegionId
+        in: query
+        description: optional parent administrative region UUID filter
+        explode: false
+        schema:
+          type: string
+          format: uuid
+          nullable: true
+      - name: q
+        in: query
+        description: "optional name prefix, short code, or subdivision code (such\
+          \ as CA-ON) filter"
+        explode: false
+        schema:
+          type: string
+          nullable: true
+      - name: pageable
+        in: query
+        description: pagination parameters
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: page of matching region summaries without boundary geometry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page_RegionSummary_"
   /administrative-regions/sync/us/states:
     post:
       summary: Syncs all US state and territory boundaries from US Census Bureau TIGERweb.
@@ -558,6 +622,45 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IngestBoundaryResponse"
+  /administrative-regions/{id}/children:
+    get:
+      summary: "Lists direct child region summaries for a parent administrative region,\
+        \ optionally filtered by level."
+      description: "Lists direct child region summaries for a parent administrative\
+        \ region, optionally filtered by level."
+      operationId: getChildRegions
+      parameters:
+      - name: id
+        in: path
+        description: the unique UUID of the parent administrative region
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: level
+        in: query
+        description: optional hierarchy level filter (1 or higher)
+        explode: false
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          nullable: true
+      - name: pageable
+        in: query
+        description: pagination parameters
+        explode: false
+        schema:
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: page of child region summaries without boundary geometry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page_RegionSummary_"
   /administrative-regions/{id}/members:
     get:
       summary: Lists all assigned members of an administrative region.
@@ -5735,6 +5838,21 @@ components:
         timeZone:
           type: string
           nullable: true
+        countryCode:
+          type: string
+          nullable: true
+        subdivisionName:
+          type: string
+          nullable: true
+        subdivisionCode:
+          type: string
+          nullable: true
+        level2Name:
+          type: string
+          nullable: true
+        localityName:
+          type: string
+          nullable: true
     RegionSpecialist:
       required:
       - distanceMeters
@@ -5786,6 +5904,9 @@ components:
           type: string
           nullable: true
         stateCode:
+          type: string
+          nullable: true
+        subdivisionCode:
           type: string
           nullable: true
         timeZone:
