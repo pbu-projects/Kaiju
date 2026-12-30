@@ -21,6 +21,7 @@ class ProductionMigrationSpec extends Specification {
         Pattern.compile('(?i)(?:^|[;\\n])\\s*COPY\\s+')
     private static final Set<String> EXCLUDED_TABLES =
         ['flyway_schema_history', 'spatial_ref_sys', 'timezone_boundaries'] as Set
+    private static final String ORG_USERS_PKEY = "organization_users_pkey"
 
     @Shared
     PostgreSQLContainer<?> postgres
@@ -65,7 +66,7 @@ class ProductionMigrationSpec extends Specification {
         Map<String, Long> appTableRowCounts = [:]
         long timezoneBoundaryCount = -1L
 
-        DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).withCloseable { conn ->
+        openConnection().withCloseable { conn ->
             conn.createStatement().withCloseable { stmt ->
                 appTableRowCounts = readAppTables(stmt).collectEntries { tableName ->
                     [(tableName): countRows(stmt, tableName)]
@@ -124,11 +125,17 @@ class ProductionMigrationSpec extends Specification {
             idx_organizations_name_lower_trim      : ["lower(btrim((name)::text))"],
             idx_organization_locations_location_org: ["(location_id, organization_id)"],
             idx_project_locations_location_project : ["(location_id, project_id)"],
-            idx_shifts_project_location_end_time   : ["(project_id, location_id, end_time)"]
+            idx_shifts_project_location_end_time   : ["(project_id, location_id, end_time)"],
+            idx_organization_regions_region_org    : ["on public.organization_regions", "(region_id, organization_id)"],
+            idx_region_users_region_user           : ["on public.region_users", "(region_id, user_id)"],
+            idx_shifts_location_id                 : ["on public.shifts", "(location_id)", "where (location_id is not null)"],
+            idx_organization_users_org_user        : ["on public.organization_users", "(organization_id, user_id)"],
+            idx_project_users_project_user         : ["on public.project_users", "(project_id, user_id)"],
+            (ORG_USERS_PKEY)                       : ["on public.organization_users", "(user_id, organization_id)"]
         ]
 
         when: "querying pg_indexes joined with pg_index"
-        Map<String, Map> foundIndexes = DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).withCloseable { conn ->
+        Map<String, Map> foundIndexes = openConnection().withCloseable { conn ->
             readIndexes(conn, expectedIndexes.keySet())
         }
         Map<String, String> indexProblems = expectedIndexes.findResults { name, fragments ->
@@ -149,6 +156,28 @@ class ProductionMigrationSpec extends Specification {
             foundIndexes.keySet() == expectedIndexes.keySet()
             indexProblems.isEmpty()
         }
+    }
+
+    def "duplicate organization_users lookup index is removed"() {
+        given: "migrations have been applied to the test database"
+        configureFlyway().migrate()
+
+        when: "checking pg_indexes for the removed duplicate index and primary key"
+        Map<String, Map> foundIndexes = openConnection().withCloseable { conn ->
+            readIndexes(conn, ["idx_org_users_lookup", ORG_USERS_PKEY])
+        }
+        Map pkey = foundIndexes[ORG_USERS_PKEY]
+
+        then: "the duplicate lookup index is gone and the primary key stays valid"
+        verifyAll {
+            !foundIndexes.containsKey("idx_org_users_lookup")
+            pkey != null
+            pkey?.indisvalid == true
+        }
+    }
+
+    private Connection openConnection() {
+        return DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password)
     }
 
     private Flyway configureFlyway() {
