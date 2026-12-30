@@ -78,8 +78,8 @@ public interface OrganizationRepository extends PageableRepository<Organization,
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
-              LOWER(o.name) LIKE LOWER(CONCAT('%', :escapedTerm, '%')) ESCAPE '\\'
-              OR LOWER(o.name) LIKE LOWER(CONCAT('%', :escapedCanonical, '%')) ESCAPE '\\'
+              o.name ILIKE CONCAT('%', :escapedTerm, '%') ESCAPE '\\'
+              OR o.name ILIKE CONCAT('%', :escapedCanonical, '%') ESCAPE '\\'
           )
         ORDER BY
             CASE
@@ -104,8 +104,8 @@ public interface OrganizationRepository extends PageableRepository<Organization,
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
-              LOWER(o.name) LIKE LOWER(CONCAT('%', :escapedTerm, '%')) ESCAPE '\\'
-              OR LOWER(o.name) LIKE LOWER(CONCAT('%', :escapedCanonical, '%')) ESCAPE '\\'
+              o.name ILIKE CONCAT('%', :escapedTerm, '%') ESCAPE '\\'
+              OR o.name ILIKE CONCAT('%', :escapedCanonical, '%') ESCAPE '\\'
           )
     """)
     Page<Organization> searchByNameRanked(
@@ -125,11 +125,11 @@ public interface OrganizationRepository extends PageableRepository<Organization,
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
-              similarity(LOWER(o.name), LOWER(:searchTerm)) >= 0.3
-              OR similarity(LOWER(o.name), LOWER(:canonicalTerm)) >= 0.3
+              (o.name % :searchTerm AND similarity(o.name, :searchTerm) >= 0.3)
+              OR (o.name % :canonicalTerm AND similarity(o.name, :canonicalTerm) >= 0.3)
           )
         ORDER BY
-            GREATEST(similarity(LOWER(o.name), LOWER(:searchTerm)), similarity(LOWER(o.name), LOWER(:canonicalTerm))) DESC,
+            GREATEST(similarity(o.name, :searchTerm), similarity(o.name, :canonicalTerm)) DESC,
             LENGTH(REGEXP_REPLACE(o.name, '^(The|A|An)\\s+', '', 'i')) ASC,
             o.name ASC
     """, countQuery = """
@@ -140,8 +140,8 @@ public interface OrganizationRepository extends PageableRepository<Organization,
           AND o.verification_status = 'VERIFIED'
           AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
           AND (
-              similarity(LOWER(o.name), LOWER(:searchTerm)) >= 0.3
-              OR similarity(LOWER(o.name), LOWER(:canonicalTerm)) >= 0.3
+              (o.name % :searchTerm AND similarity(o.name, :searchTerm) >= 0.3)
+              OR (o.name % :canonicalTerm AND similarity(o.name, :canonicalTerm) >= 0.3)
           )
     """)
     Page<Organization> searchByNameFuzzy(
@@ -166,7 +166,7 @@ public interface OrganizationRepository extends PageableRepository<Organization,
               AND o.organization_type = 'PARTNER'
               AND o.verification_status = 'VERIFIED'
               AND (o.verification_expires_at IS NULL OR o.verification_expires_at > NOW())
-            ORDER BY o.id, ST_Distance(l.geom, CAST(:point AS geography)) ASC
+            ORDER BY o.id, distance ASC
         ) o
         ORDER BY o.distance ASC
     """, countQuery = """

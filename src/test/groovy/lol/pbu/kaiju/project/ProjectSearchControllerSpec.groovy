@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.project
 
+import io.micronaut.data.annotation.Query
 import io.micronaut.data.model.Page
 import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
@@ -15,11 +16,16 @@ import lol.pbu.kaiju.organization.Organization
 import lol.pbu.kaiju.shared.SpatialMappingService
 import lol.pbu.kaiju.user.UserRepository
 import net.datafaker.Faker
+import org.locationtech.jts.geom.Point
 import spock.lang.Shared
 import spock.lang.Unroll
 
 import java.sql.Connection
+import java.sql.Date as SqlDate
 import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Types
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -34,6 +40,23 @@ import static lol.pbu.kaiju.project.ProjectType.STANDARD
 
 @MicronautTest(transactional = false)
 class ProjectSearchControllerSpec extends BaseControllerSpec {
+
+    private static final String IDX_PROJECT_LOCATIONS = "idx_project_locations_location_project"
+    private static final String IDX_SHIFTS_END_TIME = "idx_shifts_project_location_end_time"
+    private static final String DATE_WINDOW_NONE = "noDates"
+    private static final String DATE_WINDOW_START = "startDateOnly"
+    private static final String DATE_WINDOW_END = "endDateOnly"
+    private static final String DATE_WINDOW_BOTH = "startAndEndDate"
+    private static final String PROJECT_LOCATIONS_TABLE = "project_locations"
+    private static final String ORG_LOCATIONS_TABLE = "organization_locations"
+    private static final String EXPLAIN_PREFIX = "EXPLAIN "
+    private static final Map<String, Integer> SEARCH_NULL_TYPES = [
+            minAge      : Types.INTEGER,
+            maxGroupSize: Types.INTEGER,
+            startDate   : Types.DATE,
+            endDate     : Types.DATE
+    ]
+
     @Inject
     ProjectService projectService
 
@@ -1804,5 +1827,354 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
 
         where:
         endpoint << ["/projects/search-by-location", "/projects/remote"]
+    }
+
+    @Unroll
+    def "SEARCH BY LOCATION | sort #sortMode with #dateWindow returns expected cards, order, and totalSize"() {
+        given: "five active projects spanning distinct distances, shift times, creation times, and date boundaries"
+        double lon = -114.1000d
+        double lat = 40.1000d
+        String token = UUID.randomUUID().toString().take(8)
+        OffsetDateTime baseDay = OffsetDateTime.now(ZoneOffset.UTC).plusDays(4).withHour(15).withMinute(0).withSecond(0).truncatedTo(ChronoUnit.SECONDS)
+
+        def (tooEarly, nearLate, midSoon, farMid, veryFuture) = createSearchProjects([
+                [
+                        title    : "TooEarly ${token}",
+                        createdAt: baseDay.minusDays(12),
+                        sites    : [[name: "EarlySite", lon: lon, lat: lat + 0.005d, timezone: "UTC", startTime: baseDay.minusDays(3), endTime: baseDay.minusDays(3).plusHours(2)]]
+                ],
+                [
+                        title    : "NearLate ${token}",
+                        createdAt: baseDay.minusDays(10),
+                        sites    : [[name: "NearSite", lon: lon, lat: lat, timezone: "UTC", startTime: baseDay.plusDays(4), endTime: baseDay.plusDays(4).plusHours(2)]]
+                ],
+                [
+                        title    : "MidSoon ${token}",
+                        createdAt: baseDay.minusDays(5),
+                        sites    : [[name: "MidSite", lon: lon, lat: lat + 0.01d, timezone: "UTC", startTime: baseDay.plusDays(1), endTime: baseDay.plusDays(1).plusHours(2)]]
+                ],
+                [
+                        title    : "FarMid ${token}",
+                        createdAt: baseDay.minusDays(2),
+                        sites    : [[name: "FarSite", lon: lon, lat: lat + 0.02d, timezone: "UTC", startTime: baseDay.plusDays(2), endTime: baseDay.plusDays(2).plusHours(2)]]
+                ],
+                [
+                        title    : "VeryFuture ${token}",
+                        createdAt: baseDay.minusDays(1),
+                        sites    : [[name: "FutureSite", lon: lon, lat: lat + 0.03d, timezone: "UTC", startTime: baseDay.plusDays(10), endTime: baseDay.plusDays(10).plusHours(2)]]
+                ]
+        ])
+
+        LocalDate windowStart = baseDay.plusDays(1).toLocalDate()
+        LocalDate windowEnd = baseDay.plusDays(4).toLocalDate()
+        Map queryParams = [lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: sortMode.name()]
+        if (dateWindow in [DATE_WINDOW_START, DATE_WINDOW_BOTH]) {
+            queryParams.startDate = windowStart.toString()
+        }
+        if (dateWindow in [DATE_WINDOW_END, DATE_WINDOW_BOTH]) {
+            queryParams.endDate = windowEnd.toString()
+        }
+
+        boolean includesTooEarly = dateWindow in [DATE_WINDOW_NONE, DATE_WINDOW_END]
+        boolean includesVeryFuture = dateWindow in [DATE_WINDOW_NONE, DATE_WINDOW_START]
+        List expectedEntries = (switch (sortMode) {
+            case ProjectSearchSort.NEAREST -> [nearLate, tooEarly, midSoon, farMid, veryFuture]
+            case ProjectSearchSort.SOONEST -> [tooEarly, midSoon, farMid, nearLate, veryFuture]
+            case ProjectSearchSort.NEWEST -> [veryFuture, farMid, midSoon, nearLate, tooEarly]
+        }).findAll { entry ->
+            (entry != tooEarly || includesTooEarly) && (entry != veryFuture || includesVeryFuture)
+        }
+        List<String> expectedIds = expectedEntries.collect { it.project.id().toString() }
+
+        when: "searching by location for #sortMode and #dateWindow"
+        def response = searchProjectsByLocation(queryParams)
+        List cards = response.body().content as List
+
+        then: "cards, order, and total count match"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().totalSize == expectedIds.size()
+            cards*.projectId == expectedIds
+        }
+
+        where:
+        [sortMode, dateWindow] << [
+                ProjectSearchSort.values() as List,
+                [DATE_WINDOW_NONE, DATE_WINDOW_START, DATE_WINDOW_END, DATE_WINDOW_BOTH]
+        ].combinations()
+    }
+
+    def "SEARCH BY LOCATION | project with past and upcoming shifts at one venue returns earliest upcoming shift once"() {
+        given: "one project at one venue with multiple past shifts and multiple upcoming shifts"
+        double lon = -114.5000d
+        double lat = 40.5000d
+        String token = UUID.randomUUID().toString().take(8)
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+
+        def (entry) = createSearchProjects([
+                [
+                        title: "MultiShift ${token}",
+                        sites: [[
+                                name  : "SingleVenue",
+                                lon   : lon,
+                                lat   : lat,
+                                shifts: [
+                                        [startTime: now.minusDays(5), endTime: now.minusDays(5).plusHours(2)],
+                                        [startTime: now.minusDays(2), endTime: now.minusDays(2).plusHours(2)],
+                                        [startTime: now.plusDays(4), endTime: now.plusDays(4).plusHours(2)],
+                                        [startTime: now.plusDays(1), endTime: now.plusDays(1).plusHours(2)],
+                                        [startTime: now.plusDays(7), endTime: now.plusDays(7).plusHours(2)]
+                                ]
+                        ]]
+                ]
+        ])
+        def earliestUpcoming = entry.shifts[3]
+
+        when: "searching by location"
+        def response = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 2000.0d, keyword: token)
+        List cards = response.body().content as List
+
+        then: "one card is returned with totalSize 1 and the earliest upcoming shift"
+        verifyAll {
+            response.status == HttpStatus.OK
+            response.body().totalSize == 1
+            cards.size() == 1
+            cards[0].projectId == entry.project.id().toString()
+            cards[0].nextShiftId == earliestUpcoming.id().toString()
+        }
+    }
+
+    def "removing a location with no shifts clears its links"() {
+        given: "a location with no shifts linked to an organization and a project"
+        def org = dataBuilder.organization().withName("Cascade Org").asPublic().verified().persist()
+        def project = dataBuilder.project().forOrg(org).withTitle("Cascade Project").withStatus(ACTIVE).persist()
+        def shiftlessLoc = dataBuilder.location().withName("Shiftless Loc").atPoint(-104.99, 39.74).persist()
+        dataBuilder.linkOrganizationToLocation(org.id(), shiftlessLoc.id())
+        dataBuilder.addProjectLocation(project, shiftlessLoc)
+
+        when: "deleting the shiftless location directly"
+        long projLinksBefore = countJoinRows(PROJECT_LOCATIONS_TABLE, shiftlessLoc.id())
+        long orgLinksBefore = countJoinRows(ORG_LOCATIONS_TABLE, shiftlessLoc.id())
+        deleteLocationRow(shiftlessLoc.id())
+        long projLinksAfter = countJoinRows(PROJECT_LOCATIONS_TABLE, shiftlessLoc.id())
+        long orgLinksAfter = countJoinRows(ORG_LOCATIONS_TABLE, shiftlessLoc.id())
+
+        then: "links in project_locations and organization_locations cascade out"
+        verifyAll {
+            projLinksBefore == 1L
+            orgLinksBefore == 1L
+            projLinksAfter == 0L
+            orgLinksAfter == 0L
+        }
+    }
+
+    def "removing a location that still has a shift is blocked"() {
+        given: "a location linked to a project and referenced by a shift"
+        def org = dataBuilder.organization().withName("Blocked Org").asPublic().verified().persist()
+        def project = dataBuilder.project().forOrg(org).withTitle("Blocked Project").withStatus(ACTIVE).persist()
+        def shiftedLoc = dataBuilder.location().withName("Shifted Loc").atPoint(-104.98, 39.75).persist()
+        dataBuilder.linkOrganizationToLocation(org.id(), shiftedLoc.id())
+        dataBuilder.addProjectLocation(project, shiftedLoc)
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).truncatedTo(ChronoUnit.SECONDS)
+        dataBuilder.shift().forProject(project).atLocation(shiftedLoc).withTimes(start, start.plusHours(2)).persist()
+
+        when: "attempting to delete the location referenced by a shift"
+        deleteLocationRow(shiftedLoc.id())
+
+        then: "the foreign key constraint blocks deletion"
+        def ex = thrown(SQLException)
+        ex.SQLState == "23503"
+    }
+
+    def "QUERY PLANS | location search uses expected indexes and computes distance once"() {
+        given: "a project with 60 past shifts and 1 upcoming shift at a venue inside a rolled-back transaction"
+        Query searchMeta = ProjectRepository.getMethod(
+                "searchByLocation",
+                Point,
+                double,
+                ContributionType,
+                Integer,
+                Integer,
+                PhysicalDemand,
+                String,
+                LocalDate,
+                LocalDate,
+                ProjectSearchSort,
+                Pageable
+        ).getAnnotation(Query)
+
+        String noDatePlan = ""
+        String countPlan = ""
+        String startDatePlan = ""
+        String verbosePlan = ""
+        String pastShiftsAnalyze = ""
+
+        when: "running EXPLAIN with seqscan disabled after ANALYZE"
+        rawDataSource.connection.withCloseable { Connection conn ->
+            boolean prevAutoCommit = conn.autoCommit
+            conn.autoCommit = false
+            try {
+                seedProjectPlanFixtures(conn)
+                prepareProjectPlanSession(conn)
+
+                Map baseBindings = [
+                        point           : "SRID=4326;POINT(-104.9903 39.7392)",
+                        radiusMeters    : 20000.0d,
+                        contributionType: null,
+                        minAge          : null,
+                        maxGroupSize    : null,
+                        physicalDemand  : null,
+                        keywordPattern  : null,
+                        startDate       : null,
+                        endDate         : null,
+                        sort            : "NEAREST"
+                ]
+
+                noDatePlan = explainNamedQuery(conn, searchMeta.value(), baseBindings, EXPLAIN_PREFIX, SEARCH_NULL_TYPES)
+                countPlan = explainNamedQuery(conn, searchMeta.countQuery(), baseBindings, EXPLAIN_PREFIX, SEARCH_NULL_TYPES)
+                pastShiftsAnalyze = explainNamedQuery(conn, searchMeta.value(), baseBindings, "EXPLAIN (ANALYZE, BUFFERS) ", SEARCH_NULL_TYPES)
+                startDatePlan = explainNamedQuery(conn, searchMeta.value(), baseBindings + [
+                        startDate: SqlDate.valueOf(LocalDate.now(ZoneOffset.UTC))
+                ], EXPLAIN_PREFIX, SEARCH_NULL_TYPES)
+                verbosePlan = explainNamedQuery(conn, searchMeta.value(), baseBindings, "EXPLAIN (VERBOSE) ", SEARCH_NULL_TYPES)
+            } finally {
+                conn.rollback()
+                conn.autoCommit = prevAutoCommit
+            }
+        }
+
+        String outerPlanSection = verbosePlan.readLines().takeWhile { !it.contains("Subquery Scan on project_") }.join("\n")
+        String lateralLimitNode = extractPlanNode(pastShiftsAnalyze, "->  Limit")
+        String shiftScanNode = extractPlanNode(pastShiftsAnalyze, IDX_SHIFTS_END_TIME)
+
+        then: "spatial, join, and end_time shift indexes are used, LATERAL limits shifts, and ST_Distance stays inside the subquery"
+        verifyAll {
+            searchMeta.value().count("ST_Distance(") == 1
+            noDatePlan.contains(IDX_LOCATIONS_GEOM)
+            noDatePlan.contains(IDX_PROJECT_LOCATIONS)
+            noDatePlan.contains(IDX_SHIFTS_END_TIME)
+            countPlan.contains(IDX_LOCATIONS_GEOM)
+            countPlan.contains(IDX_PROJECT_LOCATIONS)
+            countPlan.contains(IDX_SHIFTS_END_TIME)
+            startDatePlan.contains(IDX_SHIFTS_END_TIME)
+            pastShiftsAnalyze.contains(IDX_SHIFTS_END_TIME)
+            lateralLimitNode.contains(IDX_SHIFTS_END_TIME)
+            shiftScanNode.contains("Index Cond:")
+            shiftScanNode.contains("end_time >= now()")
+            !shiftScanNode.contains("Rows Removed by Filter:")
+            !outerPlanSection.contains("st_distance")
+            verbosePlan.contains("st_distance")
+        }
+    }
+
+    private static void seedProjectPlanFixtures(Connection conn) {
+        UUID orgId = UUID.randomUUID()
+        UUID projId = UUID.randomUUID()
+        UUID locId = UUID.randomUUID()
+        conn.prepareStatement(
+                "INSERT INTO organizations (id, name, is_public, verification_status, organization_type) VALUES (?, 'Plan Search Org', TRUE, 'VERIFIED', 'PARTNER')"
+        ).withCloseable { stmt ->
+            stmt.setObject(1, orgId)
+            stmt.executeUpdate()
+        }
+        conn.prepareStatement(
+                "INSERT INTO locations (id, name, address_line, city, country_code, timezone, geom) VALUES (?, 'Plan Venue', '100 Main', 'Denver', 'US', 'America/Denver', ST_GeographyFromText('POINT(-104.9903 39.7392)'))"
+        ).withCloseable { stmt ->
+            stmt.setObject(1, locId)
+            stmt.executeUpdate()
+        }
+        conn.prepareStatement(
+                "INSERT INTO projects (id, organization_id, title, description, project_type, status) VALUES (?, ?, 'Plan Project', 'Description with at least twenty characters.', 'STANDARD', 'ACTIVE')"
+        ).withCloseable { stmt ->
+            stmt.setObject(1, projId)
+            stmt.setObject(2, orgId)
+            stmt.executeUpdate()
+        }
+        conn.prepareStatement(
+                "INSERT INTO project_locations (project_id, location_id) VALUES (?, ?)"
+        ).withCloseable { stmt ->
+            stmt.setObject(1, projId)
+            stmt.setObject(2, locId)
+            stmt.executeUpdate()
+        }
+        conn.prepareStatement(
+                "INSERT INTO shifts (id, project_id, is_virtual, location_id, start_time, end_time, capacity) VALUES (?, ?, FALSE, ?, ?, ?, 10)"
+        ).withCloseable { stmt ->
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
+            (1..60).each { i ->
+                OffsetDateTime pastStart = now.minusDays(i + 1)
+                stmt.setObject(1, UUID.randomUUID())
+                stmt.setObject(2, projId)
+                stmt.setObject(3, locId)
+                stmt.setObject(4, pastStart)
+                stmt.setObject(5, pastStart.plusHours(2))
+                stmt.addBatch()
+            }
+            stmt.setObject(1, UUID.randomUUID())
+            stmt.setObject(2, projId)
+            stmt.setObject(3, locId)
+            stmt.setObject(4, now.plusDays(2))
+            stmt.setObject(5, now.plusDays(2).plusHours(2))
+            stmt.addBatch()
+            stmt.executeBatch()
+        }
+    }
+
+    private static void prepareProjectPlanSession(Connection conn) {
+        conn.createStatement().withCloseable { stmt ->
+            stmt.execute("ANALYZE organizations")
+            stmt.execute("ANALYZE locations")
+            stmt.execute("ANALYZE projects")
+            stmt.execute("ANALYZE project_locations")
+            stmt.execute("ANALYZE shifts")
+            stmt.execute("SET LOCAL enable_seqscan = off")
+        }
+    }
+
+    private static String extractPlanNode(String plan, String marker) {
+        List<String> lines = plan.readLines()
+        int startIdx = lines.findIndexOf { it.contains(marker) }
+        if (startIdx < 0) {
+            return ""
+        }
+        int arrowIdx = lines[startIdx].indexOf("->")
+        int baseIndent = arrowIdx >= 0 ? arrowIdx : lines[startIdx].takeWhile { it == ' ' }.length()
+        List<String> nodeLines = [lines[startIdx]]
+        for (int i = startIdx + 1; i < lines.size(); i++) {
+            String line = lines[i]
+            int lineIndent = line.takeWhile { it == ' ' }.length()
+            if (line.contains("->") && lineIndent <= baseIndent) {
+                break
+            }
+            if (!line.startsWith(" ") && !line.isBlank()) {
+                break
+            }
+            nodeLines.add(line)
+        }
+        return nodeLines.join("\n")
+    }
+
+    private long countJoinRows(String tableName, UUID locationId) {
+        String sql = switch (tableName) {
+            case PROJECT_LOCATIONS_TABLE -> "SELECT COUNT(*) FROM project_locations WHERE location_id = ?"
+            case ORG_LOCATIONS_TABLE -> "SELECT COUNT(*) FROM organization_locations WHERE location_id = ?"
+            default -> throw new IllegalArgumentException("Unsupported join table: " + tableName)
+        }
+        try (Connection conn = dataBuilder.rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, locationId)
+            try (ResultSet rs = stmt.executeQuery()) {
+                rs.next()
+                return rs.getLong(1)
+            }
+        }
+    }
+
+    private void deleteLocationRow(UUID locationId) {
+        try (Connection conn = dataBuilder.rawDataSource.connection;
+             PreparedStatement stmt = conn.prepareStatement("DELETE FROM locations WHERE id = ?")) {
+            stmt.setObject(1, locationId)
+            stmt.executeUpdate()
+        }
     }
 }

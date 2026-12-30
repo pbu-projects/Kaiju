@@ -20,6 +20,7 @@ import java.util.UUID
 @MicronautTest(transactional = false)
 class BoundaryAndSyncEdgeCasesSpec extends Specification {
 
+    private static final String HIGH_COUNTY_TARGET = "highCounty"
     private static final String VALID_QUERY_URL =
             "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/query"
 
@@ -507,5 +508,203 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
         actorLabel | actorUserId
         "system"   | null
         "admin"    | UUID.randomUUID()
+    }
+
+    @Unroll
+    def "place picks the right parent for #scenario"() {
+        given: "a state and two counties in state ZZ with known UUID order"
+        UUID stateId = UUID.randomUUID()
+        UUID lowCountyId = UUID.fromString("00000000-0000-4000-8000-000000000001")
+        UUID highCountyId = UUID.fromString("00000000-0000-4000-8000-000000000002")
+        seedStateAndTwoCounties(stateId, lowCountyId, highCountyId)
+        BoundaryIngestionService service = buildIngestionService(new StubHttpClient())
+        UUID expectedParentId = switch (expectedTarget) {
+            case "lowCounty" -> lowCountyId
+            case HIGH_COUNTY_TARGET -> highCountyId
+            default -> stateId
+        }
+
+        when: "upserting a place for #scenario"
+        boolean inserted = service.upsertPlaceByGeoid(geoid, "Test Place", stateId, "ZZ", geoJson, 0.0001d)
+        UUID actualParentId = queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = ?", geoid)
+
+        then: "it inserts the place under the expected parent region"
+        verifyAll {
+            inserted
+            actualParentId == expectedParentId
+        }
+
+        cleanup:
+        executeSql("DELETE FROM administrative_regions WHERE geoid = ?", geoid)
+        cleanupStateAndCounties()
+
+        where:
+        scenario                     | geoid     | expectedTarget     | geoJson
+        "containment inside county"  | "9900001" | HIGH_COUNTY_TARGET | '{"type":"Polygon","coordinates":[[[-104.8,39.2],[-104.2,39.2],[-104.2,39.8],[-104.8,39.8],[-104.8,39.2]]]}'
+        "majority area overlap"      | "9900002" | HIGH_COUNTY_TARGET | '{"type":"Polygon","coordinates":[[[-105.2,39.2],[-104.2,39.2],[-104.2,39.8],[-105.2,39.8],[-105.2,39.2]]]}'
+        "equal-area id tie-breaker"  | "9900003" | "lowCounty"        | '{"type":"Polygon","coordinates":[[[-105.5,39.2],[-104.5,39.2],[-104.5,39.8],[-105.5,39.8],[-105.5,39.2]]]}'
+        "edge touch only excluded"   | "9900004" | "state"            | '{"type":"Polygon","coordinates":[[[-105.8,40.0],[-105.2,40.0],[-105.2,40.5],[-105.8,40.5],[-105.8,40.0]]]}'
+        "outside county fallback"    | "9900005" | "state"            | '{"type":"Polygon","coordinates":[[[-103.5,39.2],[-103.1,39.2],[-103.1,39.8],[-103.5,39.8],[-103.5,39.2]]]}'
+    }
+
+    def "saving an existing place again returns false and updates its parent and shape"() {
+        given: "a state, two counties, and an existing place inside highCounty"
+        UUID stateId = UUID.randomUUID()
+        UUID lowCountyId = UUID.fromString("00000000-0000-4000-8000-000000000001")
+        UUID highCountyId = UUID.fromString("00000000-0000-4000-8000-000000000002")
+        seedStateAndTwoCounties(stateId, lowCountyId, highCountyId)
+        BoundaryIngestionService service = buildIngestionService(new StubHttpClient())
+        String initialGeoJson = '{"type":"Polygon","coordinates":[[[-104.8,39.2],[-104.2,39.2],[-104.2,39.8],[-104.8,39.8],[-104.8,39.2]]]}'
+        String shiftedGeoJson = '{"type":"Polygon","coordinates":[[[-105.8,39.2],[-105.2,39.2],[-105.2,39.8],[-105.8,39.8],[-105.8,39.2]]]}'
+        service.upsertPlaceByGeoid("9900010", "Moved Place", stateId, "ZZ", initialGeoJson, 0.0001d)
+        String originalGeom = queryString("SELECT ST_AsText(geom::geometry) FROM administrative_regions WHERE geoid = '9900010'")
+
+        when: "re-upserting the same geoid under lowCounty"
+        boolean inserted = service.upsertPlaceByGeoid("9900010", "Moved Place", stateId, "ZZ", shiftedGeoJson, 0.0001d)
+        UUID updatedParentId = queryUuid("SELECT parent_region_id FROM administrative_regions WHERE geoid = '9900010'")
+        String updatedGeom = queryString("SELECT ST_AsText(geom::geometry) FROM administrative_regions WHERE geoid = '9900010'")
+
+        then: "inserted is false and both parent_region_id and geometry update"
+        verifyAll {
+            !inserted
+            updatedParentId == lowCountyId
+            updatedGeom != originalGeom
+        }
+
+        cleanup:
+        executeSql("DELETE FROM administrative_regions WHERE geoid = '9900010'")
+        cleanupStateAndCounties()
+    }
+
+    def "rejects a flat-line shape that collapses to empty with 422 without saving"() {
+        given: "a state fallback id and a flat line polygon that simplifies to MULTIPOLYGON EMPTY"
+        UUID stateId = UUID.randomUUID()
+        executeSql(
+                "INSERT INTO administrative_regions (id, name, geom, level, country_code, state_code, geoid) VALUES (?, 'Flat Line State', ST_GeographyFromText(?), 1, 'US', 'ZY', '98')",
+                stateId,
+                "POLYGON((-106.0 39.0, -104.0 39.0, -104.0 41.0, -106.0 41.0, -106.0 39.0))"
+        )
+        BoundaryIngestionService service = buildIngestionService(new StubHttpClient())
+        String flatLineGeoJson = '{"type":"Polygon","coordinates":[[[-105.0,39.0],[-104.0,39.0],[-103.0,39.0],[-105.0,39.0]]]}'
+
+        when: "calling upsertPlaceByGeoid directly"
+        service.upsertPlaceByGeoid("9800001", "Flat Place", stateId, "ZY", flatLineGeoJson, 0.001d)
+
+        then: "it throws 422 Unprocessable Entity and stores no row"
+        def ex = thrown(HttpStatusException)
+        verifyAll {
+            ex.status == HttpStatus.UNPROCESSABLE_ENTITY
+            queryUuid("SELECT id FROM administrative_regions WHERE geoid = '9800001'") == null
+        }
+
+        cleanup:
+        executeSql("DELETE FROM administrative_regions WHERE geoid = '9800001'")
+        executeSql("DELETE FROM administrative_regions WHERE geoid = '98'")
+    }
+
+    def "place save plan uses the map and timezone indexes"() {
+        given: "multiple counties in state ZX with updated table statistics"
+        UUID stateId = UUID.randomUUID()
+        String placeGeoJson = '{"type":"Polygon","coordinates":[[[-105.4,39.4],[-105.2,39.4],[-105.2,39.6],[-105.4,39.6],[-105.4,39.4]]]}'
+        List<String> planLines = []
+
+        when: "running EXPLAIN on UPSERT_PLACE_BY_GEOID_SQL with seqscan off inside a rolled-back transaction"
+        jdbcOperations.execute { status ->
+            Connection conn = status instanceof Connection ? (Connection) status : (Connection) status.getConnection()
+            boolean prevAutoCommit = conn.autoCommit
+            conn.autoCommit = false
+            try {
+                seedCountiesForPlan(conn, stateId)
+                planLines = explainUpsertPlacePlan(conn, stateId, placeGeoJson)
+            } finally {
+                conn.rollback()
+                conn.autoCommit = prevAutoCommit
+            }
+        }
+        String planText = planLines.join("\n")
+
+        then: "both spatial GIST indexes appear in the execution plan"
+        verifyAll {
+            planText.contains("idx_admin_regions_geom")
+            planText.contains("idx_timezone_boundaries_geom")
+        }
+    }
+
+    private void seedStateAndTwoCounties(UUID stateId, UUID lowCountyId, UUID highCountyId) {
+        executeSql(
+                "INSERT INTO administrative_regions (id, name, geom, level, country_code, state_code, geoid) VALUES (?, 'Test State ZZ', ST_GeographyFromText(?), 1, 'US', 'ZZ', '99')",
+                stateId,
+                "POLYGON((-106.0 39.0, -104.0 39.0, -104.0 41.0, -106.0 41.0, -106.0 39.0))"
+        )
+        executeSql(
+                "INSERT INTO administrative_regions (id, name, parent_region_id, geom, level, country_code, state_code, geoid) VALUES (?, 'Low County', ?, ST_GeographyFromText(?), 2, 'US', 'ZZ', '99001')",
+                lowCountyId,
+                stateId,
+                "POLYGON((-106.0 39.0, -105.0 39.0, -105.0 40.0, -106.0 40.0, -106.0 39.0))"
+        )
+        executeSql(
+                "INSERT INTO administrative_regions (id, name, parent_region_id, geom, level, country_code, state_code, geoid) VALUES (?, 'High County', ?, ST_GeographyFromText(?), 2, 'US', 'ZZ', '99002')",
+                highCountyId,
+                stateId,
+                "POLYGON((-105.0 39.0, -104.0 39.0, -104.0 40.0, -105.0 40.0, -105.0 39.0))"
+        )
+    }
+
+    private void cleanupStateAndCounties() {
+        executeSql("DELETE FROM administrative_regions WHERE geoid IN ('99001', '99002')")
+        executeSql("DELETE FROM administrative_regions WHERE geoid = '99'")
+    }
+
+    private static void seedCountiesForPlan(Connection conn, UUID stateId) {
+        conn.prepareStatement(
+                "INSERT INTO administrative_regions (id, name, geom, level, country_code, state_code, geoid) VALUES (?, 'Plan State ZX', ST_GeographyFromText(?), 1, 'US', 'ZX', '97')"
+        ).withCloseable { stmt ->
+            stmt.setObject(1, stateId)
+            stmt.setString(2, "POLYGON((-110.0 38.0, -100.0 38.0, -100.0 42.0, -110.0 42.0, -110.0 38.0))")
+            stmt.executeUpdate()
+        }
+        conn.prepareStatement(
+                "INSERT INTO administrative_regions (id, name, parent_region_id, geom, level, country_code, state_code, geoid) VALUES (?, ?, ?, ST_GeographyFromText(?), 2, 'US', 'ZX', ?)"
+        ).withCloseable { stmt ->
+            (1..20).each { i ->
+                double minLon = -110.0d + (i - 1) * 0.5d
+                double maxLon = minLon + 0.5d
+                stmt.setObject(1, UUID.randomUUID())
+                stmt.setString(2, "County ZX-${i}")
+                stmt.setObject(3, stateId)
+                stmt.setString(4, "POLYGON((${minLon} 38.0, ${maxLon} 38.0, ${maxLon} 42.0, ${minLon} 42.0, ${minLon} 38.0))")
+                stmt.setString(5, String.format("97%03d", i))
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
+    }
+
+    private static List<String> explainUpsertPlacePlan(Connection conn, UUID stateId, String placeGeoJson) {
+        conn.createStatement().withCloseable { stmt ->
+            stmt.execute("ANALYZE administrative_regions")
+            stmt.execute("ANALYZE timezone_boundaries")
+            stmt.execute("SET LOCAL enable_seqscan = off")
+        }
+        conn.prepareStatement("EXPLAIN " + BoundaryIngestionService.UPSERT_PLACE_BY_GEOID_SQL).withCloseable { stmt ->
+            stmt.setString(1, placeGeoJson)
+            stmt.setDouble(2, 0.0001d)
+            stmt.setString(3, "ZX")
+            stmt.setObject(4, stateId)
+            stmt.setString(5, "Plan Place")
+            stmt.setString(6, "ZX")
+            stmt.setString(7, "9700001")
+            return readPlanLines(stmt)
+        }
+    }
+
+    private static List<String> readPlanLines(PreparedStatement stmt) {
+        List<String> lines = []
+        stmt.executeQuery().withCloseable { rs ->
+            while (rs.next()) {
+                lines.add(rs.getString(1))
+            }
+        }
+        return lines
     }
 }

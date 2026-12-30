@@ -104,17 +104,20 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                     + "OR sl.start_time < (CAST((CAST(:endDate AS DATE) + 1) AS TIMESTAMP) AT TIME ZONE COALESCE(vtz.name, 'UTC'))) "
                     + "AND " + SLOT_CAPACITY_WHERE + ")) ";
 
-    String LOCATION_MATCH_FROM_WHERE =
+    String LOCATION_BASE_FROM =
             " FROM locations l "
                     + "INNER JOIN project_locations pl ON l.id = pl.location_id "
                     + "INNER JOIN projects p ON pl.project_id = p.id "
                     + "INNER JOIN organizations o ON p.organization_id = o.id "
-                    + "INNER JOIN shifts s ON (s.project_id = p.id AND s.location_id = l.id) "
-                    + "LEFT JOIN valid_timezones vtz ON vtz.name = NULLIF(BTRIM(l.timezone), '') "
-                    + "WHERE " + PUBLIC_SEARCH_VISIBILITY_WHERE
-                    + "AND " + LOCATION_SHIFT_MATCH_WHERE
+                    + "LEFT JOIN valid_timezones vtz ON vtz.name = NULLIF(BTRIM(l.timezone), '') ";
+
+    String LOCATION_BASE_WHERE =
+            " WHERE " + PUBLIC_SEARCH_VISIBILITY_WHERE
                     + "AND ST_DWithin(l.geom, CAST(:point AS geography), :radiusMeters) "
                     + SEARCH_FILTERS_WHERE;
+
+    String LOCATION_SHIFT_PREDICATE =
+            " s.project_id = p.id AND s.location_id = l.id AND " + LOCATION_SHIFT_MATCH_WHERE;
 
     String VIRTUAL_SHIFT_MATCH_WHERE =
             " s.project_id = p.id "
@@ -227,8 +230,8 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                        project_.max_group_size,
                        project_.physical_demand,
                        project_.distance_meters,
-                       project_.latitude,
-                       project_.longitude
+                       ST_Y(CAST(project_.location_geom AS geometry)) AS latitude,
+                       ST_X(CAST(project_.location_geom AS geometry)) AS longitude
                 FROM (
                     SELECT DISTINCT ON (p.id)
                         p.id AS id,
@@ -244,6 +247,7 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                         l.name AS location_name,
                         l.city AS location_city,
                         l.timezone AS location_timezone,
+                        l.geom AS location_geom,
                         s.id AS next_shift_id,
                         s.start_time AS next_shift_start,
                         s.end_time AS next_shift_end,
@@ -251,13 +255,19 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                         p.min_age AS min_age,
                         p.max_group_size AS max_group_size,
                         p.physical_demand AS physical_demand,
-                        ST_Distance(l.geom, CAST(:point AS geography)) AS distance_meters,
-                        ST_Y(CAST(l.geom AS geometry)) AS latitude,
-                        ST_X(CAST(l.geom AS geometry)) AS longitude
-                    """ + LOCATION_MATCH_FROM_WHERE + """
+                        ST_Distance(l.geom, CAST(:point AS geography)) AS distance_meters
+                    """ + LOCATION_BASE_FROM + """
+                    INNER JOIN LATERAL (
+                        SELECT s.id, s.start_time, s.end_time, s.capacity
+                        FROM shifts s
+                        WHERE """ + LOCATION_SHIFT_PREDICATE + """
+                        ORDER BY s.start_time ASC, s.id ASC
+                        LIMIT 1
+                    ) s ON TRUE
+                    """ + LOCATION_BASE_WHERE + """
                     ORDER BY p.id,
                              CASE WHEN CAST(:sort AS VARCHAR) = 'SOONEST' THEN s.start_time END ASC,
-                             ST_Distance(l.geom, CAST(:point AS geography)) ASC,
+                             distance_meters ASC,
                              s.start_time ASC,
                              s.id ASC
                 ) project_
@@ -267,7 +277,11 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                          project_.id ASC
             """, countQuery = VALID_TIMEZONES_CTE + """
                 SELECT COUNT(DISTINCT p.id)
-                """ + LOCATION_MATCH_FROM_WHERE)
+                """ + LOCATION_BASE_FROM + LOCATION_BASE_WHERE + """
+                AND EXISTS (
+                    SELECT 1 FROM shifts s
+                    WHERE """ + LOCATION_SHIFT_PREDICATE + """
+                )""")
     @SuppressWarnings("java:S107")
     Page<ProjectSearchCardRow> searchByLocation(
             @TypeDef(type = DataType.OBJECT, converter = JtsPointConverter.class) Point point,

@@ -1,5 +1,6 @@
 package lol.pbu.kaiju.organization
 
+import io.micronaut.data.annotation.Query
 import io.micronaut.data.model.CursoredPageable
 import io.micronaut.data.model.Pageable
 import io.micronaut.data.model.Sort
@@ -10,13 +11,34 @@ import io.micronaut.http.uri.UriBuilder
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import lol.pbu.kaiju.fixtures.BaseControllerSpec
+import lol.pbu.kaiju.shared.Text
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Point
 import spock.lang.Unroll
 
+import java.sql.Connection
 import java.util.UUID
 
 @MicronautTest(transactional = false)
 class OrganizationSearchControllerSpec extends BaseControllerSpec {
+
+    private static final String IDX_ORG_NAME_LOWER_TRIM = "idx_organizations_name_lower_trim"
+    private static final String IDX_ORG_NAME_TRGM = "idx_organizations_name_trgm"
+    private static final String IDX_ORG_LOCATIONS = "idx_organization_locations_location_org"
+    private static final String MODE_EXACT = "exact"
+    private static final String STATE_PUBLIC_PARTNER = "public_verified_partner"
+    private static final String SALVATION_TERM = "Salvation"
+    private static final List<Map<String, String>> SPECIAL_QUERY_CASES = [
+            [query: "100%",        expectedName: "100% Volunteer Initiative", distractor: "100X Volunteer Initiative"],
+            [query: "Special_Ops", expectedName: "Special_Ops Outreach",      distractor: "SpecialXOps Outreach"],
+            [query: "Back\\Slash", expectedName: "Back\\Slash Org",           distractor: "BackXSlash Org"],
+            [query: "Trek\\",      expectedName: "Trek\\ End",                distractor: "Trek End"],
+            [query: "café",        expectedName: "Café Hope",                 distractor: "Cafe Hopeless"],
+            [query: "Café",        expectedName: "Café Hope",                 distractor: null],
+            [query: "AI",          expectedName: "AI Helpers",                distractor: "Alpha Helpers"],
+            [query: "Co",          expectedName: "Co Builders",               distractor: "Delta Builders"],
+            [query: "Q",           expectedName: "Q Relief",                  distractor: "Zebra Relief"]
+    ]
 
     @Inject
     OrganizationController organizationController
@@ -617,27 +639,67 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
     }
 
     @Unroll
-    def "SEARCH BY NAME | literal wildcard query '#query' matches only '#expectedName'"() {
-        given: "organizations with literal % and _ in their names"
-        def orgPercent = dataBuilder.organization().withName("100% Volunteer Initiative").asPublic().verified().persist()
-        def orgUnderscore = dataBuilder.organization().withName("Special_Ops Outreach").asPublic().verified().persist()
-        dataBuilder.organization().withName("SpecialXOps Outreach").asPublic().verified().persist()
+    def "SEARCH SECURITY | #searchMode search hides #orgState organizations and shows public verified partner"() {
+        given: "a single organization in the tested state with a unique base name"
+        String token = UUID.randomUUID().toString().take(8)
+        String baseName = "BeaconShelter${token}"
+        def builder = dataBuilder.organization().withName(baseName)
+        switch (orgState) {
+            case STATE_PUBLIC_PARTNER -> builder.asPublic().verified().withOrganizationType(OrganizationType.PARTNER)
+            case "PERSONAL_WORKSPACE" -> builder.asPublic().verified().withOrganizationType(OrganizationType.PERSONAL_WORKSPACE)
+            default -> builder.withRestrictedMode(orgState)
+        }
+        Organization testedOrg = builder.persist()
+        boolean shouldAppear = orgState == STATE_PUBLIC_PARTNER
 
-        def expectedId = expectedName == "100% Volunteer Initiative" ? orgPercent.id() : orgUnderscore.id()
+        String query = switch (searchMode) {
+            case MODE_EXACT -> baseName
+            case "ranked" -> "BeaconShelter"
+            case "fuzzy" -> "BeconShleter${token}"
+            default -> throw new IllegalArgumentException(searchMode)
+        }
 
-        when: "searching for '#query'"
-        def results = searchByName(query, false, Pageable.from(0, 10))
+        when: "running #searchMode search for #orgState"
+        PageResponse<Organization> results = searchByName(query, searchMode == MODE_EXACT, Pageable.from(0, 20))
+        List<UUID> returnedIds = results.content*.id()
 
-        then: "only the matching organization is returned"
+        then: "only the public verified non-expired partner organization appears"
         verifyAll {
-            results.content.size() == 1
-            results.content[0].id() == expectedId
+            returnedIds.contains(testedOrg.id()) == shouldAppear
+            results.totalSize == (shouldAppear ? 1 : 0)
         }
 
         where:
-        query         | expectedName
-        "100%"        | "100% Volunteer Initiative"
-        "Special_Ops" | "Special_Ops Outreach"
+        [searchMode, orgState] << [
+                [MODE_EXACT, "ranked", "fuzzy"],
+                [STATE_PUBLIC_PARTNER] + RESTRICTED_ORG_MODES + ["PERSONAL_WORKSPACE"]
+        ].combinations()
+    }
+
+    @Unroll
+    def "SEARCH BY NAME | query '#query' matches only '#expectedName' for wildcards, backslashes, Unicode, and short terms"() {
+        given: "organizations with literal %, _, backslash, mixed-case Unicode, and short tokens alongside distractors"
+        Map<String, Organization> expectedOrgs = SPECIAL_QUERY_CASES.collect { it.expectedName }.unique().collectEntries { String name ->
+            [(name): dataBuilder.organization().withName(name).asPublic().verified().persist()]
+        }
+        List<Organization> distractors = SPECIAL_QUERY_CASES.findResults { it.distractor }.collect { String name ->
+            dataBuilder.organization().withName(name).asPublic().verified().persist()
+        }
+        Set<UUID> fixtureIds = (expectedOrgs.values() + distractors).collect { it.id() } as Set
+
+        when: "searching for '#query'"
+        def results = searchByName(query, false, Pageable.from(0, 10))
+        List<UUID> matchingFixtureIds = results.content*.id().findAll { it in fixtureIds }
+
+        then: "only the expected organization matches among the test fixtures and ranks first"
+        verifyAll {
+            !results.content.isEmpty()
+            results.content[0].id() == expectedOrgs[expectedName].id()
+            matchingFixtureIds == [expectedOrgs[expectedName].id()]
+        }
+
+        where:
+        [query, expectedName] << SPECIAL_QUERY_CASES.collect { [it.query, it.expectedName] }
     }
 
     @Unroll
@@ -838,5 +900,136 @@ class OrganizationSearchControllerSpec extends BaseControllerSpec {
         180.5      | 39.7
         -104.9     | -90.5
         -104.9     | 90.5
+    }
+
+    def "QUERY PLANS | organization name and location searches use expected indexes and typo match threshold"() {
+        given: "seeded organization and location rows inside a rolled-back transaction"
+        Query exactMeta = OrganizationRepository.getMethod("searchByNameExact", String, Pageable).getAnnotation(Query)
+        Query rankedMeta = OrganizationRepository.getMethod("searchByNameRanked", String, String, String, String, Pageable).getAnnotation(Query)
+        Query fuzzyMeta = OrganizationRepository.getMethod("searchByNameFuzzy", String, String, Pageable).getAnnotation(Query)
+        Query locationMeta = OrganizationRepository.getMethod("searchByLocation", Point, double, Pageable).getAnnotation(Query)
+
+        double similarityThreshold = 1.0d
+        String exactPlan = ""
+        String exactCountPlan = ""
+        String rankedPlan = ""
+        String rankedCountPlan = ""
+        String fuzzyPlan = ""
+        String fuzzyCountPlan = ""
+        String locationPlan = ""
+        String locationCountPlan = ""
+
+        when: "running EXPLAIN with seqscan disabled after ANALYZE"
+        rawDataSource.connection.withCloseable { Connection conn ->
+            boolean prevAutoCommit = conn.autoCommit
+            conn.autoCommit = false
+            try {
+                seedOrganizationPlanFixtures(conn)
+                similarityThreshold = prepareOrganizationPlanSession(conn)
+
+                Map exactBindings = [searchTerm: "The Salvation Army Plan Org"]
+                exactPlan = explainNamedQuery(conn, exactMeta.value(), exactBindings)
+                exactCountPlan = explainNamedQuery(conn, exactMeta.countQuery(), exactBindings)
+                Map rankedBindings = [
+                        searchTerm      : SALVATION_TERM,
+                        escapedTerm     : Text.escapeSqlLike(SALVATION_TERM),
+                        canonicalTerm   : SALVATION_TERM,
+                        escapedCanonical: Text.escapeSqlLike(SALVATION_TERM)
+                ]
+                rankedPlan = explainNamedQuery(conn, rankedMeta.value(), rankedBindings)
+                rankedCountPlan = explainNamedQuery(conn, rankedMeta.countQuery(), rankedBindings)
+                Map fuzzyBindings = [searchTerm: "Slavation", canonicalTerm: "Slavation"]
+                fuzzyPlan = explainNamedQuery(conn, fuzzyMeta.value(), fuzzyBindings)
+                fuzzyCountPlan = explainNamedQuery(conn, fuzzyMeta.countQuery(), fuzzyBindings)
+                Map locationBindings = [
+                        point       : "SRID=4326;POINT(-104.9903 39.7392)",
+                        radiusMeters: 20000.0d
+                ]
+                locationPlan = explainNamedQuery(conn, locationMeta.value(), locationBindings)
+                locationCountPlan = explainNamedQuery(conn, locationMeta.countQuery(), locationBindings)
+            } finally {
+                conn.rollback()
+                conn.autoCommit = prevAutoCommit
+            }
+        }
+
+        then: "pg_trgm threshold is at most 0.3 and every query uses its expected index"
+        verifyAll {
+            similarityThreshold <= 0.3d
+            exactPlan.contains(IDX_ORG_NAME_LOWER_TRIM)
+            exactCountPlan.contains(IDX_ORG_NAME_LOWER_TRIM)
+            rankedPlan.contains(IDX_ORG_NAME_TRGM)
+            rankedCountPlan.contains(IDX_ORG_NAME_TRGM)
+            fuzzyPlan.contains(IDX_ORG_NAME_TRGM)
+            fuzzyCountPlan.contains(IDX_ORG_NAME_TRGM)
+            locationPlan.contains(IDX_LOCATIONS_GEOM)
+            locationPlan.contains(IDX_ORG_LOCATIONS)
+            locationCountPlan.contains(IDX_LOCATIONS_GEOM)
+            locationCountPlan.contains(IDX_ORG_LOCATIONS)
+        }
+    }
+
+    private static void seedOrganizationPlanFixtures(Connection conn) {
+        List<Map> pairs = [[
+                orgId : UUID.randomUUID(),
+                locId : UUID.randomUUID(),
+                name  : "The Salvation Army Plan Org",
+                loc   : "Plan Loc",
+                wkt   : "POINT(-104.9903 39.7392)"
+        ]]
+        (1..60).each { i ->
+            pairs.add([
+                    orgId: UUID.randomUUID(),
+                    locId: UUID.randomUUID(),
+                    name : "Remote Plan Org ${i}",
+                    loc  : "Remote Plan Loc ${i}",
+                    wkt  : "POINT(-80.0 ${25.0 + i * 0.1})"
+            ])
+        }
+
+        conn.prepareStatement(
+                "INSERT INTO locations (id, name, address_line, city, country_code, geom) VALUES (?, ?, '1 Main', 'Denver', 'US', ST_GeographyFromText(?))"
+        ).withCloseable { stmt ->
+            pairs.each { pair ->
+                stmt.setObject(1, pair.locId)
+                stmt.setString(2, pair.loc as String)
+                stmt.setString(3, pair.wkt as String)
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
+        conn.prepareStatement(
+                "INSERT INTO organizations (id, name, is_public, verification_status, organization_type) VALUES (?, ?, TRUE, 'VERIFIED', 'PARTNER')"
+        ).withCloseable { stmt ->
+            pairs.each { pair ->
+                stmt.setObject(1, pair.orgId)
+                stmt.setString(2, pair.name as String)
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
+        conn.prepareStatement(
+                "INSERT INTO organization_locations (organization_id, location_id) VALUES (?, ?)"
+        ).withCloseable { stmt ->
+            pairs.each { pair ->
+                stmt.setObject(1, pair.orgId)
+                stmt.setObject(2, pair.locId)
+                stmt.addBatch()
+            }
+            stmt.executeBatch()
+        }
+    }
+
+    private static double prepareOrganizationPlanSession(Connection conn) {
+        conn.createStatement().withCloseable { stmt ->
+            stmt.execute("ANALYZE organizations")
+            stmt.execute("ANALYZE locations")
+            stmt.execute("ANALYZE organization_locations")
+            stmt.execute("SET LOCAL enable_seqscan = off")
+            stmt.executeQuery("SELECT current_setting('pg_trgm.similarity_threshold')::double precision").withCloseable { rs ->
+                rs.next()
+                return rs.getDouble(1)
+            }
+        }
     }
 }
