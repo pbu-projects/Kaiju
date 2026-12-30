@@ -275,13 +275,13 @@ public interface ProjectRepository extends PageableRepository<Project, UUID>{
                          CASE WHEN CAST(:sort AS VARCHAR) = 'NEWEST' THEN project_.created_at END DESC NULLS LAST,
                          CASE WHEN CAST(:sort AS VARCHAR) IN ('NEAREST', 'SOONEST') THEN project_.distance_meters END ASC,
                          project_.id ASC
-            """, countQuery = VALID_TIMEZONES_CTE + """
-                SELECT COUNT(DISTINCT p.id)
-                """ + LOCATION_BASE_FROM + LOCATION_BASE_WHERE + """
-                AND EXISTS (
-                    SELECT 1 FROM shifts s
-                    WHERE """ + LOCATION_SHIFT_PREDICATE + """
-                )""")
+            """, countQuery = VALID_TIMEZONES_CTE
+                    + "SELECT COUNT(DISTINCT p.id) "
+                    + LOCATION_BASE_FROM
+                    + LOCATION_BASE_WHERE
+                    + "AND EXISTS (SELECT 1 FROM shifts s WHERE "
+                    + LOCATION_SHIFT_PREDICATE
+                    + ")")
     @SuppressWarnings("java:S107")
     Page<ProjectSearchCardRow> searchByLocation(
             @TypeDef(type = DataType.OBJECT, converter = JtsPointConverter.class) Point point,
