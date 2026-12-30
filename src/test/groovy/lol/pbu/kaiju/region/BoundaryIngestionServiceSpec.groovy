@@ -1310,6 +1310,40 @@ class BoundaryIngestionServiceSpec extends Specification {
         invalidRegionEx.status == HttpStatus.UNPROCESSABLE_ENTITY
     }
 
+    def "should return 500 when upsertRegionByGeoid returns a row with a null id"() {
+        given:
+        ResultSet nullIdRs = Mock(ResultSet) {
+            next() >> true
+            getObject("id", UUID.class) >> null
+            getBoolean("inserted") >> true
+        }
+        PreparedStatement nullIdStmt = Mock(PreparedStatement) {
+            executeQuery() >> nullIdRs
+        }
+        Connection nullIdConn = Mock(Connection) {
+            prepareStatement(_) >> nullIdStmt
+        }
+        JdbcOperations nullIdJdbc = Mock(JdbcOperations) {
+            execute(_) >> { args -> args[0].call(nullIdConn) }
+        }
+        BoundaryIngestionService upsertNullIdSvc = new BoundaryIngestionService(
+                nullIdJdbc,
+                objectMapper,
+                validGeoJsonStubClient(),
+                "tigerweb.geo.census.gov",
+                "/arcgis/rest/services/TIGERweb/"
+        )
+
+        when:
+        upsertNullIdSvc.upsertRegionByGeoid(new BoundaryIngestionService.RegionUpsert(
+                "99", "NullId", null, 1, "US", "ZZ", VALID_POLYGON_GEOJSON, 0.001d
+        ))
+
+        then:
+        HttpStatusException nullIdEx = thrown()
+        nullIdEx.status == HttpStatus.INTERNAL_SERVER_ERROR
+    }
+
     def "should return 422 when upsertPlaceByGeoid returns zero rows"() {
         given:
         PreparedStatement emptyStmt = Mock(PreparedStatement) {

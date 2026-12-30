@@ -348,7 +348,11 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
         }
 
         cleanup:
+        UUID wyId = queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56'")
         executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56001', '56021', '56025')")
+        if (wyId != null) {
+            executeSql("DELETE FROM administrative_region_audit_logs WHERE region_id = ?", wyId)
+        }
         executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
@@ -428,7 +432,7 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
         failPage2 = false
         UsSyncResult retryResult = syncService.syncStateCounties("WY", null)
 
-        then: "the concurrency lock was released and the retry finishes cleanly"
+        then: "the concurrency lock was released, the retry finishes cleanly, and the audit log is recorded"
         verifyAll(retryResult) {
             stateCode() == "WY"
             level() == 2
@@ -437,14 +441,21 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
             failed() == 0
             errors().isEmpty()
         }
-        queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56021'") != null
+        verifyAll {
+            queryUuid("SELECT id FROM administrative_regions WHERE geoid = '56021'") != null
+            queryLong("SELECT COUNT(*) FROM administrative_region_audit_logs WHERE region_id = ?", wyId) == auditCountBefore + 1
+        }
 
         cleanup:
         executeSql("DELETE FROM administrative_regions WHERE geoid IN ('56001', '56021')")
+        if (wyId != null) {
+            executeSql("DELETE FROM administrative_region_audit_logs WHERE region_id = ?", wyId)
+        }
         executeSql("DELETE FROM administrative_regions WHERE geoid = '56'")
     }
 
-    def "propagates 500 error when recording the sync audit log hits a SQLException"() {
+    @Unroll
+    def "propagates 500 error when recording the sync audit log hits a SQLException (actor=#actorLabel)"() {
         given: "a valid state sync response and a database connection whose audit insert throws SQLException"
         String statePayload = '''{
             "type": "FeatureCollection",
@@ -464,6 +475,7 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
 
         ResultSet upsertRs = Mock(ResultSet) {
             next() >> true
+            getObject("id", UUID.class) >> UUID.randomUUID()
             getBoolean("inserted") >> true
         }
         PreparedStatement upsertStmt = Mock(PreparedStatement) {
@@ -481,8 +493,8 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
         }
         UsBoundarySyncService syncService = buildSyncService(stubClient, mockJdbc)
 
-        when: "syncStates runs with an actor user ID so recordAuditLog executes"
-        syncService.syncStates(UUID.randomUUID())
+        when: "syncStates runs with #actorLabel"
+        syncService.syncStates(actorUserId)
 
         then: "the SQLException is translated to 500 Internal Server Error and never swallowed"
         def ex = thrown(HttpStatusException)
@@ -490,5 +502,10 @@ class BoundaryAndSyncEdgeCasesSpec extends Specification {
             status == HttpStatus.INTERNAL_SERVER_ERROR
             message.contains("Failed recording boundary sync audit log")
         }
+
+        where:
+        actorLabel | actorUserId
+        "system"   | null
+        "admin"    | UUID.randomUUID()
     }
 }

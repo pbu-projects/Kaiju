@@ -9,6 +9,7 @@ import io.micronaut.serde.ObjectMapper;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lol.pbu.kaiju.region.BoundaryIngestionService.RegionUpsert;
+import lol.pbu.kaiju.region.BoundaryIngestionService.RegionUpsertOutcome;
 import lol.pbu.kaiju.region.UsStateCatalog.UsStateEntry;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -20,7 +21,10 @@ import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +33,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Syncs US state, county, and place boundaries from Census TIGERweb into PostGIS.
@@ -45,7 +50,6 @@ public class UsBoundarySyncService {
     private static final long DEFAULT_SYNC_LOCK_TIMEOUT_MS = 5_000L;
     private static final String FEATURES_FIELD = "features";
     private static final String GEOID_FIELD = "GEOID";
-    private static final UUID US_AUDIT_REGION_ID = UUID.nameUUIDFromBytes("US-STATES-SYNC".getBytes(StandardCharsets.UTF_8));
 
     private static final String FIND_STATE_ID_SQL = """
             SELECT id
@@ -56,10 +60,10 @@ public class UsBoundarySyncService {
             LIMIT 1
             """;
 
-    private static final String INSERT_AUDIT_LOG_SQL = """
-            INSERT INTO administrative_region_audit_logs (region_id, actor_id, action, metadata)
-            VALUES (?, ?, 'BOUNDARY_INGEST', CAST(? AS jsonb))
-            """;
+    private static final String INSERT_AUDIT_LOG_PREFIX =
+            "INSERT INTO administrative_region_audit_logs (region_id, actor_id, action, metadata) VALUES ";
+    private static final String INSERT_AUDIT_LOG_VALUES =
+            "(?, ?, 'BOUNDARY_INGEST', CAST(? AS jsonb))";
 
     private final BoundaryIngestionService boundaryIngestionService;
     private final JdbcOperations jdbcOperations;
@@ -119,16 +123,17 @@ public class UsBoundarySyncService {
     public UsSyncResult syncStates(@Nullable UUID actorUserId) {
         return withConcurrencyGuard(() -> {
             SyncCounts counts = new SyncCounts();
+            Map<UUID, SyncedState> syncedStates = new LinkedHashMap<>();
             fetchAllPages(
                     statesLayerId,
                     "1=1",
                     STATE_PAGE_SIZE,
                     STATE_TOLERANCE,
-                    feature -> processStateFeature(feature, counts)
+                    feature -> processStateFeature(feature, counts, syncedStates)
             );
 
             UsSyncResult result = counts.toResult("US", 1);
-            recordAuditLog(US_AUDIT_REGION_ID, actorUserId, result);
+            recordStateAuditLogs(syncedStates.values(), actorUserId, counts);
             return result;
         });
     }
@@ -211,7 +216,7 @@ public class UsBoundarySyncService {
         }
     }
 
-    private void processStateFeature(JsonNode feature, SyncCounts counts) {
+    private void processStateFeature(JsonNode feature, SyncCounts counts, Map<UUID, SyncedState> syncedStates) {
         String geoid = readProperty(feature, GEOID_FIELD);
         if (geoid == null) {
             geoid = readProperty(feature, "STATE");
@@ -226,7 +231,7 @@ public class UsBoundarySyncService {
 
         try {
             String geomJson = boundaryIngestionService.parseAndValidateFeatureGeometry(feature);
-            boolean inserted = boundaryIngestionService.upsertRegionByGeoid(new RegionUpsert(
+            RegionUpsertOutcome outcome = boundaryIngestionService.upsertRegionByGeoid(new RegionUpsert(
                     entry.fipsCode(),
                     name,
                     null,
@@ -236,7 +241,17 @@ public class UsBoundarySyncService {
                     geomJson,
                     STATE_TOLERANCE
             ));
-            counts.recordUpsert(inserted);
+            counts.recordUpsert(outcome.inserted());
+            SyncedState current = new SyncedState(outcome.regionId(), entry.stateCode(), entry.fipsCode(), outcome.inserted());
+            syncedStates.merge(outcome.regionId(), current, (existing, next) -> {
+                LOG.warn("State {} ({}) appeared multiple times in a single syncStates run", next.stateCode(), next.geoid());
+                return new SyncedState(
+                        existing.regionId(),
+                        existing.stateCode(),
+                        existing.geoid(),
+                        existing.inserted() || next.inserted()
+                );
+            });
         } catch (Exception e) {
             LOG.warn("Failed syncing state {} ({}): {}", entry.stateCode(), entry.fipsCode(), e.getMessage());
             counts.failed++;
@@ -254,7 +269,7 @@ public class UsBoundarySyncService {
 
         try {
             String geomJson = boundaryIngestionService.parseAndValidateFeatureGeometry(feature);
-            boolean inserted = boundaryIngestionService.upsertRegionByGeoid(new RegionUpsert(
+            RegionUpsertOutcome outcome = boundaryIngestionService.upsertRegionByGeoid(new RegionUpsert(
                     geoid,
                     name,
                     stateId,
@@ -264,7 +279,7 @@ public class UsBoundarySyncService {
                     geomJson,
                     DETAIL_TOLERANCE
             ));
-            counts.recordUpsert(inserted);
+            counts.recordUpsert(outcome.inserted());
         } catch (Exception e) {
             LOG.warn("Failed syncing county {} ({}): {}", name, geoid, e.getMessage());
             counts.failed++;
@@ -373,39 +388,84 @@ public class UsBoundarySyncService {
         return text.isBlank() ? null : text.trim();
     }
 
-    private void recordAuditLog(UUID regionId, @Nullable UUID actorUserId, UsSyncResult result) {
-        if (actorUserId == null) {
-            LOG.warn("Skipping boundary sync audit log for {} because actorUserId is null", regionId);
+    private void recordStateAuditLogs(Collection<SyncedState> syncedStates, @Nullable UUID actorUserId, SyncCounts counts) {
+        if (syncedStates.isEmpty()) {
+            if (counts.failed > 0 || counts.skipped > 0) {
+                LOG.warn("Skipping state boundary sync audit logs because no states synced (skipped={}, failed={})",
+                        counts.skipped, counts.failed);
+            } else {
+                LOG.info("Skipping state boundary sync audit logs because no states were returned");
+            }
             return;
         }
-        String metadataJson;
-        try {
-            metadataJson = objectMapper.writeValueAsString(Map.of(
-                    "stateCode", result.stateCode(),
-                    "level", result.level(),
-                    "created", result.created(),
-                    "updated", result.updated(),
-                    "skipped", result.skipped(),
-                    "failed", result.failed()
-            ));
-        } catch (IOException _) {
-            metadataJson = "{}";
-        }
+        String syncRunId = UUID.randomUUID().toString();
+        List<AuditLogEntry> entries = syncedStates.stream()
+                .map(state -> new AuditLogEntry(
+                        state.regionId(),
+                        serializeAuditMetadata(Map.of(
+                                "scope", "US_STATES",
+                                "syncRunId", syncRunId,
+                                "stateCode", state.stateCode(),
+                                "geoid", state.geoid(),
+                                "level", 1,
+                                "outcome", state.inserted() ? "CREATED" : "UPDATED"
+                        ))
+                ))
+                .toList();
+        insertAuditLogs(entries, actorUserId);
+    }
 
-        String finalMetadataJson = metadataJson;
+    private void recordAuditLog(UUID regionId, @Nullable UUID actorUserId, UsSyncResult result) {
+        String metadataJson = serializeAuditMetadata(Map.of(
+                "stateCode", result.stateCode(),
+                "level", result.level(),
+                "created", result.created(),
+                "updated", result.updated(),
+                "skipped", result.skipped(),
+                "failed", result.failed()
+        ));
+        insertAuditLogs(List.of(new AuditLogEntry(regionId, metadataJson)), actorUserId);
+    }
+
+    private void insertAuditLogs(List<AuditLogEntry> entries, @Nullable UUID actorUserId) {
+        if (entries.isEmpty()) {
+            return;
+        }
+        String sql = entries.stream()
+                .map(_ -> INSERT_AUDIT_LOG_VALUES)
+                .collect(Collectors.joining(", ", INSERT_AUDIT_LOG_PREFIX, ""));
         jdbcOperations.execute(connection -> {
-            try (PreparedStatement stmt = connection.prepareStatement(INSERT_AUDIT_LOG_SQL)) {
-                stmt.setObject(1, regionId);
-                stmt.setObject(2, actorUserId);
-                stmt.setString(3, finalMetadataJson);
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                int idx = 1;
+                for (AuditLogEntry entry : entries) {
+                    stmt.setObject(idx++, entry.regionId());
+                    if (actorUserId == null) {
+                        stmt.setNull(idx++, Types.OTHER);
+                    } else {
+                        stmt.setObject(idx++, actorUserId);
+                    }
+                    stmt.setString(idx++, entry.metadataJson());
+                }
                 stmt.executeUpdate();
             } catch (SQLException e) {
-                LOG.error("Failed recording boundary sync audit log for {}: {}", regionId, e.getMessage(), e);
+                LOG.error("Failed recording boundary sync audit log: {}", e.getMessage(), e);
                 throw new HttpStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed recording boundary sync audit log.");
             }
             return null;
         });
     }
+
+    private String serializeAuditMetadata(Map<String, Object> metadata) {
+        try {
+            return objectMapper.writeValueAsString(metadata);
+        } catch (IOException _) {
+            return "{}";
+        }
+    }
+
+    private record SyncedState(UUID regionId, String stateCode, String geoid, boolean inserted) {}
+
+    private record AuditLogEntry(UUID regionId, String metadataJson) {}
 
     private <T> T withConcurrencyGuard(Supplier<T> action) {
         boolean acquired = false;

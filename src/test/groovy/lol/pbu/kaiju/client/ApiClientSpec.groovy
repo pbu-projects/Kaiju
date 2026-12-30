@@ -2,14 +2,19 @@ package lol.pbu.kaiju.client
 
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
+import io.micronaut.serde.ObjectMapper
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
+import lol.pbu.kaiju.audit.AdministrativeRegionAuditLog as DomainAdministrativeRegionAuditLog
+import lol.pbu.kaiju.audit.AdministrativeRegionAuditLogRepository
 import lol.pbu.kaiju.audit.AuditAction as DomainAuditAction
 import lol.pbu.kaiju.audit.AuditService
 import lol.pbu.kaiju.audit.ProjectAuditLog as DomainProjectAuditLog
 import lol.pbu.kaiju.audit.ProjectAuditLogRepository
+import lol.pbu.kaiju.audit.RegionAuditAction as DomainRegionAuditAction
 import lol.pbu.kaiju.client.api.DefaultApi
 import lol.pbu.kaiju.client.model.AdministrativeRegion
+import lol.pbu.kaiju.client.model.AdministrativeRegionAuditLog
 import lol.pbu.kaiju.client.model.AuditAction
 import lol.pbu.kaiju.client.model.AvailabilityUnit
 import lol.pbu.kaiju.client.model.ContactRoute
@@ -54,6 +59,7 @@ import lol.pbu.kaiju.client.model.ProjectSearchCard
 import lol.pbu.kaiju.client.model.ProjectSearchSort
 import lol.pbu.kaiju.client.model.ProjectStatus
 import lol.pbu.kaiju.client.model.ProjectType
+import lol.pbu.kaiju.client.model.RegionAuditAction
 import lol.pbu.kaiju.client.model.RegionUser
 import lol.pbu.kaiju.client.model.RejectProjectRequest
 import lol.pbu.kaiju.client.model.ShiftSignupView
@@ -94,6 +100,12 @@ class ApiClientSpec extends BaseControllerSpec {
 
     @Inject
     ProjectAuditLogRepository projectAuditLogRepository
+
+    @Inject
+    AdministrativeRegionAuditLogRepository administrativeRegionAuditLogRepository
+
+    @Inject
+    ObjectMapper objectMapper
 
     protected void loginAs(TestPersonas.Persona persona) {
         Map<String, Object> claims = [
@@ -451,6 +463,48 @@ class ApiClientSpec extends BaseControllerSpec {
         cleanup:
         if (saved?.id() != null) {
             projectAuditLogRepository.removeById(saved.id())
+        }
+    }
+
+    def "can deserialize BOUNDARY_INGEST region audit log with null actor"() {
+        given: "a persisted BOUNDARY_INGEST region audit log with null actor"
+        loginAs(TestPersonas.SARAH_ADMIN)
+        String metadataJson = '{"scope":"US_STATES","stateCode":"CO","geoid":"08","level":1,"outcome":"UPDATED"}'
+        DomainAdministrativeRegionAuditLog saved = administrativeRegionAuditLogRepository.save(
+                new DomainAdministrativeRegionAuditLog(
+                        null,
+                        TestPersonas.COLORADO_STATE_REGION_ID,
+                        null,
+                        DomainRegionAuditAction.BOUNDARY_INGEST,
+                        metadataJson,
+                        OffsetDateTime.now(ZoneOffset.UTC)
+                )
+        )
+
+        when: "fetching the audit log by ID and filtered by regionId via DefaultApi"
+        AdministrativeRegionAuditLog byId = defaultApi.getAdministrativeRegionAuditLog(saved.id())
+        CursoredPageAdministrativeRegionAuditLog page = defaultApi.getAdministrativeRegionAuditLogs(
+                null, null, null, null, null, null, saved.regionId()
+        )
+
+        then: "BOUNDARY_INGEST action and null actor deserialize cleanly"
+        verifyAll(byId) {
+            it != null
+            id == saved.id()
+            regionId == saved.regionId()
+            action == RegionAuditAction.BOUNDARY_INGEST
+            actor == null
+            objectMapper.readValue(metadata, Map) == objectMapper.readValue(metadataJson, Map)
+        }
+        verifyAll(page) {
+            it != null
+            content != null
+            content.any { it.id == saved.id() && it.actor == null && it.action == RegionAuditAction.BOUNDARY_INGEST }
+        }
+
+        cleanup:
+        if (saved?.id() != null) {
+            administrativeRegionAuditLogRepository.removeById(saved.id())
         }
     }
 

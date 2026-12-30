@@ -29,7 +29,7 @@ public record AdministrativeRegionAuditLog(
 
         @Relation(MANY_TO_ONE)
         @MappedProperty("actor_id")
-        @NotNull(message = "Audit log actor is required.")
+        @Nullable
         User actor,
 
         @NotNull(message = "Audit log action is required.")
