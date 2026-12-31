@@ -47,7 +47,7 @@ class DisabledIdpElevatedRolesSpec extends Specification {
     AuthentikAuthenticationMapper authentikAuthenticationMapper
 
     @Inject
-    @Client("/")
+    @Client('${kaiju.test.base-url:/}')
     HttpClient httpClient
 
     BlockingHttpClient getClient() {

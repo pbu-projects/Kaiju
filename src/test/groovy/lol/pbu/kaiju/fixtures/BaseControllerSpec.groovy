@@ -60,7 +60,7 @@ abstract class BaseControllerSpec extends Specification {
     KaijuDataBuilder dataBuilder
 
     @Inject
-    @Client("/")
+    @Client('${kaiju.test.base-url:/}')
     HttpClient httpClient
 
     BlockingHttpClient getClient() {

@@ -115,7 +115,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 @Generated("io.micronaut.openapi.generator.JavaMicronautClientCodegen")
-@Client("/")
+@Client("${kaiju.test.base-url:/}")
 public interface DefaultApi {
 
     /**

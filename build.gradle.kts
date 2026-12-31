@@ -193,7 +193,7 @@ micronaut {
     }
     openapi {
         client(file("src/docs/openapi.yaml")) {
-            clientId.set("/")
+            clientId.set("\${kaiju.test.base-url:/}")
             apiPackageName.set("lol.pbu.kaiju.client.api")
             modelPackageName.set("lol.pbu.kaiju.client.model")
             useReactive.set(false)
@@ -322,6 +322,20 @@ tasks.withType<AbstractTestTask>().configureEach {
     failOnNoDiscoveredTests = false
 }
 
+tasks.withType<Test>().configureEach {
+    listOf(
+        "kaiju.test.base-url",
+        "datasources.default.url",
+        "datasources.default.driver-class-name",
+        "datasources.default.username",
+        "datasources.default.password"
+    ).forEach { prop ->
+        System.getProperty(prop)?.let { value ->
+            systemProperty(prop, value)
+        }
+    }
+}
+
 tasks.withType<GroovyCompile>().configureEach {
     groovyOptions.forkOptions.memoryMaximumSize = "2g"
 }
@@ -384,7 +398,8 @@ fun Test.configureKaijuLogging() {
     })
 }
 
-val defaultMaxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceAtLeast(1)
+val defaultMaxParallelForks = System.getProperty("kaiju.test.max-parallel-forks")?.toIntOrNull()?.coerceAtLeast(1)
+    ?: (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceAtLeast(1)
 val offlineTestsRaw = providers.gradleProperty("offlineTests").orNull
 val offlineTests = when {
     offlineTestsRaw == null -> false

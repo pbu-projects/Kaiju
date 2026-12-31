@@ -49,7 +49,7 @@ class ApiAudienceSecuritySpec extends Specification {
     UserRepository userRepository
 
     @Inject
-    @Client("/")
+    @Client('${kaiju.test.base-url:/}')
     HttpClient httpClient
 
     BlockingHttpClient getClient() {
