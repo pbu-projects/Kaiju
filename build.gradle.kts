@@ -71,6 +71,7 @@ dependencies {
 
     runtimeOnly("ch.qos.logback:logback-classic")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
+    // Needed so shadowJar and nativeCompile can read application.yml at startup (tests pull it in indirectly).
     runtimeOnly("org.yaml:snakeyaml")
 
     testImplementation("org.apache.commons:commons-compress:${project.properties["commonsCompressVersion"]}")
