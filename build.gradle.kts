@@ -1,3 +1,5 @@
+import gg.jte.gradle.GenerateJteTask
+import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -69,6 +71,7 @@ dependencies {
 
     runtimeOnly("ch.qos.logback:logback-classic")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
+    runtimeOnly("org.yaml:snakeyaml")
 
     testImplementation("org.apache.commons:commons-compress:${project.properties["commonsCompressVersion"]}")
     testImplementation("org.testcontainers:testcontainers")
@@ -98,8 +101,60 @@ jte {
     generate()
 }
 
+val generateJteReflectConfig = tasks.register("generateJteReflectConfig") {
+    group = "build"
+    description = "Generates GraalVM reflection metadata for precompiled JTE templates."
+    val jteTask = tasks.named<GenerateJteTask>("generateJte")
+    val jteGeneratedDir = jteTask.flatMap { it.targetDirectory.map { path -> path.toFile() } }
+    val metadataOutputDir = layout.buildDirectory.dir("generated-resources/jte-native")
 
+    dependsOn(jteTask)
+    inputs.dir(jteGeneratedDir)
+        .withPropertyName("jteGeneratedDir")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(metadataOutputDir)
+        .withPropertyName("jteReflectConfigDir")
 
+    doLast {
+        val sourceDir = jteGeneratedDir.get()
+        val outputDir = metadataOutputDir.get().asFile
+        if (outputDir.exists() && !outputDir.deleteRecursively()) {
+            throw GradleException("Failed to clean ${outputDir.absolutePath}")
+        }
+
+        val generatedClasses = sourceDir.walkTopDown()
+            .filter { it.isFile && it.name.startsWith("Jte") && it.name.endsWith("Generated.java") }
+            .map { file ->
+                file.relativeTo(sourceDir)
+                    .path
+                    .replace(File.separatorChar, '.')
+                    .removeSuffix(".java")
+            }
+            .sorted()
+            .toList()
+
+        if (generatedClasses.isEmpty()) {
+            throw GradleException("No JTE generated classes found in ${sourceDir.absolutePath}")
+        }
+
+        val reflectConfigFile = outputDir.resolve("META-INF/native-image/lol.pbu/kaiju-jte/reflect-config.json")
+        reflectConfigFile.parentFile.mkdirs()
+
+        val entriesJson = generatedClasses.joinToString(",\n") { className ->
+            """
+            |  {
+            |    "name": "$className",
+            |    "allDeclaredMethods": true,
+            |    "fields": [
+            |      { "name": "JTE_NAME" },
+            |      { "name": "JTE_LINE_INFO" }
+            |    ]
+            |  }
+            """.trimMargin()
+        }
+        reflectConfigFile.writeText("[\n$entriesJson\n]\n", Charsets.UTF_8)
+    }
+}
 
 graalvmNative.toolchainDetection = false
 graalvmNative {
@@ -153,6 +208,9 @@ sourceSets {
     main {
         java {
             exclude("**/lol/pbu/kaiju/client/**")
+        }
+        resources {
+            srcDir(generateJteReflectConfig)
         }
     }
     // Named nativeSmokeTest to avoid colliding with GraalVM plugin's nativeImageTestCompileOnly configuration
@@ -265,11 +323,6 @@ tasks.withType<AbstractTestTask>().configureEach {
 
 tasks.withType<GroovyCompile>().configureEach {
     groovyOptions.forkOptions.memoryMaximumSize = "2g"
-}
-
-// Disabled because snakeyaml runtime dependency is removed for AOT convertYamlToJava optimization
-tasks.named("inspectRuntimeClasspath") {
-    enabled = false
 }
 
 val verifyAuthentikAvailable by tasks.registering {
