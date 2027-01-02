@@ -1110,11 +1110,17 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.BAD_REQUEST
 
         where:
-        endpoint                      | caseName            | requestedPageable                                             | expectedSize
-        "/projects/search-by-location" | "unpaged"           | Pageable.unpaged()                                            | 20
-        "/projects/search-by-location" | "oversized sorted"  | Pageable.from(0, 500, Sort.of(Sort.Order.asc("title")))       | 100
-        "/projects/remote"             | "unpaged"           | Pageable.unpaged()                                            | 20
-        "/projects/remote"             | "oversized sorted"  | Pageable.from(0, 500, Sort.of(Sort.Order.asc("title")))       | 100
+        [endpoint, pageCase] << [
+                ["/projects/search-by-location", "/projects/remote"],
+                [
+                        [caseName: "unpaged", requestedPageable: Pageable.unpaged(), expectedSize: 20],
+                        [caseName: "oversized title sorted", requestedPageable: Pageable.from(0, 500, Sort.of(Sort.Order.asc("title"))), expectedSize: 100],
+                        [caseName: "oversized distance sorted", requestedPageable: Pageable.from(0, 500, Sort.of(Sort.Order.asc("distance"))), expectedSize: 100]
+                ]
+        ].combinations()
+        caseName = pageCase.caseName
+        requestedPageable = pageCase.requestedPageable
+        expectedSize = pageCase.expectedSize
     }
 
     @Unroll
@@ -1675,14 +1681,16 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                 ]
         ])
 
-        when: "querying location search with default/NEAREST, SOONEST, NEWEST, and paging"
+        when: "querying location search with default/NEAREST, blank sort, SOONEST, NEWEST, and paging"
         def locDefault = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token)
+        def locBlankSort = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "")
         def locSoonest = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "SOONEST")
         def locNewestPage0 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "NEWEST", page: 0, size: 2)
         def locNewestPage1 = searchProjectsByLocation(lon: lon, lat: lat, radiusMeters: 10000.0d, keyword: token, sort: "NEWEST", page: 1, size: 2)
 
-        and: "querying remote search with default/SOONEST and NEWEST"
+        and: "querying remote search with default/SOONEST, blank sort, and NEWEST"
         def remoteDefault = searchRemoteProjects(keyword: token)
+        def remoteBlankSort = searchRemoteProjects(keyword: token, sort: "")
         def remoteNewestPage0 = searchRemoteProjects(keyword: token, sort: "NEWEST", page: 0, size: 2)
         def remoteNewestPage1 = searchRemoteProjects(keyword: token, sort: "NEWEST", page: 1, size: 2)
 
@@ -1697,6 +1705,13 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
                     farSoonNew.project.id().toString()
             ]
             (locDefault.body().content as List)[0].locationName == "CloseLater"
+
+            locBlankSort.status == HttpStatus.OK
+            (locBlankSort.body().content as List)*.projectId == [
+                    nearLateOld.project.id().toString(),
+                    midSoonNullCreated.project.id().toString(),
+                    farSoonNew.project.id().toString()
+            ]
 
             locSoonestCards*.projectId == [
                     farSoonNew.project.id().toString(),
@@ -1714,6 +1729,12 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
             ]
 
             (remoteDefault.body().content as List)*.projectId == [
+                    farSoonNew.project.id().toString(),
+                    midSoonNullCreated.project.id().toString(),
+                    nearLateOld.project.id().toString()
+            ]
+            remoteBlankSort.status == HttpStatus.OK
+            (remoteBlankSort.body().content as List)*.projectId == [
                     farSoonNew.project.id().toString(),
                     midSoonNullCreated.project.id().toString(),
                     nearLateOld.project.id().toString()
@@ -1746,14 +1767,20 @@ class ProjectSearchControllerSpec extends BaseControllerSpec {
         e.status == HttpStatus.BAD_REQUEST
 
         where:
-        endpoint                       | scenario             | params
-        "/projects/remote"             | "NEAREST sort"       | [sort: "NEAREST"]
-        "/projects/search-by-location" | "invalid sort enum"  | [sort: "FASTEST"]
-        "/projects/remote"             | "invalid sort enum"  | [sort: "FASTEST"]
-        "/projects/search-by-location" | "negative page"      | [page: -1]
-        "/projects/remote"             | "negative page"      | [page: -1]
-        "/projects/search-by-location" | "zero size"          | [size: 0]
-        "/projects/remote"             | "zero size"          | [size: 0]
+        [endpoint, testCase] << (
+                [
+                        ["/projects/search-by-location", "/projects/remote"],
+                        [
+                                [scenario: "invalid sort enum", params: [sort: "FASTEST"]],
+                                [scenario: "title sort", params: [sort: "title"]],
+                                [scenario: "distance sort", params: [sort: "distance"]],
+                                [scenario: "negative page", params: [page: -1]],
+                                [scenario: "zero size", params: [size: 0]]
+                        ]
+                ].combinations() + [["/projects/remote", [scenario: "NEAREST sort", params: [sort: "NEAREST"]]]]
+        )
+        scenario = testCase.scenario
+        params = testCase.params
     }
 
     @Unroll
